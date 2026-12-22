@@ -1,0 +1,65 @@
+# Puzzles, training modes, practice and duels
+
+## Frontend (`frontend/trainer/`)
+
+`core.js` owns the one board, promotion, typed moves and the calculate button. Each mode is a view with `position()` and `onMove(uci)`: `feed.js`, `practice.js`, `arena.js`, `hold.js`, `guess.js`, `forced.js`, `playout.js`, `stats.js`, `hub.js`. A new mode registers a view there, and adds an address to `shell.js` and `server/main.py`.
+
+## Puzzles
+
+- `GET /api/puzzle/next` and `/hint` have the same shape for tactical and quiet positions: **never tell the player which kind it is before the move**. `test_next_puzzle_hides_classification` guards it.
+- Tactical: the move is checked against `solution_moves` on the server, step by step. A correct move never calls Stockfish. A different move is checked before it fails: any mate counts, and so does a move that wins just as clearly. Quiet: one Stockfish search, graded by loss.
+- `/attempt` answers `continue`, `solved`, `failed` or `graded`. Only the first try is rated.
+- Ratings are Glicko-2 (`core/rating.py`), apart for tactics and quiet moves (`server/puzzle_rating.py`). `users.rating` is their certainty-weighted mean and is what the rest of the app reads.
+- Mix (`server/selection.py`): half tactical, half quiet; with openings chosen 40/20/40. The last 50 attempts are left out.
+- `server/position_bank.py` picks random rows without `ORDER BY RANDOM()` and without reading the table: keep it that way, the bank has millions of rows.
+
+## Practice queue (`server/practice.py`, `core/schedule.py`)
+
+One spaced-repetition queue for missed puzzles, mistakes from games, repertoire moves and flagged positions. A mode adds a card and reports the answer; it does not keep a schedule of its own. The schedule is FSRS-5 with its published weights, not fitted to chess; `practice_reviews` keeps every answer for a refit. Cards export as text for Anki. "Your Mistakes" is the same queue limited to games.
+
+## Hold modes, Guess, Forced Lines (`server/modes.py`)
+
+Eval Hold and Defense Gym are one state machine. They judge by winning chances (`STRICTNESS`: 15, 10 or 5 points), not centipawns. Forced Lines accepts any line within tolerance. Guess asks for evaluation and sharpness.
+
+## Opponents
+
+`server/opponent.py` is the only place that asks for an opponent's move and unpacks `(move, engine name)`. The arena once treated that pair as a move and played the first legal one on the list. Maia runs at one node and samples its own probabilities (`server/maia.py`). Without lc0 a weakened Stockfish stands in, and the page says so.
+
+## Endgame Arena (`core/endgame.py`, `server/endgame.py`)
+
+**The Maia ladder is the whole idea.** The position is bucketed from the *user's* point of view at the start (`core/endgame.py:bucket_for_eval`), and the bucket picks the opponent's strength (`maia_rating_for`): drawn → your own level, **winning → one level up**, **losing → one level down**. Converting a won endgame against someone better is the skill worth drilling; holding a lost one is only a lesson if the draw is actually reachable. Steps are in Maia nets (1100/1300/1500/1700/1900, so one step is 200 Elo) and the ladder **clamps at the ends rather than wrapping** — a 1900 player with a winning position still gets 1900.
+
+**The dead zone is discarded, not assigned.** `drawn_cp` (60) and `decided_cp` (200) leave a gap, and `bucket_for_eval` returns `None` inside it. A +90cp endgame is neither a holdable draw nor a conversion exercise, and calling it either teaches the wrong lesson. `max_decided_cp` (900) throws out the trivially won ones at the other end.
+
+**Maia accepts a draw only when it is not winning** (`draw_offer_verdict`, evaluated from *Maia's* side against `draw_accept_max_cp`). That is the rule the mode hangs on: a genuinely held position ends when you claim it, and a position you blundered does not — offering a draw cannot rescue what you threw away, so Maia plays on. `min_plies_before_offer` (6) stops a drawn start being claimed on move one without playing it. The verdict is one of `too_early` / `still_winning` / `held`, each with its own message.
+
+**Positions come about half and half from two corpora, as a target and not a quota** (`server/endgame.py:pick_position`): `candidates_from_own_games` walks `review_moves.detail` from the account's own completed reviews, and `candidates_from_puzzles` filters the imported Lichess set by endgame themes. Whichever side can fill the gap does — a cold account has no reviewed games and gets puzzles; a DB with no puzzle import gets its own games. **Recently-played FENs are a preference, not a filter**: a hard exclusion over the last 40 sessions exhausts a small corpus and answers "No endgame positions available yet", which is what the first version did (`tests/puzzles/test_endgame_arena.py` pins the fallback).
+
+**Two eval conventions meet here and both have to be normalized.** `review_moves.detail` stores the evaluation from the *side to move*, so `candidates_from_own_games` turns it to White and then to the user (`core/evaluation.py:to_white`, `to_mover`). Imported puzzles store **no** evaluation (`best_eval` is 0.0), so `server/position_bank.py:position_eval` measures them before they are dealt. Getting either wrong silently inverts the bucket, which laddered the opponent the wrong way.
+
+`is_endgame` counts pieces (`max_pieces`, both kings included) rather than material alone — a queen still on the board carries middlegame character however few pawns remain, so a queen disqualifies unless almost nothing else is left (`allow_queens_below_pieces`).
+
+**Session state is in SQLite, not memory** (`endgame_sessions` + `endgame_results` in `server/db.py`), stored as an initial FEN plus a UCI move list that is replayed (`_rebuild`) on every request — so a takeback is just truncating the list. Takebacks are **free and unlimited** (it is a learning mode) but are counted and shown on the result, so a game full of them reads honestly; a takeback undoes both the user's move and Maia's reply, walking back to the user's turn.
+
+Engine access goes through `app.state` like the rest of the trainer: `playout_move_fn` (Maia's reply, shared with Play Out), `analyze_fn` (Stockfish, for the draw verdict and the hint), `maia_topk_fn` (the pink "strong at your level" arrow). Routes are built by `server/endgame_api.py:build_endgame_router` under `/api/endgame` and are `current_user`-gated: `start`, `active`, `{id}/move`, `{id}/takeback`, `{id}/draw`, `{id}/resign`, `hint`, `summary`, `{id}/pgn`. Engine-free tests in `tests/core/test_endgame.py` + `tests/puzzles/test_endgame_arena.py`.
+
+**Live analysis reuses the review's two-arrow vocabulary but not its colours.** The `#eg-analysis` toggle (persisted to `localStorage`) draws the Stockfish best move in **green** and Maia's favourite in **pink** — the review's purple means "the move the findability panel scored", and reusing it here would claim a score the arena never computes. When Maia is absent the pink arrow simply never appears, which is the correct degradation rather than an error.
+
+**The post-game hand-off runs through the review tab's own loader.** `{id}/pgn` builds the game with a `[FEN]`/`[SetUp]` header and the arena calls `ChessMax.reviewPgn(pgn)`, the same path as the review button.
+
+Every constant in `core/constants/endgame.json` is a **PLACEHOLDER** chosen from chess reasoning, not measured — the arena's own `endgame_results` table is what would eventually fit them. Each carries a `_comment` saying so, per repo convention.
+
+Named studies (Lucena, opposition and others) are in `core/constants/endgame_studies.json` and can be opened directly.
+
+## Duels (`server/duels.py`, `frontend/duels/duels.js`)
+
+Guess the Elo and Guess the Eval are one module with two configurations (`server/guess_elo.py`, `server/guess_eval.py`): scoring, waiting room, deadlines, solo rounds, daily challenge and record are shared.
+
+- The answer is never sent before the guess. The waiting room is a table, so it survives a restart. After 6 seconds a bot steps in, and those games are counted apart.
+- Evaluations are centipawns **from White's side**. The bundled positions are generated by `python -m scripts.generate_eval_positions`, never typed in.
+- Games for the Elo duel are Maia self-play: `python -m scripts.generate_elo_games --per-elo 5`.
+- `#elo-root` and `#eval-root` are two mounts under the one Duels tab. `/guess-the-elo` and `/guess-the-eval` still work.
+
+## Layout of the feed
+
+`.board` is sized from the window height, so whatever stands above it is measured: `trainer/core.js` publishes `--puzzle-hero-h`.

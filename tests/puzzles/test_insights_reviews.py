@@ -12,7 +12,11 @@ import pytest
 
 from server import db, insights_run
 from server.game_identity import pgn_san_hash, resolve_game_id
-from server.insights_metrics import compute_tier1_metrics, recompute_run_metrics
+from server.insights_metrics import (
+    compute_tier1_metrics,
+    current_metrics,
+    recompute_run_metrics,
+)
 from server.insights_run import run_insights
 from server.reviews import (
     analyze_and_store,
@@ -211,6 +215,16 @@ def test_recompute_counts_an_upgraded_game_once(connection: sqlite3.Connection) 
     assert len(items) == len({(i["game_id"], i["ply"]) for i in items})
     # The deeper review is the one that survives.
     assert {i["review_id"] for i in items} == {"r-full"}
+
+    # An older report is measured again when opened, and keeps what only the
+    # original run knew: which games failed, and what it queued.
+    old = {**metrics, "version": 0, "games": 99, "games_failed": 2}
+    old["practice_flags"] = {**metrics["practice_flags"], "full_tier_queued": 4}
+    connection.execute("UPDATE insight_runs SET metrics = ?", (json.dumps(old),))
+    run = connection.execute("SELECT * FROM insight_runs").fetchone()
+    again = current_metrics(connection, run)
+    assert (again["games"], again["games_failed"]) == (1, 2)
+    assert again["practice_flags"]["full_tier_queued"] == 4
 
 
 def test_insights_run_incremental(connection: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> None:

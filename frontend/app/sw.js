@@ -11,6 +11,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   const page = request.mode === "navigate";
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
+  if (/^\/(api|analyze)\//.test(url.pathname)) return; // also when opened directly, like a PGN download
   if (!page && !url.pathname.startsWith("/static/") && !url.pathname.startsWith("/vendor/")) return;
   // Every page is the same document.
   const key = page ? "/" : request;
