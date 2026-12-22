@@ -35,7 +35,9 @@ _CONSTANTS_PATH = Path(__file__).resolve().parent / "constants" / "repertoire.js
 FIX = "fix"
 GAP = "gap"
 KEEP = "keep"
-VERDICTS: tuple[str, ...] = (FIX, GAP, KEEP)
+#: Chosen in the Build tab, so it is neither mined nor judged.
+BOOK = "book"
+VERDICTS: tuple[str, ...] = (FIX, GAP, KEEP, BOOK)
 
 WHITE = "white"
 BLACK = "black"
@@ -721,8 +723,9 @@ def order_cards(
     """Rank the queue: what you get wrong, in the lines that cost you most.
 
     ``history`` maps ``card_id`` to ``{"correct": bool, "days_ago": float}`` for
-    the most recent attempt. A card answered correctly inside
-    ``drill_recent_days`` sinks to the bottom rather than being removed — a
+    the most recent attempt, and ``"due"`` when the shared schedule knows it.
+    A card answered correctly and not due (or, without a schedule, inside
+    ``drill_recent_days``) sinks to the bottom rather than being removed — a
     short session should not run out of cards just because the good ones are
     fresh.
     """
@@ -735,7 +738,8 @@ def order_cards(
         seen_before = bool(record)
         correct = bool(record.get("correct"))
         days = float(record.get("days_ago", 0.0) or 0.0)
-        fresh = correct and days < constants.drill_recent_days
+        due = record.get("due", days >= constants.drill_recent_days)
+        fresh = correct and not due
         weight = constants.verdict_weight.get(card.verdict, 1.0)
         if not seen_before:
             recall = 1.0

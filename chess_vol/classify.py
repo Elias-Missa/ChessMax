@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from chess_vol.game_review import played_eval
+
 if TYPE_CHECKING:
     from chess_vol.analyze import PlyResult
 
@@ -54,25 +56,13 @@ def _second_best_drop_cp(prev_ply: PlyResult) -> float:
     return 0.0
 
 
-def _played_line_eval_cp(prev_ply: PlyResult) -> int | None:
-    for line in prev_ply.volatility.top_lines:
-        if line.uci == prev_ply.move_uci:
-            return line.eval_cp
+def _eval_drop_cp(
+    prev_ply: PlyResult, next_ply: PlyResult | None, final_eval_cp: int | None
+) -> float | None:
     if _played_was_best(prev_ply):
-        return prev_ply.volatility.best_eval_cp
-    return None
-
-
-def _eval_drop_cp(prev_ply: PlyResult, next_ply: PlyResult | None) -> float | None:
-    if next_ply is not None and next_ply.volatility.reason is None:
-        # Eval is side-to-move POV. The next ply's side-to-move is the opponent,
-        # so negate it to recover the mover's post-move POV.
-        return float(prev_ply.eval_cp + next_ply.eval_cp)
-
-    played_eval = _played_line_eval_cp(prev_ply)
-    if played_eval is None:
-        return None
-    return float(prev_ply.volatility.best_eval_cp - played_eval)
+        return 0.0
+    value = played_eval(prev_ply, next_ply, final_eval_cp=final_eval_cp)
+    return None if value is None else float(prev_ply.volatility.best_eval_cp - value)
 
 
 def _primary_label(
@@ -154,7 +144,12 @@ def _summary(primary: PrimaryLabel, secondary: SecondaryTag | None) -> str:
     return summaries[primary]
 
 
-def classify_move(prev_ply: PlyResult, next_ply: PlyResult | None) -> Classification | None:
+def classify_move(
+    prev_ply: PlyResult,
+    next_ply: PlyResult | None,
+    *,
+    final_eval_cp: int | None = None,
+) -> Classification | None:
     """Classify the move played on ``prev_ply``.
 
     Returns ``None`` only when the pre-move position itself is terminal or the
@@ -163,7 +158,7 @@ def classify_move(prev_ply: PlyResult, next_ply: PlyResult | None) -> Classifica
     if prev_ply.volatility.reason in {"checkmate", "stalemate", "only_move"}:
         return None
 
-    eval_drop = _eval_drop_cp(prev_ply, next_ply)
+    eval_drop = _eval_drop_cp(prev_ply, next_ply, final_eval_cp)
     if eval_drop is None:
         return None
 

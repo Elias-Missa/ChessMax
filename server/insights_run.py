@@ -3,23 +3,27 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import uuid
 from typing import Any, Callable
 
-from pipeline import chesscom, lichess
-from server import game_identity
+from pipeline import chesscom, ingest, lichess
+from server.game_sync import Reviewed, review_games
 from server.insights_metrics import (
     compute_run_trend,
     compute_tier1_metrics,
     persist_practice_flags,
 )
 from server.mistakes_run import _start_run, _update_run
-from server.reviews import analyze_and_store, create_pending_review, find_review, upsert_game
+from server.reviews import analyze_and_store, create_pending_review, find_review, mark_review_error
+
+logger = logging.getLogger("server.insights")
 
 EventFn = Callable[[str, dict[str, Any]], None]
 MAX_RUNS_KEPT = 10
 FULL_TIER_QUEUE_CAP = 5
+ALL_TIME_CLASSES = "all"
 
 
 def _queue_full_tier_for_flags(
@@ -80,6 +84,8 @@ def _queue_full_tier_for_flags(
             )
             queued += 1
         except Exception:  # noqa: BLE001 — best-effort upgrade
+            logger.exception("full review of %s failed", game_id)
+            mark_review_error(connection, review_id, "full review failed")
             continue
         if queued >= FULL_TIER_QUEUE_CAP:
             break
@@ -193,29 +199,19 @@ def run_insights(
         f"{'Lichess' if source == 'lichess' else 'Chess.com'}",
     )
 
-    review_ids: list[str] = []
-    analyzed = 0
-    skipped_cached = 0
     games_capped = False
     mistake_run_id: int | None = None
 
     try:
-        if source == "lichess":
-            games, games_capped = lichess.collect_games(
-                username,
-                since,
-                time_class=time_class,
-                max_games=max_games,
-                fetch_text=fetch_text,
-            )
-        else:
-            games, games_capped = chesscom.collect_games(
-                username,
-                since,
-                time_class=time_class,
-                max_games=max_games,
-                fetch_json=fetch_json,
-            )
+        games, games_capped = ingest.collect(
+            source,
+            username,
+            since,
+            time_class=None if time_class == ALL_TIME_CLASSES else time_class,
+            max_games=max_games,
+            fetch_json=fetch_json,
+            fetch_text=fetch_text,
+        )
         connection.execute(
             "UPDATE insight_runs SET games_capped = ? WHERE run_id = ?",
             (1 if games_capped else 0, run_id),
@@ -232,81 +228,46 @@ def run_insights(
         )
         # Practice puzzles come from persist_practice_flags after metrics — not a
         # second full Stockfish/Maia pass per game (that made 30-day runs unusable).
-        mistake_run_id = _start_run(connection, user_id, username, since)
+        mistake_run_id = _start_run(connection, user_id, username, since, source)
 
-        for idx, (pgn, meta) in enumerate(games):
-            if cancelled():
-                break
-            game_id = game_identity.resolve_game_id(
-                source=source, pgn=pgn, meta=meta
-            )
-            upsert_game(connection, game_id=game_id, source=source, pgn=pgn, meta=meta)
-            connection.execute(
-                "INSERT OR IGNORE INTO insight_run_games (run_id, game_id) VALUES (?, ?)",
-                (run_id, game_id),
-            )
-            connection.commit()
-
+        def after_game(
+            idx: int, game_id: str, meta: dict[str, Any], so_far: Reviewed
+        ) -> None:
+            if game_id:
+                connection.execute(
+                    "INSERT OR IGNORE INTO insight_run_games (run_id, game_id) VALUES (?, ?)",
+                    (run_id, game_id),
+                )
             user_color = meta.get("user_color") or "white"
-            user_rating = meta.get("user_rating")
-            try:
-                user_rating = int(user_rating) if user_rating is not None else None
-            except (TypeError, ValueError):
-                user_rating = None
-
-            existing = find_review(
-                connection,
-                user_id=user_id,
-                game_id=game_id,
-                depth_tier="shallow",
-            )
-            if existing is not None and existing["status"] == "complete":
-                review_ids.append(str(existing["review_id"]))
-                skipped_cached += 1
-            else:
-                review_id = create_pending_review(
-                    connection,
-                    user_id=user_id,
-                    game_id=game_id,
-                    user_color=user_color,
-                    depth_tier="shallow",
-                    user_rating=user_rating,
-                )
-                analyze_and_store(
-                    connection,
-                    review_id=review_id,
-                    pgn=pgn,
-                    user_color=user_color,
-                    depth_tier="shallow",
-                    engine=engine,
-                    user_rating=user_rating,
-                )
-                review_ids.append(review_id)
-                analyzed += 1
-
-            progress = (idx + 1) / total
-            opponent = (
-                meta.get("black_name") if user_color == "white" else meta.get("white_name")
-            ) or "opponent"
+            opponent = meta.get("opponent") or "opponent"
             connection.execute(
                 "UPDATE insight_runs SET progress = ?, games_analyzed = ?, stage = 'analyzing', "
                 "stage_detail = ?, updated_at = CURRENT_TIMESTAMP WHERE run_id = ?",
                 (
-                    progress,
-                    analyzed + skipped_cached,
-                    f"{user_color[:1].upper()}{user_color[1:]} vs {opponent}",
+                    (idx + 1) / total,
+                    len(so_far.review_ids),
+                    f"{user_color.capitalize()} vs {opponent}",
                     run_id,
                 ),
             )
             connection.commit()
             emit("progress", {
                 "run_id": run_id,
-                "progress": progress,
-                "games_analyzed": analyzed + skipped_cached,
-                "newly_analyzed": analyzed,
-                "cached": skipped_cached,
+                "progress": (idx + 1) / total,
+                "games_analyzed": len(so_far.review_ids),
+                "newly_analyzed": len(so_far.new_ids),
+                "cached": len(so_far.review_ids) - len(so_far.new_ids),
+                "failed": len(so_far.failed),
                 "games_capped": games_capped,
             })
+
+        result = review_games(
+            connection, user_id=user_id, source=source, games=games, engine=engine,
+            on_game=after_game, is_cancelled=cancelled,
+        )
+        review_ids = result.review_ids
+        analyzed = len(result.new_ids)
+        skipped_cached = len(review_ids) - analyzed
 
         if mistake_run_id is not None:
             _update_run(
@@ -321,6 +282,7 @@ def run_insights(
             connection, run_id, "measuring", "Measuring every move you played"
         )
         metrics = compute_tier1_metrics(connection, review_ids=review_ids)
+        metrics["games_failed"] = len(result.failed)
         _set_stage(connection, run_id, "practice", "Selecting positions worth drilling")
         flags_written = persist_practice_flags(
             connection,
@@ -404,7 +366,7 @@ def run_insights(
                     connection.commit()
                     payload["metrics"] = metrics
             except Exception:  # noqa: BLE001 — never fail a finished run for upgrades
-                pass
+                logger.exception("full reviews after run %s failed", run_id)
 
         return payload
 

@@ -87,7 +87,9 @@ def build_repertoire_router(app: FastAPI) -> APIRouter:  # noqa: ARG001 — pari
                 detail=f"{request.expected_uci} is not legal in that position",
             )
         verdict = request.verdict if request.verdict in VERDICTS else None
-        correct = played == expected
+        correct = played == expected or played.uci() in repertoire.accepted_moves(
+            connection, int(user["id"]), request.card_id
+        )
         result = repertoire.record_attempt(
             connection,
             int(user["id"]),

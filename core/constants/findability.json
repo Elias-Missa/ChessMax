@@ -1,4 +1,7 @@
 {
+  "_model_version_comment": "Bumped whenever core/findability.py changes what the same constants mean, so stored scores are recomputed. 2: unlisted moves can count as acceptable, and the clock scales odds instead of the probability.",
+  "model_version": 2,
+
   "_comment": "Game Review 2.0 findability constants. Refitting rewrites this file, never code. The visibility weights and the calibration below are FITTED (Phase 3); the tau / gate / alternate constants are still the spec's placeholders.",
 
   "tau": 2.5,

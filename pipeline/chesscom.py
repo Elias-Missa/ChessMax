@@ -15,10 +15,11 @@ import json
 import re
 import time
 import urllib.error
-import urllib.request
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 from typing import Any
+
+from pipeline import http
 
 LOOKBACK_DAYS = 90
 MAX_GAMES = 300
@@ -58,27 +59,25 @@ def default_since(days: int = LOOKBACK_DAYS) -> datetime:
     return datetime.now(timezone.utc) - timedelta(days=days)
 
 
-def _default_fetch_json(url: str, user_agent: str, *, retries: int = 3) -> dict[str, Any]:
-    """GET ``url`` as JSON with a real User-Agent and simple 429 backoff."""
+def _default_fetch_json(url: str, user_agent: str) -> dict[str, Any]:
+    """GET ``url`` as JSON with a real User-Agent."""
 
-    request = urllib.request.Request(url, headers={"User-Agent": user_agent})
-    last_error: Exception | None = None
-    for attempt in range(retries):
-        try:
-            with urllib.request.urlopen(request) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            last_error = exc
-            if exc.code == 404:
-                raise ChesscomNotFound(url) from exc
-            if exc.code in (401, 403):
-                raise ChesscomPrivate(url) from exc
-            if exc.code == 429 and attempt < retries - 1:
-                time.sleep(2.0 * (attempt + 1))  # back off and retry
-                continue
-            raise
-    assert last_error is not None
-    raise last_error
+    try:
+        return json.loads(http.get_text(url, {"User-Agent": user_agent}))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise ChesscomNotFound(url) from exc
+        if exc.code in (401, 403):
+            raise ChesscomPrivate(url) from exc
+        raise ChesscomError(
+            f"Chess.com answered with an error ({exc.code}). Try again in a few minutes.",
+            kind="unavailable",
+        ) from exc
+    except (OSError, ValueError) as exc:
+        raise ChesscomError(
+            "Chess.com could not be reached. Check the connection and try again.",
+            kind="unavailable",
+        ) from exc
 
 
 def _archive_in_window(archive_url: str, since: datetime) -> bool:

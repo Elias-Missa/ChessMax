@@ -31,13 +31,13 @@ def _vol(
     )
 
 
-def _lines(best: int, second: int = 0, played: int | None = None) -> list[TopLine]:
+def _lines(best: int, second: int | None = None, played: int | None = None) -> list[TopLine]:
     lines = [
-        TopLine("best", "Best", ["Best"], best),
-        TopLine("second", "Second", ["Second"], second),
+        TopLine("e2e4", "Best", ["Best"], best),
+        TopLine("d2d4", "Second", ["Second"], best if second is None else second),
     ]
     if played is not None:
-        lines.append(TopLine("played", "Played", ["Played"], played))
+        lines.append(TopLine("a2a3", "Played", ["Played"], played))
     return lines
 
 
@@ -84,7 +84,7 @@ def _pair(
         top_lines=top_lines or _lines(prev_eval),
     )
     next_ply = _ply(
-        move_uci="reply",
+        move_uci="a7a6",
         eval_cp=-after_eval_for_mover,
         score=next_v,
         top_lines=_lines(-after_eval_for_mover),
@@ -95,7 +95,7 @@ def _pair(
 class TestPrimaryLabels:
     def test_brilliant(self) -> None:
         prev, next_ply = _pair(
-            move_uci="best",
+            move_uci="e2e4",
             prev_v=70,
             next_v=50,
             top_lines=_lines(100, -120),
@@ -106,37 +106,37 @@ class TestPrimaryLabels:
         assert classification.secondary is None
 
     def test_great(self) -> None:
-        prev, next_ply = _pair(move_uci="best", prev_v=30, top_lines=_lines(100, 50))
+        prev, next_ply = _pair(move_uci="e2e4", prev_v=30, top_lines=_lines(100, 50))
         classification = classify_move(prev, next_ply)
         assert classification is not None
         assert classification.primary == "great"
 
     def test_best(self) -> None:
-        prev, next_ply = _pair(move_uci="best", prev_v=10, top_lines=_lines(100, 50))
+        prev, next_ply = _pair(move_uci="e2e4", prev_v=10, top_lines=_lines(100, 50))
         classification = classify_move(prev, next_ply)
         assert classification is not None
         assert classification.primary == "best"
 
     def test_good(self) -> None:
-        prev, next_ply = _pair(move_uci="played", after_eval_for_mover=80)
+        prev, next_ply = _pair(move_uci="a2a3", after_eval_for_mover=80)
         classification = classify_move(prev, next_ply)
         assert classification is not None
         assert classification.primary == "good"
 
     def test_inaccuracy(self) -> None:
-        prev, next_ply = _pair(move_uci="played", after_eval_for_mover=20)
+        prev, next_ply = _pair(move_uci="a2a3", after_eval_for_mover=20)
         classification = classify_move(prev, next_ply)
         assert classification is not None
         assert classification.primary == "inaccuracy"
 
     def test_mistake(self) -> None:
-        prev, next_ply = _pair(move_uci="played", after_eval_for_mover=-50)
+        prev, next_ply = _pair(move_uci="a2a3", after_eval_for_mover=-50)
         classification = classify_move(prev, next_ply)
         assert classification is not None
         assert classification.primary == "mistake"
 
     def test_blunder(self) -> None:
-        prev, next_ply = _pair(move_uci="played", after_eval_for_mover=-150)
+        prev, next_ply = _pair(move_uci="a2a3", after_eval_for_mover=-150)
         classification = classify_move(prev, next_ply)
         assert classification is not None
         assert classification.primary == "blunder"
@@ -144,20 +144,20 @@ class TestPrimaryLabels:
 
 class TestSecondaryTags:
     def test_routine_miss(self) -> None:
-        prev, next_ply = _pair(move_uci="played", after_eval_for_mover=-50, prev_v=10)
+        prev, next_ply = _pair(move_uci="a2a3", after_eval_for_mover=-50, prev_v=10)
         classification = classify_move(prev, next_ply)
         assert classification is not None
         assert classification.secondary == "routine_miss"
 
     def test_critical_miss(self) -> None:
-        prev, next_ply = _pair(move_uci="played", after_eval_for_mover=-50, prev_v=65)
+        prev, next_ply = _pair(move_uci="a2a3", after_eval_for_mover=-50, prev_v=65)
         classification = classify_move(prev, next_ply)
         assert classification is not None
         assert classification.secondary == "critical_miss"
 
     def test_practical(self) -> None:
         prev, next_ply = _pair(
-            move_uci="played",
+            move_uci="a2a3",
             prev_eval=-300,
             after_eval_for_mover=-320,
             prev_v=20,
@@ -171,7 +171,7 @@ class TestSecondaryTags:
 
     def test_simplification(self) -> None:
         prev, next_ply = _pair(
-            move_uci="played",
+            move_uci="a2a3",
             prev_eval=300,
             after_eval_for_mover=260,
             prev_v=50,
@@ -184,13 +184,13 @@ class TestSecondaryTags:
         assert classification.secondary == "simplification"
 
     def test_defusal(self) -> None:
-        prev, next_ply = _pair(move_uci="best", prev_v=40, next_v=10)
+        prev, next_ply = _pair(move_uci="e2e4", prev_v=40, next_v=10)
         classification = classify_move(prev, next_ply)
         assert classification is not None
         assert classification.secondary == "defusal"
 
     def test_complication(self) -> None:
-        prev, next_ply = _pair(move_uci="best", prev_v=40, next_v=70)
+        prev, next_ply = _pair(move_uci="e2e4", prev_v=40, next_v=70)
         classification = classify_move(prev, next_ply)
         assert classification is not None
         assert classification.secondary == "complication"
@@ -199,7 +199,7 @@ class TestSecondaryTags:
 class TestEdges:
     def test_last_ply_uses_played_line_and_zero_v_delta(self) -> None:
         prev = _ply(
-            move_uci="played",
+            move_uci="a2a3",
             eval_cp=100,
             score=40,
             top_lines=_lines(100, 90, played=80),
@@ -213,12 +213,12 @@ class TestEdges:
 
     def test_terminal_next_position_uses_played_line_without_v_delta(self) -> None:
         prev = _ply(
-            move_uci="played",
+            move_uci="a2a3",
             eval_cp=100,
             score=40,
             top_lines=_lines(100, 90, played=20),
         )
-        next_ply = _ply(move_uci="reply", eval_cp=0, score=None, reason="checkmate")
+        next_ply = _ply(move_uci="a7a6", eval_cp=0, score=None, reason="checkmate")
         classification = classify_move(prev, next_ply)
         assert classification is not None
         assert classification.primary == "inaccuracy"
@@ -226,12 +226,12 @@ class TestEdges:
         assert classification.v_delta == 0.0
 
     def test_terminal_prev_position_is_undefined(self) -> None:
-        prev = _ply(move_uci="best", eval_cp=0, score=None, reason="checkmate")
+        prev = _ply(move_uci="e2e4", eval_cp=0, score=None, reason="checkmate")
         assert classify_move(prev, None) is None
 
     def test_mate_scores_are_already_centipawns(self) -> None:
         prev, next_ply = _pair(
-            move_uci="played",
+            move_uci="a2a3",
             prev_eval=1900,
             after_eval_for_mover=1700,
             prev_v=30,

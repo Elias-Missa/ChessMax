@@ -13,9 +13,11 @@ to be*.
 
 from __future__ import annotations
 
-from typing import Any
+import io
+from collections.abc import Mapping
 
 import chess
+import chess.pgn
 
 from chess_vol.analyze import PlyResult
 from chess_vol.findability_review import move_evals_from_ply
@@ -25,14 +27,51 @@ from core.human_eval import HumanEvalConstants, human_eval
 from core.vol_advice import VolAdviceConstants, vol_advice
 
 
+Ratings = Mapping[chess.Color, int | None]
+
+
+def game_ratings(
+    pgn: str, *, user_color: str | None = None, user_rating: int | None = None
+) -> dict[chess.Color, int | None]:
+    """Each player's rating, from the PGN headers.
+
+    A rating the user typed in wins for their own colour. When only one side is
+    known, the other is assumed to be about as strong.
+    """
+
+    headers = chess.pgn.read_headers(io.StringIO(pgn))
+
+    def header(tag: str) -> int | None:
+        try:
+            value = int(str(headers.get(tag, ""))) if headers is not None else 0
+        except ValueError:
+            return None
+        return value if value > 0 else None
+
+    ratings = {chess.WHITE: header("WhiteElo"), chess.BLACK: header("BlackElo")}
+    if user_rating is not None:
+        if user_color in ("white", "black"):
+            ratings[user_color == "white"] = int(user_rating)
+        else:
+            for color, known in ratings.items():
+                if known is None:
+                    ratings[color] = int(user_rating)
+    known_rating = ratings[chess.WHITE] or ratings[chess.BLACK]
+    return {color: value or known_rating for color, value in ratings.items()}
+
+
 def attach_human_eval(
     results: list[PlyResult],
     policy_fn: PolicyFn,
     constants: HumanEvalConstants | None = None,
     *,
-    user_rating: int | None = None,
+    ratings: Ratings | None = None,
 ) -> None:
-    """Set ``ply.human_eval`` on every scorable ply, in place."""
+    """Set ``ply.human_eval`` on every scorable ply, in place.
+
+    ``ratings`` holds one rating per colour. Each position is judged by what a
+    player of the *mover's* strength would do, not by one rating for both sides.
+    """
 
     consts = constants if constants is not None else HumanEvalConstants.load()
     for ply in results:
@@ -50,7 +89,7 @@ def attach_human_eval(
                 ply.fen_before,
                 move_evals,
                 policy_fn,
-                user_rating=user_rating,
+                mover_rating=(ratings or {}).get(chess.Board(ply.fen_before).turn),
                 constants=consts,
             )
         except Exception:  # noqa: BLE001 — an enrichment must never sink a review
@@ -91,14 +130,14 @@ def attach_all(
     results: list[PlyResult],
     policy_fn: PolicyFn | None,
     *,
-    user_rating: int | None = None,
+    ratings: Ratings | None = None,
 ) -> None:
     """Both enrichments. ``policy_fn=None`` still gets the steering advice,
     which needs no human model at all."""
 
     if policy_fn is not None:
-        attach_human_eval(results, policy_fn, user_rating=user_rating)
+        attach_human_eval(results, policy_fn, ratings=ratings)
     attach_vol_advice(results)
 
 
-__all__ = ["attach_all", "attach_human_eval", "attach_vol_advice"]
+__all__ = ["attach_all", "attach_human_eval", "attach_vol_advice", "game_ratings"]

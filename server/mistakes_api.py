@@ -19,7 +19,7 @@ import logging
 import sqlite3
 import threading
 from collections.abc import AsyncIterator
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import chess
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
@@ -27,7 +27,8 @@ from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from pipeline import chesscom
-from server import db
+from pipeline.ingest import SOURCE_NAMES, IngestError
+from server import db, practice
 from server.deps import current_user, get_connection
 from server.mistakes_run import generate_mistakes
 
@@ -45,6 +46,7 @@ class UsernameRequest(BaseModel):
 class GenerateRequest(BaseModel):
     chesscom_username: str | None = Field(default=None, max_length=64)
     since_days: int = Field(default=chesscom.LOOKBACK_DAYS, ge=1, le=365)
+    source: Literal["chesscom", "lichess"] = "chesscom"
     time_class: str | None = Field(default=None, max_length=16)
     max_games: int = Field(default=chesscom.MAX_GAMES, ge=1, le=chesscom.MAX_GAMES)
 
@@ -66,6 +68,8 @@ def _default_generate(
     maia_topk_fn: Callable[[str], list[str] | None] | None,
     time_class: str | None = None,
     max_games: int = chesscom.MAX_GAMES,
+    source: str = "chesscom",
+    fetch_text: Any = None,
 ) -> dict[str, int]:
     """Real-engine generation: one Stockfish + one lc0 + one vol engine per run."""
 
@@ -99,6 +103,8 @@ def _default_generate(
             maia_topk_fn=run_maia_topk,
             volatility_fn=volatility_fn,
             fetch_json=fetch_json,
+            fetch_text=fetch_text,
+            source=source,
             on_event=on_event,
             is_cancelled=is_cancelled,
             time_class=time_class,
@@ -183,16 +189,22 @@ def build_mistakes_router(app: FastAPI) -> APIRouter:
         connection: sqlite3.Connection = Depends(get_connection),
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, object]:
-        row = connection.execute(
-            "SELECT * FROM mistake_puzzles WHERE user_id = ? AND solved = 0 "
-            "ORDER BY id LIMIT 1",
-            (user["id"],),
-        ).fetchone()
-        if row is None:
+        user_id = int(user["id"])
+        practice.sync_mistakes(connection, user_id)
+        card = practice.next_card(connection, user_id, (practice.MISTAKE,))
+        if card is None:
+            waiting = practice.summary(connection, user_id)["by_kind"][practice.MISTAKE]
             raise HTTPException(
                 status_code=404,
-                detail="No mistake puzzles yet — generate from your games first.",
+                detail=(
+                    "All caught up. Your solved positions come back when they are due."
+                    if waiting["total"]
+                    else "No mistake puzzles yet — generate from your games first."
+                ),
             )
+        row = connection.execute(
+            "SELECT * FROM mistake_puzzles WHERE id = ?", (int(card["ref"]),)
+        ).fetchone()
         pv = (row["solution_moves"] or "").split()
         return {
             "position_id": row["id"],
@@ -200,7 +212,30 @@ def build_mistakes_router(app: FastAPI) -> APIRouter:
             "side_to_move": row["side_to_move"],
             "bucket": row["bucket"],
             "ply_count": len(pv),
+            "seen": int(card["reps"]),
         }
+
+    def _owned(
+        connection: sqlite3.Connection, user: sqlite3.Row, puzzle_id: int
+    ) -> tuple[sqlite3.Row, int]:
+        row = connection.execute(
+            "SELECT * FROM mistake_puzzles WHERE id = ? AND user_id = ?",
+            (puzzle_id, user["id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Puzzle not found")
+        with connection:
+            return row, practice.card_for_mistake(connection, row)
+
+    @router.post("/mistakes/{puzzle_id}/skip")
+    def skip(
+        puzzle_id: int,
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> dict[str, bool]:
+        _, card_id = _owned(connection, user, puzzle_id)
+        practice.skip(connection, int(user["id"]), card_id)
+        return {"ok": True}
 
     @router.post("/mistakes/{puzzle_id}/attempt")
     def attempt(
@@ -209,15 +244,22 @@ def build_mistakes_router(app: FastAPI) -> APIRouter:
         connection: sqlite3.Connection = Depends(get_connection),
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, object]:
-        row = connection.execute(
-            "SELECT * FROM mistake_puzzles WHERE id = ? AND user_id = ?",
-            (puzzle_id, user["id"]),
-        ).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Puzzle not found")
-
+        row, card_id = _owned(connection, user, puzzle_id)
         best_uci = row["best_move"]
+        # The move that lost the game is never an answer, whatever a quick
+        # check says. Anything else close to the best move is.
+        alternative = False
         solved = request.move == best_uci
+        if not solved and request.move != row["user_actual_move"]:
+            try:
+                alternative = solved = bool(
+                    practice.near_best(row["fen"], request.move, app.state.analyze_fn)
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        due_at = practice.record(
+            connection, int(user["id"]), card_id, remembered=solved, move=request.move
+        )
         connection.execute(
             "UPDATE mistake_puzzles SET attempts = attempts + 1, solved = MAX(solved, ?) "
             "WHERE id = ?",
@@ -236,6 +278,8 @@ def build_mistakes_router(app: FastAPI) -> APIRouter:
         return {
             "status": "solved" if solved else "failed",
             "solved": solved,
+            "alternative": alternative,
+            "due_at": due_at,
             "bucket": row["bucket"],
             "best_move_uci": best_uci,
             "best_move_san": san(best_uci),
@@ -261,16 +305,20 @@ def build_mistakes_router(app: FastAPI) -> APIRouter:
         user: sqlite3.Row = Depends(current_user),
     ) -> EventSourceResponse:
         user_id = int(user["id"])
-        username = (request_body.chesscom_username or user["chesscom_username"] or "").strip()
+        source = request_body.source
+        column = {"chesscom": "chesscom_username", "lichess": "lichess_username"}[source]
+        username = (request_body.chesscom_username or user[column] or "").strip()
         if not username:
-            raise HTTPException(status_code=400, detail="No Chess.com username set.")
+            raise HTTPException(
+                status_code=400, detail=f"No {SOURCE_NAMES[source]} username set."
+            )
         if request_body.chesscom_username:
             # Persist a freshly supplied name (short-lived connection; the worker
             # opens its own for the long-running generation).
             setup = db.connect(app.state.db_path)
             try:
                 setup.execute(
-                    "UPDATE users SET chesscom_username = ? WHERE id = ?", (username, user_id)
+                    f"UPDATE users SET {column} = ? WHERE id = ?", (username, user_id)
                 )
                 setup.commit()
             finally:
@@ -286,6 +334,7 @@ def build_mistakes_router(app: FastAPI) -> APIRouter:
         max_games = int(request_body.max_games)
         gen_fn = getattr(app.state, "mistakes_generate_fn", None)
         fetch_json = getattr(app.state, "fetch_json", None)
+        fetch_text = getattr(app.state, "fetch_text", None)
         maia_topk_fn = getattr(app.state, "maia_topk_fn", None)
 
         # Claim the per-user slot last, so nothing between here and the worker's
@@ -318,7 +367,7 @@ def build_mistakes_router(app: FastAPI) -> APIRouter:
                         connection,
                         user_id=user_id, username=username, since=since,
                         on_event=on_event, is_cancelled=cancelled.is_set,
-                        time_class=time_class, max_games=max_games,
+                        time_class=time_class, max_games=max_games, source=source,
                     )
                 else:
                     _default_generate(
@@ -327,10 +376,11 @@ def build_mistakes_router(app: FastAPI) -> APIRouter:
                         on_event=on_event, is_cancelled=cancelled.is_set,
                         fetch_json=fetch_json, maia_topk_fn=maia_topk_fn,
                         time_class=time_class, max_games=max_games,
+                        source=source, fetch_text=fetch_text,
                     )
             except _Cancelled:
                 logger.info("client disconnected; mistakes generation stopped")
-            except chesscom.ChesscomError as exc:
+            except IngestError as exc:
                 schedule({
                     "event": "error",
                     "data": json.dumps({"message": str(exc), "kind": exc.kind}),

@@ -46,3 +46,25 @@ def test_result_from_chesscom() -> None:
         )
         == "0-1"
     )
+
+
+def test_a_chesscom_game_without_an_id_is_identified_by_its_moves() -> None:
+    other = PGN.replace("3. Bb5 a6", "3. Bc4 Bc5")
+    ids = {
+        game_identity.resolve_game_id(source="chesscom", pgn=pgn, meta=meta)
+        for pgn in (PGN, other)
+        for meta in ({}, {"white_username": "Alice"})
+    }
+    assert len(ids) == 2
+    assert all(i.startswith("pgn:") for i in ids)
+    assert game_identity.resolve_game_id(source="lichess", pgn=PGN) in ids
+
+
+def test_set_up_positions_with_the_same_moves_are_different_games() -> None:
+    def game(fen: str) -> str:
+        return f'[SetUp "1"]\n[FEN "{fen}"]\n\n1. Kd2 Kd7 *'
+
+    a = game_identity.pgn_san_hash(game("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"))
+    b = game_identity.pgn_san_hash(game("4k3/8/8/8/8/8/3P4/4K3 w - - 0 1").replace("Kd2", "Ke2"))
+    c = game_identity.pgn_san_hash(game("4k3/7p/8/8/8/8/4P3/4K3 w - - 0 1"))
+    assert len({a, b, c}) == 3

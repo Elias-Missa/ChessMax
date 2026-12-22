@@ -135,8 +135,8 @@ def candidates_from_own_games(
             """
             SELECT rm.detail, r.user_color, r.game_id
             FROM review_moves rm
-            JOIN reviews r ON r.review_id = rm.review_id
-            WHERE r.user_id = ? AND r.status = 'complete' AND rm.detail IS NOT NULL
+            JOIN best_reviews r ON r.review_id = rm.review_id
+            WHERE r.user_id = ? AND rm.detail IS NOT NULL
             ORDER BY RANDOM() LIMIT ?
             """,
             (user_id, limit),

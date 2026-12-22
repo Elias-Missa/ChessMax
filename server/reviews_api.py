@@ -21,10 +21,12 @@ from server.findability_features import ensure_fresh_findability, score_from_pay
 from server.reviews import (
     analyze_and_store,
     create_pending_review,
+    ensure_graded,
     find_review,
     get_review,
     list_reviews,
     mark_review_error,
+    regrade_review,
     upsert_game,
 )
 
@@ -207,6 +209,12 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
                 depth_tier=body.depth_tier,
             )
             if existing is not None and existing["status"] == "complete":
+                # The same game seen from the other side: the engine work
+                # stands, only whose mistakes they are changes.
+                if existing["user_color"] != body.user_color:
+                    regrade_review(
+                        connection, str(existing["review_id"]), user_color=body.user_color
+                    )
                 return {
                     "review_id": existing["review_id"],
                     "cached": True,
@@ -272,8 +280,9 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
                 if resumed:
                     logger.info("resumed orphaned review job %s", review_id)
         # B.3: constants refit → recompute scores from stored features (no engine).
-        if row["status"] == "complete" and row["depth_tier"] == "full":
+        if row["status"] == "complete":
             try:
+                ensure_graded(connection, [review_id])
                 ensure_fresh_findability(connection, review_id)
                 row = get_review(connection, review_id, user_id=int(user["id"])) or row
             except Exception:  # noqa: BLE001

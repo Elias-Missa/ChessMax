@@ -22,6 +22,7 @@ from typing import Any, Callable, Iterator
 import chess
 import chess.pgn
 
+from core.clocks import parse_time_control
 from server.engine import MATE_SCORE_CP
 
 # --------------------------------------------------------------------------- #
@@ -34,7 +35,8 @@ PASS2_DEPTH = 20          # deep verification of candidates
 PASS2_MULTIPV = 4
 DECISIVE_CP = 200         # |eval| above this = decided outcome category
 TACTIC_GAP_CP = 150       # best vs 2nd-best gap that marks an "only move"
-CLOCK_FLOOR_S = 30        # drop moves played with < this many seconds left
+CLOCK_FLOOR_S = 30        # never call more than this many seconds "low"
+CLOCK_FLOOR_SHARE = 0.10  # ... and in fast games, only this share of the start
 MAIA_NET = 1900
 MAIA_TOPK = 3
 
@@ -74,6 +76,16 @@ def parse_clk_seconds(comment: str | None) -> float | None:
     for value in values:                # H:MM:SS, MM:SS, or SS
         seconds = seconds * 60 + value
     return seconds
+
+
+def clock_floor(time_control: object, *, ceiling_s: float = CLOCK_FLOOR_S) -> float:
+    """Seconds under which a mistake says more about the clock than the player.
+
+    A flat 30 seconds threw out half of every one-minute game.
+    """
+
+    base, _ = parse_time_control(time_control)
+    return ceiling_s if base is None else min(ceiling_s, base * CLOCK_FLOOR_SHARE)
 
 
 def outcome_category(eval_cp: int, *, decisive_cp: int = DECISIVE_CP) -> int:
@@ -196,6 +208,9 @@ def detect_mistakes(
 
     meta = meta or {}
     board = game.board()
+    floor_s = clock_floor(
+        meta.get("time_control") or game.headers.get("TimeControl"), ceiling_s=clock_floor_s
+    )
 
     for node in game.mainline():
         move = node.move
@@ -212,7 +227,7 @@ def detect_mistakes(
         ply_number = board.ply()
 
         # Filter 2: clock floor. Scramble errors aren't instructive.
-        if clock_seconds is not None and clock_seconds < clock_floor_s:
+        if clock_seconds is not None and clock_seconds < floor_s:
             board.push(move)
             continue
 

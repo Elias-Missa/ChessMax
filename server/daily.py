@@ -242,12 +242,13 @@ def start_phase(
         """,
         (int(session_id), phase),
     )
-    # A finished phase re-entered goes back to active: the player may keep
-    # practising past the point they marked it done, and that time is real.
+    # A finished phase re-entered stays done: the extra time counts, and going
+    # back for more must not take the day (and the streak) away again. Which
+    # clock runs is therefore the session's business, not the status's.
     connection.execute(
         """
         UPDATE daily_phase_runs
-           SET status = 'active',
+           SET status = CASE WHEN status = 'done' THEN 'done' ELSE 'active' END,
                started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
                payload = COALESCE(?, payload)
          WHERE session_id = ? AND phase = ?
@@ -255,9 +256,9 @@ def start_phase(
         (json.dumps(payload) if payload is not None else None, int(session_id), phase),
     )
     connection.execute(
-        "UPDATE daily_sessions SET started_at = COALESCE(started_at, CURRENT_TIMESTAMP)"
-        " WHERE id = ?",
-        (int(session_id),),
+        "UPDATE daily_sessions SET active_phase = ?,"
+        " started_at = COALESCE(started_at, CURRENT_TIMESTAMP) WHERE id = ?",
+        (phase, int(session_id)),
     )
     connection.commit()
     return connection.execute(
@@ -309,14 +310,17 @@ def finish_phase(
         raise ValueError(f"unknown status: {status!r}")
     if seconds:
         add_seconds(connection, session_id, phase, seconds)
+    # Skipping out of a second round does not undo the first.
     connection.execute(
         """
         UPDATE daily_phase_runs
-           SET status = ?, completed_at = CURRENT_TIMESTAMP
+           SET status = CASE WHEN status = 'done' THEN 'done' ELSE ? END,
+               completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP)
          WHERE session_id = ? AND phase = ?
         """,
         (status, int(session_id), phase),
     )
+    _stop_clock(connection, session_id, phase)
     _resync(connection, session_id)
 
 
@@ -334,7 +338,15 @@ def reopen_phase(
         """,
         (int(session_id), phase),
     )
+    _stop_clock(connection, session_id, phase)
     _resync(connection, session_id)
+
+
+def _stop_clock(connection: sqlite3.Connection, session_id: int, phase: str) -> None:
+    connection.execute(
+        "UPDATE daily_sessions SET active_phase = NULL WHERE id = ? AND active_phase = ?",
+        (int(session_id), phase),
+    )
 
 
 def _resync(connection: sqlite3.Connection, session_id: int) -> None:
@@ -392,7 +404,10 @@ def session_payload(
             }
         )
     done = sum(1 for p in phases if p["status"] == DONE)
-    active = next((p["key"] for p in phases if p["status"] == ACTIVE), None)
+    # Read fresh: the caller may hold the session row from before the change.
+    active = connection.execute(
+        "SELECT active_phase FROM daily_sessions WHERE id = ?", (int(session["id"]),)
+    ).fetchone()["active_phase"]
     return {
         "session_id": int(session["id"]),
         "day": str(session["day"]),
@@ -544,10 +559,9 @@ def pick_loss(
                g.black_name  AS black_name,
                g.opening_name AS opening_name,
                g.played_at   AS played_at
-        FROM reviews r
+        FROM best_reviews r
         JOIN games g ON g.game_id = r.game_id
-        WHERE r.user_id = ? AND r.status = 'complete'
-        GROUP BY r.game_id
+        WHERE r.user_id = ?
         """,
         (int(user_id),),
     ).fetchall()

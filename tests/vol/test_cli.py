@@ -107,7 +107,7 @@ class TestAnalyze:
         assert result.exit_code == 0, result.output
         lines = [line for line in result.output.splitlines() if "ply" in line]
         assert len(lines) >= 4
-        assert engine.call_count == 4
+        assert engine.call_count == 5  # four moves, and the position after the last
         assert "V " in result.output
         assert "Analysed 4 plies" in result.output
         assert "shallow" in result.output
@@ -138,7 +138,7 @@ class TestAnalyze:
         assert result.exit_code == 0, result.output
         # Phase 1.5 budget for one ply with k=2, recurse_depth=2:
         # 1 + 2 + 4 = 7 analyses (some branches may terminate if checkmate; not here).
-        assert engine.call_count == 7
+        assert engine.call_count == 8  # seven, and the position after the last move
         assert "local" in result.output and "reply" in result.output
         assert "deep" in result.output
 

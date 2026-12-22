@@ -218,6 +218,20 @@ def test_re_entering_a_finished_phase_keeps_counting(tmp_path: Path) -> None:
     assert body["seconds_spent"] == 35
 
 
+def test_going_back_to_a_finished_phase_keeps_the_day_and_the_streak(tmp_path: Path) -> None:
+    client = client_for(create_app(tmp_path / "t.db"))
+    for phase in daily.PHASE_KEYS:
+        client.post(f"/api/daily/phase/{phase}/finish", json={"day": DAY, "seconds": 5})
+    body = client.post("/api/daily/phase/puzzles/start", json={"day": DAY}).json()
+    assert body["complete"] and body["active_phase"] == "puzzles"
+    assert client.get(f"/api/daily/calendar?day={DAY}").json()["streak"]["current"] == 1
+
+    body = client.post(
+        "/api/daily/phase/puzzles/finish", json={"day": DAY, "status": "skipped"}
+    ).json()
+    assert body["complete"] and body["active_phase"] is None
+
+
 # --------------------------------------------------------------------------- #
 # Days, calendar, streak                                                       #
 # --------------------------------------------------------------------------- #

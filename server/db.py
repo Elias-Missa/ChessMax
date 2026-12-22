@@ -201,6 +201,7 @@ CREATE TABLE IF NOT EXISTS mistake_runs (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL,
     chesscom_user TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'chesscom',
     since_date TEXT NOT NULL,
     games_scanned INTEGER NOT NULL DEFAULT 0,
     games_eligible INTEGER NOT NULL DEFAULT 0,
@@ -395,6 +396,7 @@ CREATE TABLE IF NOT EXISTS reviews (
     engine_version     TEXT,
     maia_version       TEXT,
     constants_version  TEXT,
+    grading_version    INTEGER,
     nodes              INTEGER,
     accuracy           REAL,
     fixable_loss       REAL,
@@ -569,6 +571,7 @@ CREATE TABLE IF NOT EXISTS daily_sessions (
     day            TEXT NOT NULL,              -- the player's local YYYY-MM-DD
     phases_done    INTEGER NOT NULL DEFAULT 0,
     seconds_total  INTEGER NOT NULL DEFAULT 0,
+    active_phase   TEXT,                       -- whose clock is running
     started_at     TIMESTAMP,
     completed_at   TIMESTAMP,
     created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -576,6 +579,64 @@ CREATE TABLE IF NOT EXISTS daily_sessions (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_daily_sessions_user ON daily_sessions(user_id, day);
+
+-- Automatic game sync, one row per linked account (server/game_sync.py).
+CREATE TABLE IF NOT EXISTS sync_state (
+    user_id         INTEGER NOT NULL,
+    source          TEXT NOT NULL,             -- chesscom|lichess
+    handle          TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'idle',
+    detail          TEXT,
+    done            INTEGER NOT NULL DEFAULT 0,
+    total           INTEGER NOT NULL DEFAULT 0,
+    new_games       INTEGER NOT NULL DEFAULT 0,
+    last_synced_at  TEXT,
+    PRIMARY KEY (user_id, source),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+-- The shared practice queue (server/practice.py). `ref` names the thing the card
+-- came from within its kind, so the same mistake or position is one card.
+CREATE TABLE IF NOT EXISTS practice_cards (
+    id            INTEGER PRIMARY KEY,
+    user_id       INTEGER NOT NULL,
+    kind          TEXT NOT NULL,               -- puzzle|mistake|repertoire|review
+    ref           TEXT NOT NULL,
+    fen           TEXT NOT NULL,
+    line          TEXT NOT NULL,               -- space-joined UCI, player's move first
+    accepted      TEXT NOT NULL DEFAULT '',    -- other first moves that count
+    title         TEXT NOT NULL DEFAULT '',
+    note          TEXT NOT NULL DEFAULT '',
+    from_book     INTEGER NOT NULL DEFAULT 0,  -- chosen in the Build tab
+    step          INTEGER NOT NULL DEFAULT 0,
+    stability     REAL,
+    difficulty    REAL,
+    reps          INTEGER NOT NULL DEFAULT 0,
+    lapses        INTEGER NOT NULL DEFAULT 0,
+    last_at       TEXT,                        -- null until first answered
+    last_correct  INTEGER,
+    due_at        TEXT NOT NULL,
+    skipped       INTEGER NOT NULL DEFAULT 0,
+    retired       INTEGER NOT NULL DEFAULT 0,
+    created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (user_id, kind, ref),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_practice_due ON practice_cards(user_id, retired, due_at);
+
+-- Every answer, because that is what refitting the schedule would need.
+CREATE TABLE IF NOT EXISTS practice_reviews (
+    id            INTEGER PRIMARY KEY,
+    card_id       INTEGER NOT NULL,
+    user_id       INTEGER NOT NULL,
+    remembered    INTEGER NOT NULL,
+    move          TEXT,
+    elapsed_days  REAL NOT NULL,
+    answered_at   TEXT NOT NULL,
+    FOREIGN KEY (card_id) REFERENCES practice_cards(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_practice_reviews ON practice_reviews(user_id, answered_at);
 
 CREATE TABLE IF NOT EXISTS daily_phase_runs (
     id             INTEGER PRIMARY KEY,

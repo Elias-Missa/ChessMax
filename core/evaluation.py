@@ -56,6 +56,12 @@ def win_prob_cp(cp: int | float) -> float:
     return 1.0 / (1.0 + math.exp(-CP_LOGISTIC_K * bounded))
 
 
+def cp_for_win_prob(prob: float) -> float:
+    """Inverse of :func:`win_prob_cp`: the centipawns that mean this chance."""
+    bounded = max(1e-6, min(1.0 - 1e-6, float(prob)))
+    return math.log(bounded / (1.0 - bounded)) / CP_LOGISTIC_K
+
+
 def clamp_mate_cp(cp: int | float | None, mate: int | None) -> float:
     """Collapse a (cp, mate) pair to a single centipawn value.
 
@@ -93,6 +99,7 @@ __all__ = [
     "MATE_CP_CLAMP",
     "Wdl",
     "clamp_mate_cp",
+    "cp_for_win_prob",
     "delta_w",
     "win_prob",
     "win_prob_cp",

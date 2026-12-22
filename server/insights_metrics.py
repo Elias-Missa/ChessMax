@@ -13,6 +13,11 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import chess
+
+from core.evaluation import cp_for_win_prob
+from server.game_identity import game_url
+from server.reviews import ensure_graded
 from server.insights_narrative import build_narrative
 from server.study_plan import build_study_plan
 from server.insights_pro import (
@@ -28,6 +33,46 @@ from server.insights_pro import (
 SESSION_GAP = timedelta(hours=2)
 PRACTICE_DELTA_W = 15.0
 PRACTICE_FINDABILITY_MIN = 60
+
+
+def load_run_rows(
+    connection: Any, review_ids: list[str]
+) -> tuple[list[Any], dict[str, list[Any]]]:
+    """``(one row per game, moves by review id)`` for these reviews.
+
+    Reviews graded under older rules are brought up to date first, so one report
+    never mixes two meanings of "blunder".
+    """
+
+    if not review_ids:
+        return [], {}
+    ensure_graded(connection, review_ids)
+    placeholders = ",".join("?" for _ in review_ids)
+    game_rows = connection.execute(
+        f"""
+        SELECT r.review_id, r.game_id, r.user_color, r.accuracy, r.loss_type, r.depth_tier,
+               r.total_loss, r.fixable_loss, r.created_at, g.source, g.result,
+               g.white_name, g.black_name, g.white_rating, g.black_rating,
+               g.eco, g.opening_name, g.played_at, g.time_class, g.time_control, g.pgn,
+               AVG(m.volatility) AS mean_vol, COUNT(m.ply) AS ply_count
+        FROM reviews r
+        JOIN games g ON g.game_id = r.game_id
+        LEFT JOIN review_moves m ON m.review_id = r.review_id
+        WHERE r.review_id IN ({placeholders})
+        GROUP BY r.review_id
+        """,
+        review_ids,
+    ).fetchall()
+    moves_by_review: dict[str, list[Any]] = defaultdict(list)
+    for m in connection.execute(
+        f"SELECT review_id, ply, san, phase, is_book, is_user_move, win_prob, delta_w, "
+        f"volatility, time_spent, clock_remaining, classification, findability, detail, "
+        f"tactic_tags FROM review_moves WHERE review_id IN ({placeholders}) "
+        f"ORDER BY review_id, ply",
+        review_ids,
+    ):
+        moves_by_review[str(m["review_id"])].append(m)
+    return game_rows, moves_by_review
 
 
 def compute_tier1_metrics(
@@ -74,14 +119,9 @@ def compute_tier1_metrics(
         empty["study_plan"] = build_study_plan(empty)
         return empty
 
-    placeholders = ",".join("?" for _ in review_ids)
-
-    reviews = connection.execute(
-        f"SELECT review_id, total_loss, fixable_loss, loss_type, depth_tier, game_id, "
-        f"user_color, accuracy, created_at "
-        f"FROM reviews WHERE review_id IN ({placeholders})",
-        review_ids,
-    ).fetchall()
+    game_rows, moves_by_review = load_run_rows(connection, review_ids)
+    reviews = game_rows
+    moves = [m for rows in moves_by_review.values() for m in rows]
 
     total_loss = sum(float(r["total_loss"] or 0) for r in reviews)
     full_reviews = [r for r in reviews if r["depth_tier"] == "full"]
@@ -91,14 +131,8 @@ def compute_tier1_metrics(
 
     tax_counts: dict[str, int] = defaultdict(int)
     for r in reviews:
-        tax_counts[str(r["loss_type"] or "bleed")] += 1
-
-    moves = connection.execute(
-        f"SELECT review_id, ply, san, phase, is_book, is_user_move, win_prob, delta_w, "
-        f"volatility, time_spent, clock_remaining, classification, findability, detail, tactic_tags "
-        f"FROM review_moves WHERE review_id IN ({placeholders}) ORDER BY review_id, ply",
-        review_ids,
-    ).fetchall()
+        if r["loss_type"]:  # only lost games have one
+            tax_counts[str(r["loss_type"])] += 1
 
     high_vol_times: list[float] = []
     low_vol_times: list[float] = []
@@ -114,22 +148,6 @@ def compute_tier1_metrics(
 
     def _avg(xs: list[float]) -> float | None:
         return sum(xs) / len(xs) if xs else None
-
-    game_rows = connection.execute(
-        f"""
-        SELECT r.review_id, r.game_id, r.user_color, r.accuracy, r.loss_type, g.result,
-               g.white_name, g.black_name, g.white_rating, g.black_rating,
-               g.eco, g.opening_name, g.played_at, g.pgn,
-               AVG(m.volatility) AS mean_vol,
-               COUNT(m.ply) AS ply_count
-        FROM reviews r
-        JOIN games g ON g.game_id = r.game_id
-        LEFT JOIN review_moves m ON m.review_id = r.review_id
-        WHERE r.review_id IN ({placeholders})
-        GROUP BY r.review_id
-        """,
-        review_ids,
-    ).fetchall()
 
     buckets = {
         "low": {"label": "Low V (<35)", "wins": 0, "n": 0},
@@ -152,10 +170,6 @@ def compute_tier1_metrics(
             "n": n,
             "win_rate": (b["wins"] / n) if n else 0.0,
         })
-
-    moves_by_review: dict[str, list[Any]] = defaultdict(list)
-    for m in moves:
-        moves_by_review[str(m["review_id"])].append(m)
 
     tier2 = _compute_tier2(game_rows, moves_by_review)
     tier3 = _compute_tier3(game_rows, moves_by_review)
@@ -806,6 +820,39 @@ def _compute_volatility_steering(
     }
 
 
+def _json_list(text: Any) -> list[str]:
+    try:
+        value = json.loads(text) if text else []
+    except (TypeError, json.JSONDecodeError):
+        return []
+    return [str(v) for v in value] if isinstance(value, list) else []
+
+
+def _eval_after(move: Any, detail: dict[str, Any], white_moved: bool) -> int | None:
+    """Centipawns after the move, for the player who made it."""
+
+    after = detail.get("eval_after_cp")  # stored from White's side
+    if after is not None:
+        return int(after) if white_moved else -int(after)
+    if move["win_prob"] is None or move["delta_w"] is None:
+        return None
+    return cp_for_win_prob(float(move["win_prob"]) - float(move["delta_w"]) / 100.0)
+
+
+def _line_uci(fen: Any, line: dict[str, Any]) -> list[str]:
+    """The engine's main line as UCI, as far as it can be replayed."""
+
+    out: list[str] = []
+    if fen:
+        board = chess.Board(str(fen))
+        for san in line.get("pv_san") or []:
+            try:
+                out.append(board.push_san(san).uci())
+            except ValueError:
+                break
+    return out or ([str(line["uci"])] if line.get("uci") else [])
+
+
 def _compute_practice_flags(
     game_rows: list[Any],
     moves_by_review: dict[str, list[Any]],
@@ -835,7 +882,9 @@ def _compute_practice_flags(
                 needs_full = True
             detail = _parse_detail(m["detail"])
             lines = detail.get("top_lines") or []
-            best_uci = (lines[0] or {}).get("uci") if lines else None
+            best = (lines[0] or {}) if lines else {}
+            best_uci = best.get("uci")
+            played_cp = _eval_after(m, detail, meta["user_color"] == "white")
             items.append({
                 "review_id": rid,
                 "game_id": meta["game_id"],
@@ -847,6 +896,15 @@ def _compute_practice_flags(
                 "fen": detail.get("fen_before"),
                 "move_uci": detail.get("move_uci"),
                 "best_uci": best_uci,
+                "best_san": best.get("san"),
+                "line": _line_uci(detail.get("fen_before"), best),
+                "eval_before_cp": detail.get("eval_cp"),
+                "eval_played_cp": played_cp,
+                "tags": _json_list(m["tactic_tags"]),
+                "clock": m["clock_remaining"],
+                "url": game_url(meta["pgn"]),
+                "played_at": meta["played_at"],
+                "time_class": meta["time_class"],
                 "needs_full": needs_full,
                 "opponent": (
                     meta["black_name"] if meta["user_color"] == "white" else meta["white_name"]
@@ -1049,9 +1107,6 @@ def persist_practice_flags(
     Returns the number of flags persisted.
     """
 
-    from server.mistakes import MistakePuzzle
-    from server.mistakes_run import _insert_puzzle
-
     connection.execute("DELETE FROM insight_flags WHERE run_id = ?", (run_id,))
     inserted = 0
     for item in practice.get("items") or []:
@@ -1062,54 +1117,10 @@ def persist_practice_flags(
         if fen:
             parts = str(fen).split()
             side = parts[1] if len(parts) > 1 else None
-        puzzle_id = None
-        if (
-            mistake_run_id is not None
-            and fen
-            and best
-            and played
-            and side
-        ):
-            color = item.get("user_color") or ("white" if side == "w" else "black")
-            puzzle = MistakePuzzle(
-                bucket="blunder" if float(item.get("delta_w") or 0) >= 25 else "missed_win",
-                fen=fen,
-                side_to_move=side,
-                user_color=color[0] if color in ("white", "black") else side,
-                best_move=best,
-                solution_moves=best,
-                user_actual_move=played,
-                eval_before_cp=0,
-                eval_best_cp=0,
-                eval_played_cp=-int(float(item.get("delta_w") or 0) * 3),
-                second_best_gap_cp=None,
-                volatility=item.get("volatility"),
-                maia_solution_rank=1 if item.get("findability") and item["findability"] > 60 else None,
-                maia_best_in_top3=1 if item.get("findability") and item["findability"] > 60 else None,
-                clock_seconds=None,
-                ply_number=int(item.get("ply") or 0),
-                game_url=None,
-                game_id=item.get("game_id"),
-                game_date=None,
-                time_class=None,
-                opponent=item.get("opponent"),
-                caption=(
-                    f"Insights flag: {item.get('san') or played} cost "
-                    f"{float(item.get('delta_w') or 0):.0f} win% points"
-                    + (
-                        f" (findability {item['findability']})"
-                        if item.get("findability") is not None
-                        else " (shallow — open in Game Review for full findability)"
-                    )
-                ),
-            )
-            # mistakes table expects user_color as 'w'/'b' in some paths — check schema
-            # mistake_puzzles.user_color is TEXT; detector uses 'white'/'black' in meta but
-            # stores side letters in tests as 'w'. Keep letter for board side consistency.
-            if puzzle.user_color in ("white", "black"):
-                puzzle.user_color = "w" if puzzle.user_color == "white" else "b"
-            puzzle_id = _insert_puzzle(connection, user_id, mistake_run_id, puzzle)
-
+        puzzle_id = (
+            None if mistake_run_id is None
+            else insert_practice_puzzle(connection, user_id, mistake_run_id, item)
+        )
         connection.execute(
             """
             INSERT INTO insight_flags (
@@ -1137,6 +1148,75 @@ def persist_practice_flags(
         inserted += 1
     connection.commit()
     return inserted
+
+
+def insert_practice_puzzle(
+    connection: Any, user_id: int, mistake_run_id: int, item: dict[str, Any]
+) -> int | None:
+    """Save a flagged move as a Your Mistakes position. ``None`` when it has no
+    position to show, no known evaluation, or is already saved."""
+
+    from server.mistakes import BUCKET_BLUNDER, BUCKET_MISSED_WIN, DECISIVE_CP, MistakePuzzle
+    from server.mistakes_run import _insert_puzzle
+
+    fen, best, played = item.get("fen"), item.get("best_uci"), item.get("move_uci")
+    before, after = item.get("eval_before_cp"), item.get("eval_played_cp")
+    if not (fen and best and played) or before is None or after is None:
+        return None
+    side = str(fen).split()[1]
+    opponent = item.get("opponent") or "your opponent"
+    found = item.get("findability")
+    return _insert_puzzle(connection, user_id, mistake_run_id, MistakePuzzle(
+        bucket=BUCKET_MISSED_WIN if before >= DECISIVE_CP else BUCKET_BLUNDER,
+        fen=fen,
+        side_to_move=side,
+        user_color=side,
+        best_move=best,
+        solution_moves=" ".join(item.get("line") or [best]),
+        user_actual_move=played,
+        eval_before_cp=int(before),
+        eval_best_cp=int(before),
+        eval_played_cp=int(after),
+        second_best_gap_cp=None,
+        volatility=item.get("volatility"),
+        maia_solution_rank=None,
+        maia_best_in_top3=None if found is None else int(found > PRACTICE_FINDABILITY_MIN),
+        clock_seconds=item.get("clock"),
+        ply_number=int(item.get("ply") or 0),
+        game_url=item.get("url"),
+        game_id=item.get("game_id"),
+        game_date=(item.get("played_at") or "")[:10] or None,
+        time_class=item.get("time_class"),
+        opponent=item.get("opponent"),
+        caption=(
+            f"Against {opponent} you played {item.get('san') or played}, which gave up "
+            f"{float(item.get('delta_w') or 0):.0f} points of winning chances. "
+            f"The move was {item.get('best_san') or best}."
+        ),
+    ))
+
+
+def practice_from_reviews(
+    connection: Any, *, user_id: int, review_ids: list[str], username: str, source: str
+) -> int:
+    """Turn the costly moves of freshly synced games into practice positions."""
+
+    if not review_ids:
+        return 0
+    from server.mistakes_run import _start_run, _update_run
+
+    game_rows, moves = load_run_rows(connection, review_ids)
+    items = _compute_practice_flags(game_rows, moves)["items"]
+    run_id = _start_run(connection, user_id, username, datetime.now(timezone.utc), source)
+    made = sum(
+        insert_practice_puzzle(connection, user_id, run_id, item) is not None
+        for item in items
+    )
+    _update_run(
+        connection, run_id, status="done", games_scanned=len(review_ids),
+        games_eligible=len(review_ids), puzzles_created=made,
+    )
+    return made
 
 
 def recompute_run_metrics(connection: Any, run_id: str) -> dict[str, Any] | None:

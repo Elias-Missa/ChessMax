@@ -118,6 +118,52 @@ def _duel_modes(connection: sqlite3.Connection) -> None:
     )
 
 
+def _review_store(connection: sqlite3.Connection) -> None:
+    """Grading version, one-review-per-game view, and exact playing times."""
+
+    from server import when
+
+    add_columns(connection, "reviews", (("grading_version", "INTEGER"),))
+    connection.execute(BEST_REVIEWS_VIEW)
+    updates = []
+    for row in connection.execute("SELECT game_id, pgn, played_at FROM games").fetchall():
+        if when.parse(row[2]) is not None:
+            continue
+        exact = when.played_at({"date": row[2]}, row[1])
+        if exact and exact != row[2]:
+            updates.append((exact, row[0]))
+    connection.executemany("UPDATE games SET played_at = ? WHERE game_id = ?", updates)
+
+
+def _daily_active_phase(connection: sqlite3.Connection) -> None:
+    add_columns(connection, "daily_sessions", (("active_phase", "TEXT"),))
+    connection.execute(
+        "UPDATE daily_sessions SET active_phase = (SELECT phase FROM daily_phase_runs p "
+        "WHERE p.session_id = daily_sessions.id AND p.status = 'active' LIMIT 1) "
+        "WHERE active_phase IS NULL"
+    )
+
+
+def _mistake_source(connection: sqlite3.Connection) -> None:
+    add_columns(
+        connection, "mistake_runs", (("source", "TEXT NOT NULL DEFAULT 'chesscom'"),)
+    )
+
+
+#: A game reviewed quickly and then in full has two rows in ``reviews``. Anything
+#: that adds games up reads this view, which keeps the deeper one.
+BEST_REVIEWS_VIEW = """
+CREATE VIEW IF NOT EXISTS best_reviews AS
+SELECT * FROM (
+    SELECT r.*, ROW_NUMBER() OVER (
+        PARTITION BY r.user_id, r.game_id
+        ORDER BY (r.depth_tier = 'full') DESC, r.created_at DESC
+    ) AS tier_rank
+    FROM reviews r WHERE r.status = 'complete'
+) WHERE tier_rank = 1
+"""
+
+
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "accounts and insight stages", _accounts_and_insight_stage),
     (2, "stable puzzle ids", _puzzle_identity),
@@ -126,6 +172,9 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (5, "playouts from any position", _playouts_from_any_position),
     (6, "profile fields", _profile),
     (7, "duel modes and retired eval positions", _duel_modes),
+    (8, "one review per game, graded by version, with exact times", _review_store),
+    (9, "running daily phase kept apart from its status", _daily_active_phase),
+    (10, "mistake scans from either site", _mistake_source),
 )
 
 

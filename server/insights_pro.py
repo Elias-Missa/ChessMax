@@ -359,10 +359,13 @@ def build_game_facts(
         # straight out of the table alternates perspective move by move. The
         # resulting curve oscillates around 0.5 and averages to a flat line —
         # which is what the eval spine and the trajectory overlay were drawing.
-        # Normalize to White here (odd ply = White to move); `_user_curve`
+        # Normalize to White here, reading the mover from whose move it was (a
+        # set-up position can start with Black); `_user_curve`
         # already flips the whole curve for a Black player.
         traj = [
-            float(m["win_prob"]) if int(m["ply"]) % 2 == 1 else 1.0 - float(m["win_prob"])
+            float(m["win_prob"])
+            if bool(m["is_user_move"]) == (color == "white")
+            else 1.0 - float(m["win_prob"])
             for m in all_moves
             if m["win_prob"] is not None
         ]

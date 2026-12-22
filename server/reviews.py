@@ -4,21 +4,27 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import re
 import threading
 import uuid
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 
 import chess
 import chess.pgn
 
-from chess_vol.analyze import analyze_pgn
-from chess_vol.game_review import build_game_review_summary
+from chess_vol.analyze import PlyResult, analyze_pgn
+from chess_vol.game_review import attach_move_reviews, build_game_review_summary
+from core.clocks import MoveTime, move_times, parse_time_control
 from core.evaluation import win_prob_cp
 from core.findability import FindabilityConstants
-from server import game_identity
+from core.grading import MISTAKE_MIN, is_blunder
+from core.phases import PhaseTracker
+from core.volatility import TopLine, VolatilityResult
+from server import game_identity, when
 from server.findability_features import constants_version, payload_from_ply
 from server.position_cache import CachingEngine, put_features, get_features, params_nodes
 from server.tactic_tags import tag_tactics
@@ -31,7 +37,14 @@ FULL_DEPTH = 18
 FULL_MULTIPV = 6
 ENGINE_VERSION = "stockfish"
 
-_CLK_RE = re.compile(r"\[%clk\s+(\d+):(\d+):(\d+(?:\.\d+)?)\]")
+#: Bump when grades, phases, book moves or tags change meaning. Stored reviews
+#: are then graded again from their own data the next time they are read.
+GRADING_VERSION = 2
+#: Tactic tags on small slips are noise.
+TAG_MIN_LOSS = MISTAKE_MIN
+FIXABLE_MIN_FINDABILITY = 60
+
+logger = logging.getLogger("server.reviews")
 
 
 EventFn = Callable[[str, dict[str, Any]], None]
@@ -149,7 +162,7 @@ def upsert_game(
             meta.get("time_control") or headers.get("TimeControl"),
             eco_code(headers, meta),
             opening_name(headers, meta),
-            meta.get("date") or headers.get("Date") or headers.get("UTCDate"),
+            when.played_at(meta, pgn),
         ),
     )
     connection.commit()
@@ -238,54 +251,6 @@ def create_pending_review(
     return review_id
 
 
-def _parse_clocks(pgn: str) -> list[float | None]:
-    """Per-ply clock remaining (seconds) from ``[%clk]`` comments, if present."""
-
-    game = chess.pgn.read_game(io.StringIO(pgn))
-    if game is None:
-        return []
-    clocks: list[float | None] = []
-    node = game
-    while node.variations:
-        node = node.variation(0)
-        comment = node.comment or ""
-        match = _CLK_RE.search(comment)
-        if match:
-            h, m, s = int(match.group(1)), int(match.group(2)), float(match.group(3))
-            clocks.append(h * 3600 + m * 60 + s)
-        else:
-            clocks.append(None)
-    return clocks
-
-
-def _phase_for_ply(ply: int, board_after: chess.Board) -> str:
-    if ply <= 20:
-        return "opening"
-    majors = 0
-    for piece_type in (chess.QUEEN, chess.ROOK):
-        majors += len(board_after.pieces(piece_type, chess.WHITE))
-        majors += len(board_after.pieces(piece_type, chess.BLACK))
-    if majors <= 2 or ply >= 60:
-        return "endgame"
-    return "middlegame"
-
-
-def _time_spent(clocks: list[float | None], ply_index: int) -> float | None:
-    """Seconds spent on this move from clock deltas (same side, two plies back)."""
-
-    if ply_index < 0 or ply_index >= len(clocks):
-        return None
-    cur = clocks[ply_index]
-    prev_idx = ply_index - 2
-    if cur is None or prev_idx < 0:
-        return None
-    prev = clocks[prev_idx]
-    if prev is None:
-        return None
-    spent = prev - cur
-    return spent if spent >= 0 else None
-
-
 def analyze_and_store(
     connection: Any,
     *,
@@ -349,142 +314,57 @@ def analyze_and_store(
         try:
             attach_findability_fn(plies, user_rating=user_rating)
         except Exception:  # noqa: BLE001 — findability is best-effort
-            pass
+            logger.exception("findability failed for review %s", review_id)
 
     # Human Eval + steering advice. The advice needs no human model, so it runs
     # at every tier; the Human Eval only when a policy was supplied. Both are
     # best-effort, like every other enrichment on this path.
     try:
-        from chess_vol.human_review import attach_human_eval, attach_vol_advice
+        from chess_vol.human_review import attach_human_eval, attach_vol_advice, game_ratings
 
         if policy_fn is not None:
-            attach_human_eval(plies, policy_fn, user_rating=user_rating)
+            attach_human_eval(
+                plies, policy_fn,
+                ratings=game_ratings(pgn, user_color=user_color, user_rating=user_rating),
+            )
         attach_vol_advice(plies)
     except Exception:  # noqa: BLE001
-        pass
+        logger.exception("human-facing notes failed for review %s", review_id)
 
-    clocks = _parse_clocks(pgn)
-    user_is_white = user_color == "white"
     connection.execute("DELETE FROM review_moves WHERE review_id = ?", (review_id,))
-
-    total_loss = 0.0
-    fixable_loss = 0.0
-    user_deltas: list[float] = []
-    board = chess.Board()
-    game = chess.pgn.read_game(io.StringIO(pgn))
-    mainline = list(game.mainline_moves()) if game is not None else []
-
-    for idx, ply in enumerate(plies):
-        is_white_move = ply.ply % 2 == 1
-        is_user = is_white_move == user_is_white
-        # Reconstruct board after move for phase.
-        if idx < len(mainline):
-            board.push(mainline[idx])
-        phase = _phase_for_ply(ply.ply, board)
-
-        wp_before = win_prob_cp(ply.eval_cp)
-        # Approx played win% from eval drop if review has expected points.
-        dw = None
-        if ply.review is not None:
-            before = ply.review.expected_points_before
-            after = ply.review.expected_points_after
-            if before is not None and after is not None:
-                # expected points are side-to-move / white-normalized in game_review —
-                # use loss field when present.
-                loss = getattr(ply.review, "expected_points_loss", None)
-                if loss is not None:
-                    dw = float(loss) * 100.0
-                else:
-                    dw = max(0.0, (before - after) * 100.0)
-                wp_before = float(before) if before <= 1.0 else before / 100.0
-
-        findability = None
-        findability_personal = None
-        r_find = None
-        if ply.findability is not None:
-            findability = int(ply.findability.score)
-            if ply.findability.personal is not None:
-                findability_personal = float(ply.findability.personal)
-            if ply.findability.r_find is not None:
-                r_find = int(ply.findability.r_find)
-
-        if is_user and dw is not None:
-            total_loss += dw
-            user_deltas.append(dw)
-            if findability is not None and findability > 60:
-                fixable_loss += dw
-
-        classification = None
-        is_book = 0
-        if ply.review is not None:
-            classification = ply.review.classification
-            is_book = 1 if classification == "book" else 0
-
+    book = grade_plies(plies, user_color)
+    for ply, graded in zip(plies, book, strict=True):
         top_lines = [
-            {"uci": t.uci, "san": t.san, "eval_cp": t.eval_cp}
+            {"uci": t.uci, "san": t.san, "eval_cp": t.eval_cp, "pv_san": list(t.pv_san)}
             for t in (ply.volatility.top_lines or [])
-        ] if ply.volatility else []
+        ]
         detail: dict[str, Any] = {
             "fen_before": ply.fen_before,
             "fen_after": ply.fen_after,
             "move_uci": ply.move_uci,
             "eval_cp": ply.eval_cp,
+            "eval_after_cp": ply.review.eval_after_cp_white if ply.review else None,
             "top_lines": top_lines,
-            "cache_hits": getattr(cached_engine, "hits", None),
         }
-        if getattr(ply, "vol_advice", None) is not None:
+        if ply.vol_advice is not None:
             detail["vol_advice"] = ply.vol_advice.as_dict()
-        if getattr(ply, "human_eval", None) is not None:
+        if ply.human_eval is not None:
             detail["human_eval"] = ply.human_eval.as_dict()
         if (
-            depth_tier == "full"
-            and policy_fn is not None
+            policy_fn is not None
             and findability_constants is not None
-            and ply.volatility is not None
             and ply.volatility.reason is None
         ):
             try:
                 feat = payload_from_ply(ply, policy_fn, findability_constants)
-                if feat:
-                    detail["findability_features"] = feat
-                    # Share feature vectors across users via position_cache
-                    # (only when MultiPV lines are already cached).
-                    board_before = chess.Board(ply.fen_before)
-                    existing = get_features(
-                        connection,
-                        board_before,
-                        depth=depth,
-                        multipv=multipv,
-                    )
-                    if existing is not None:
-                        merged = dict(existing)
-                        merged["findability"] = feat
-                        put_features(
-                            connection,
-                            board_before,
-                            depth=depth,
-                            multipv=multipv,
-                            features=merged,
-                        )
             except Exception:  # noqa: BLE001 — features are best-effort
-                pass
-        tactic_tags = None
-        if is_user and top_lines:
-            try:
-                before = chess.Board(ply.fen_before)
-                tags = tag_tactics(
-                    before,
-                    top_lines[0].get("uci"),
-                    played_uci=ply.move_uci,
-                    pv_uci=[top_lines[0]["uci"]] + [
-                        t["uci"] for t in top_lines[1:3] if t.get("uci")
-                    ],
-                )
-                # Only keep tags on costly misses — noise otherwise
-                if tags and (dw or 0) >= 10:
-                    tactic_tags = json.dumps(tags)
-            except Exception:  # noqa: BLE001
-                tactic_tags = None
+                logger.exception("findability features failed at ply %s", ply.ply)
+                feat = None
+            if feat:
+                detail["findability_features"] = feat
+                _share_features(connection, ply.fen_before, feat, depth, multipv)
+
+        found = ply.findability
         connection.execute(
             """
             INSERT INTO review_moves (
@@ -494,118 +374,343 @@ def analyze_and_store(
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                review_id,
-                ply.ply,
-                ply.san,
-                1 if is_user else 0,
-                phase,
-                is_book,
-                classification,
-                wp_before,
-                dw,
-                (
-                    float(ply.volatility.score)
-                    if ply.volatility is not None and ply.volatility.score is not None
-                    else None
-                ),
-                findability,
-                findability_personal,
-                r_find,
-                _time_spent(clocks, idx),
-                clocks[idx] if idx < len(clocks) else None,
-                tactic_tags,
+                review_id, ply.ply, ply.san, *graded.columns(),
+                None if ply.volatility.score is None else float(ply.volatility.score),
+                None if found is None else int(found.score),
+                None if found is None or found.personal is None else float(found.personal),
+                None if found is None or found.r_find is None else int(found.r_find),
+                ply.time.spent, ply.time.left, graded.tags,
                 json.dumps(detail),
             ),
         )
 
     summary = build_game_review_summary(plies, pgn) if plies else None
-    accuracy = None
-    if summary is not None:
-        acc = summary.get("accuracy") or {}
-        accuracy = acc.get("white") if user_is_white else acc.get("black")
-
-    loss_type = classify_loss_type(connection, review_id, user_color)
-
     connection.execute(
         """
         UPDATE reviews SET
-            status = 'complete', progress = 1, accuracy = ?, total_loss = ?,
-            fixable_loss = ?, loss_type = ?, nodes = ?, detail_json = ?,
-            engine_version = ?, constants_version = ?, updated_at = ?
+            status = 'complete', progress = 1, nodes = ?, detail_json = ?,
+            engine_version = ?, constants_version = ?, grading_version = ?, updated_at = ?
         WHERE review_id = ?
         """,
         (
-            accuracy,
-            total_loss,
-            fixable_loss if depth_tier == "full" else None,
-            loss_type,
             params_nodes(depth, multipv),
             json.dumps({"summary": summary}, default=str) if summary else None,
             ENGINE_VERSION,
             const_ver if depth_tier == "full" else None,
+            GRADING_VERSION,
             _now_iso(),
             review_id,
         ),
     )
+    out = summarize_review(connection, review_id)
     connection.commit()
     if on_progress:
         on_progress(1.0)
-    return {
-        "review_id": review_id,
-        "total_loss": total_loss,
-        "fixable_loss": fixable_loss if depth_tier == "full" else None,
-        "loss_type": loss_type,
-        "accuracy": accuracy,
-    }
+    return out
 
 
-def classify_loss_type(connection: Any, review_id: str, user_color: str) -> str:
-    """Assign a single loss taxonomy label (Insights.md C.4 precedence)."""
+def _share_features(
+    connection: Any, fen: str, feat: dict[str, Any], depth: int, multipv: int
+) -> None:
+    """Share a feature vector across users through ``position_cache``."""
 
+    board = chess.Board(fen)
+    existing = get_features(connection, board, depth=depth, multipv=multipv)
+    if existing is not None:
+        put_features(
+            connection, board, depth=depth, multipv=multipv,
+            features={**existing, "findability": feat},
+        )
+
+
+@dataclass(frozen=True)
+class GradedMove:
+    """The columns of ``review_moves`` that follow from the move and its grade."""
+
+    is_user: bool
+    phase: str
+    is_book: bool
+    classification: str | None
+    win_prob: float
+    delta_w: float | None
+    tags: str | None
+
+    def columns(self) -> tuple[Any, ...]:
+        return (
+            int(self.is_user), self.phase, int(self.is_book), self.classification,
+            self.win_prob, self.delta_w,
+        )
+
+
+def grade_plies(plies: Sequence[Any], user_color: str) -> list[GradedMove]:
+    """Grade analysed plies for one player. No engine, no database.
+
+    Whose move it is comes from the position, not from the ply number: a game
+    that starts from a set-up position can begin with Black.
+    """
+
+    user_is_white = user_color == "white"
+    phases = PhaseTracker()
+    out: list[GradedMove] = []
+    last_uci: str | None = None
+    for ply in plies:
+        board = chess.Board(ply.fen_before)
+        is_user = board.turn == (chess.WHITE if user_is_white else chess.BLACK)
+        review = ply.review
+        loss = None if review is None else float(review.expected_points_loss) * 100.0
+        label = None if review is None else review.classification
+        tags = None
+        if is_user and loss is not None and loss >= TAG_MIN_LOSS and ply.volatility.top_lines:
+            best = ply.volatility.top_lines[0]
+            found = tag_tactics(
+                board, best.uci, last_uci=last_uci, pv_uci=_line_uci(board, best)
+            )
+            tags = json.dumps(found) if found else None
+        out.append(GradedMove(
+            is_user=is_user,
+            phase=phases.at(board, ply.ply),
+            is_book=label == "book",
+            classification=label,
+            win_prob=win_prob_cp(ply.eval_cp),
+            delta_w=loss,
+            tags=tags,
+        ))
+        last_uci = ply.move_uci
+    return out
+
+
+def _line_uci(board: chess.Board, line: Any) -> list[str]:
+    scratch = board.copy(stack=False)
+    out: list[str] = []
+    for san in line.pv_san or []:
+        try:
+            out.append(scratch.push_san(san).uci())
+        except ValueError:
+            break
+    return out or [line.uci]
+
+
+def regrade_review(
+    connection: Any, review_id: str, *, user_color: str | None = None
+) -> bool:
+    """Grade a stored review again from what it already holds. No engine.
+
+    Used when the grading rules change, and when the same game is reviewed from
+    the other side. Evaluations, volatility and findability are untouched. A
+    move whose value cannot be recovered keeps its stored grade.
+    """
+
+    review = connection.execute(
+        "SELECT r.*, g.pgn FROM reviews r JOIN games g ON g.game_id = r.game_id "
+        "WHERE r.review_id = ?",
+        (review_id,),
+    ).fetchone()
+    if review is None or review["status"] != "complete":
+        return False
+    color = user_color or review["user_color"] or "white"
     rows = connection.execute(
-        "SELECT ply, win_prob, delta_w, clock_remaining, is_user_move "
-        "FROM review_moves WHERE review_id = ? ORDER BY ply",
+        "SELECT * FROM review_moves WHERE review_id = ? ORDER BY ply", (review_id,)
+    ).fetchall()
+    plies = [_stored_ply(row) for row in rows]
+    if not plies or any(ply is None for ply in plies):
+        # Rows without a stored position cannot be graded again; leave them.
+        connection.execute(
+            "UPDATE reviews SET grading_version = ? WHERE review_id = ?",
+            (GRADING_VERSION, review_id),
+        )
+        connection.commit()
+        return False
+
+    attach_move_reviews(plies, review["pgn"], final_eval_cp=_stored_final_eval(rows[-1]))
+    times = move_times(chess.pgn.read_game(io.StringIO(review["pgn"])))
+    for index, (row, ply, graded) in enumerate(
+        zip(rows, plies, grade_plies(plies, color), strict=True)
+    ):
+        # Older rows did not keep the engine's lines, which "brilliant" needs.
+        had_line = any(line.pv_san for line in ply.volatility.top_lines)
+        if ply.review is None or (
+            not had_line and row["classification"] == "brilliant" and not graded.delta_w
+        ):
+            graded = replace(
+                graded, classification=row["classification"], delta_w=row["delta_w"]
+            )
+        time = times[index] if index < len(times) else MoveTime()
+        if ply.review is not None:
+            detail = json.loads(row["detail"])
+            detail["eval_after_cp"] = ply.review.eval_after_cp_white
+            connection.execute(
+                "UPDATE review_moves SET detail = ? WHERE review_id = ? AND ply = ?",
+                (json.dumps(detail), review_id, row["ply"]),
+            )
+        connection.execute(
+            "UPDATE review_moves SET is_user_move = ?, phase = ?, is_book = ?, "
+            "classification = ?, win_prob = ?, delta_w = ?, tactic_tags = ?, "
+            "time_spent = ?, clock_remaining = ? WHERE review_id = ? AND ply = ?",
+            (*graded.columns(), graded.tags, time.spent, time.left, review_id, row["ply"]),
+        )
+    connection.execute(
+        "UPDATE reviews SET user_color = ?, grading_version = ?, updated_at = ? "
+        "WHERE review_id = ?",
+        (color, GRADING_VERSION, _now_iso(), review_id),
+    )
+    _refresh_summary(connection, review, plies)
+    summarize_review(connection, review_id)
+    connection.commit()
+    return True
+
+
+def _stored_ply(row: Any) -> Any | None:
+    try:
+        detail = json.loads(row["detail"] or "")
+        if chess.Move.from_uci(detail["move_uci"]) not in chess.Board(
+            detail["fen_before"]
+        ).legal_moves:
+            return None
+        lines = [
+            TopLine(
+                uci=str(line["uci"]), san=str(line.get("san") or line["uci"]),
+                pv_san=list(line.get("pv_san") or []), eval_cp=int(line["eval_cp"]),
+            )
+            for line in detail.get("top_lines") or []
+        ]
+        return PlyResult(
+            ply=int(row["ply"]), san=str(row["san"]),
+            fen_before=str(detail["fen_before"]),
+            fen_after=str(detail.get("fen_after") or detail["fen_before"]),
+            eval_cp=int(detail["eval_cp"]), move_uci=str(detail["move_uci"]),
+            volatility=VolatilityResult(
+                score=row["volatility"], raw_cp=None, local_raw_cp=None,
+                best_eval_cp=int(detail["eval_cp"]), top_lines=lines,
+            ),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _stored_final_eval(row: Any) -> int | None:
+    """The last position's evaluation, from the side to move after the last move."""
+
+    detail = json.loads(row["detail"])
+    after = detail.get("eval_after_cp")
+    if after is None:
+        return None
+    mover_is_white = chess.Board(detail["fen_before"]).turn == chess.WHITE
+    return -int(after) if mover_is_white else int(after)
+
+
+def _refresh_summary(connection: Any, review: Any, plies: list[Any]) -> None:
+    summary = build_game_review_summary(plies, review["pgn"])
+    connection.execute(
+        "UPDATE reviews SET detail_json = ? WHERE review_id = ?",
+        (json.dumps({"summary": summary}, default=str), review["review_id"]),
+    )
+
+
+def ensure_graded(connection: Any, review_ids: Sequence[str]) -> int:
+    """Bring reviews graded under older rules up to date. Returns how many."""
+
+    done = 0
+    for review_id in review_ids:
+        row = connection.execute(
+            "SELECT grading_version FROM reviews WHERE review_id = ? AND status = 'complete'",
+            (review_id,),
+        ).fetchone()
+        if row is not None and int(row["grading_version"] or 0) < GRADING_VERSION:
+            done += int(regrade_review(connection, review_id))
+    return done
+
+
+def summarize_review(connection: Any, review_id: str) -> dict[str, Any]:
+    """Write the per-player totals on ``reviews`` from its moves."""
+
+    review = connection.execute(
+        "SELECT r.user_color, r.depth_tier, r.detail_json, g.result, g.time_control "
+        "FROM reviews r JOIN games g ON g.game_id = r.game_id WHERE r.review_id = ?",
+        (review_id,),
+    ).fetchone()
+    color = review["user_color"] or "white"
+    totals = connection.execute(
+        "SELECT COALESCE(SUM(delta_w), 0) AS total, "
+        "COALESCE(SUM(CASE WHEN findability > ? THEN delta_w END), 0) AS fixable "
+        "FROM review_moves WHERE review_id = ? AND is_user_move = 1",
+        (FIXABLE_MIN_FINDABILITY, review_id),
+    ).fetchone()
+    try:
+        summary = (json.loads(review["detail_json"] or "{}") or {}).get("summary") or {}
+    except json.JSONDecodeError:
+        summary = {}
+    out = {
+        "review_id": review_id,
+        "accuracy": (summary.get("accuracy") or {}).get(color),
+        "total_loss": float(totals["total"]),
+        "fixable_loss": float(totals["fixable"]) if review["depth_tier"] == "full" else None,
+        "loss_type": classify_loss_type(connection, review_id, color),
+    }
+    connection.execute(
+        "UPDATE reviews SET accuracy = ?, total_loss = ?, fixable_loss = ?, loss_type = ? "
+        "WHERE review_id = ?",
+        (out["accuracy"], out["total_loss"], out["fixable_loss"], out["loss_type"], review_id),
+    )
+    return out
+
+
+def low_clock_seconds(time_control: Any) -> float:
+    """What counts as time trouble: under a tenth of the starting time."""
+
+    base, _ = parse_time_control(time_control)
+    return base * 0.10 if base else 20.0
+
+
+def classify_loss_type(connection: Any, review_id: str, user_color: str) -> str | None:
+    """How the game was lost, or ``None`` when it was not lost.
+
+    Checked in this order, so each lost game gets its most specific name:
+
+    * ``converted_then_lost`` - stood above 80% to win at some point.
+    * ``scramble`` - over half of what was given away went while under a tenth
+      of the starting time was left.
+    * ``never_in_it`` - under 35% on every move from move 5 to move 15.
+    * ``cliff`` - one blunder from a playable position.
+    * ``bleed`` - none of these: the game slipped away in small steps.
+    """
+
+    game = connection.execute(
+        "SELECT g.result, g.time_control FROM reviews r "
+        "JOIN games g ON g.game_id = r.game_id WHERE r.review_id = ?",
+        (review_id,),
+    ).fetchone()
+    lost = game is not None and game["result"] == ("0-1" if user_color == "white" else "1-0")
+    if not lost:
+        return None
+    rows = connection.execute(
+        "SELECT ply, win_prob, delta_w, clock_remaining FROM review_moves "
+        "WHERE review_id = ? AND is_user_move = 1 ORDER BY ply",
         (review_id,),
     ).fetchall()
     if not rows:
-        return "bleed"
+        return None
 
-    user_rows = [r for r in rows if r["is_user_move"]]
-    deltas = [float(r["delta_w"] or 0) for r in user_rows]
-    total_delta = sum(deltas) or 1.0
+    def chance(row: Any) -> float:
+        return 0.5 if row["win_prob"] is None else float(row["win_prob"])
 
-    reached_winning = any((r["win_prob"] or 0) > 0.8 for r in user_rows)
-    # Did the user lose? Infer from final win_prob if available.
-    final_wp = user_rows[-1]["win_prob"] if user_rows else None
-    converted_then_lost = bool(reached_winning and final_wp is not None and final_wp < 0.4)
+    def cost(row: Any) -> float:
+        return float(row["delta_w"] or 0.0)
 
-    early = [r for r in user_rows if r["ply"] <= 30]
-    never_in_it = bool(early) and all((r["win_prob"] or 0.5) < 0.35 for r in early[:8])
-
-    cliff = any(
-        float(r["delta_w"] or 0) > 25 and (r["win_prob"] or 0.5) >= 0.35
-        for r in user_rows
-    )
-
-    clocks = [r["clock_remaining"] for r in user_rows if r["clock_remaining"] is not None]
-    scramble = False
-    if clocks and total_delta > 0:
-        threshold = sorted(clocks)[max(0, len(clocks) // 10)]
-        bottom = sum(
-            float(r["delta_w"] or 0)
-            for r in user_rows
-            if r["clock_remaining"] is not None and r["clock_remaining"] <= threshold
-        )
-        scramble = bottom / total_delta > 0.5
-
-    if converted_then_lost:
+    if any(chance(r) > 0.8 for r in rows):
         return "converted_then_lost"
-    if cliff:
-        return "cliff"
-    if scramble:
+    total = sum(cost(r) for r in rows)
+    low = low_clock_seconds(game["time_control"])
+    rushed = sum(
+        cost(r) for r in rows
+        if r["clock_remaining"] is not None and float(r["clock_remaining"]) < low
+    )
+    if total > 0 and rushed / total > 0.5:
         return "scramble"
-    if never_in_it:
+    early = [r for r in rows if 9 <= int(r["ply"]) <= 30]
+    if early and all(chance(r) < 0.35 for r in early):
         return "never_in_it"
+    if any(is_blunder(cost(r)) and chance(r) >= 0.35 for r in rows):
+        return "cliff"
     return "bleed"
 
 

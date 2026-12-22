@@ -1,8 +1,8 @@
 {
   "_comment": "Thresholds for the two human-facing review layers added alongside volatility and findability: the Human Eval bar (core/human_eval.py) and the steering advice (core/vol_advice.py). Every number here is a PLACEHOLDER chosen from chess reasoning, not fitted — unlike findability.json and piece_values.json, nothing here has been measured against a corpus yet. The Dev tab is the intended place to collect the judgements that would fit them.",
 
-  "_rating_offset_comment": "PLACEHOLDER. The Human Eval asks the human policy 'what would a player at THIS rating do here', and the rating it asks at is the user's rating plus this offset. The offset exists because the bar is meant to answer 'realistically, am I winning?' rather than 'what would my exact peer do?' — a pure at-rating model treats every opponent error as equally likely as your own, which reads as too optimistic when you are the one who has to hold the position. Raising the offset makes the bar converge on Stockfish; lowering it makes it more forgiving.",
-  "rating_offset": 500,
+  "_rating_offset_comment": "The Human Eval asks the human policy 'what would the player to move do here', at that player's own rating plus this offset. It used to ask at the user's rating plus 500 for both sides, a made-up stand-in for knowing how strong each player is. The PGN headers do say, so the offset is 0. Raising it makes the bar converge on Stockfish; lowering it makes it more forgiving.",
+  "rating_offset": 0,
   "rating_default": 1500,
   "rating_min": 600,
   "rating_max": 2600,

@@ -105,8 +105,8 @@ def _review_rows(connection: sqlite3.Connection, user_id: int) -> list[sqlite3.R
             """
             SELECT r.review_id, r.user_color, r.user_rating,
                    g.pgn, g.result, g.white_rating, g.black_rating
-            FROM reviews r JOIN games g ON g.game_id = r.game_id
-            WHERE r.user_id = ? AND r.status = 'complete'
+            FROM best_reviews r JOIN games g ON g.game_id = r.game_id
+            WHERE r.user_id = ?
             """,
             (user_id,),
         ).fetchall()

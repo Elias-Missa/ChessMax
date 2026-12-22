@@ -5,12 +5,11 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.parse
-import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from pipeline import chesscom
+from pipeline import chesscom, http
 
 MAX_GAMES = chesscom.MAX_GAMES
 VALID_TIME_CLASSES = chesscom.VALID_TIME_CLASSES
@@ -41,20 +40,31 @@ class LichessNotFound(LichessError):
 
 
 def _default_fetch_text(url: str, user_agent: str) -> str:
-    request = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": user_agent,
-            "Accept": "application/x-ndjson",
-        },
-    )
     try:
-        with urllib.request.urlopen(request) as response:
-            return response.read().decode("utf-8")
+        return http.get_text(
+            url, {"User-Agent": user_agent, "Accept": "application/x-ndjson"}, timeout=120.0
+        )
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             raise LichessNotFound(url) from exc
-        raise
+        raise LichessError(
+            f"Lichess answered with an error ({exc.code}). Try again in a few minutes.",
+            kind="unavailable",
+        ) from exc
+    except OSError as exc:
+        raise LichessError(
+            "Lichess could not be reached. Check the connection and try again.",
+            kind="unavailable",
+        ) from exc
+
+
+def _time_control(clock: Any) -> str | None:
+    """``{"initial": 180, "increment": 2}`` as the PGN tag writes it."""
+
+    if not isinstance(clock, dict) or not isinstance(clock.get("initial"), int):
+        return None
+    increment = int(clock.get("increment") or 0)
+    return f"{clock['initial']}+{increment}" if increment else str(clock["initial"])
 
 
 def _result(winner: str | None, status: str | None) -> str | None:
@@ -90,11 +100,11 @@ def _meta_from_game(game: dict[str, Any], username: str) -> dict[str, Any] | Non
     if time_class is None:
         return None
 
-    created = game.get("createdAt") or game.get("lastMoveAt")
-    if not isinstance(created, (int, float)):
+    ended = game.get("lastMoveAt") or game.get("createdAt")
+    if not isinstance(ended, (int, float)):
         return None
     # Lichess timestamps are ms
-    end_time = int(created / 1000)
+    end_time = int(ended / 1000)
     date = datetime.fromtimestamp(end_time, tz=timezone.utc).date().isoformat()
     opening = game.get("opening") or {}
     return {
@@ -114,7 +124,7 @@ def _meta_from_game(game: dict[str, Any], username: str) -> dict[str, Any] | Non
         "black_rating": black.get("rating"),
         "white_result": "win" if game.get("winner") == "white" else game.get("status"),
         "black_result": "win" if game.get("winner") == "black" else game.get("status"),
-        "time_control": None,
+        "time_control": _time_control(game.get("clock")),
         "eco": opening.get("eco"),
         "result": _result(game.get("winner"), game.get("status")),
     }

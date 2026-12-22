@@ -93,6 +93,8 @@ def attach_findability(
             consts,
             m_star=move_evals[0].move,
             user_rating=user_rating,
+            t_spent=ply.time.spent,
+            t_expected=ply.time.expected,
             volatility=ply.volatility.score,
         )
 

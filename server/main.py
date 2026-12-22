@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import chess
@@ -29,7 +31,7 @@ from server.playout import (
     start_playout,
     takeback_playout,
 )
-from server import puzzle_rating
+from server import practice, puzzle_rating
 from server.grading import evaluate_attempt
 from server.modes import default_guess_actuals
 from server.modes_api import build_modes_router
@@ -40,12 +42,15 @@ from server.duels_api import include_duel_routers
 from server.insights_api import build_insights_router
 from server.reviews_api import build_reviews_router
 from server.devlabels_api import build_dev_labels_router
+from server.practice_api import build_practice_router
 from server.piecevalues_api import build_piece_values_router
 from server.endgame_api import build_endgame_router
+from server.sync_api import build_sync_router
 from server.daily_api import build_daily_router
 from server.openings_build_api import build_openings_router
 from server.repertoire_api import build_repertoire_router
 from server.deps import current_user, get_connection
+from server.recovery import recover_database
 from server.replies import engine_reply
 from server.selection import select_next_position
 from server.stats import load_stats
@@ -75,6 +80,8 @@ class NoCacheStaticFiles(StaticFiles):
 class AttemptRequest(BaseModel):
     move: str = Field(min_length=4, max_length=5)
     step: int = Field(default=0, ge=0)
+    practice: bool = False
+    """From filtered practice, where the player knows the theme: never rated."""
 
 
 class OpeningsRequest(BaseModel):
@@ -97,8 +104,14 @@ class VolMaiaMoveRequest(BaseModel):
     rating: int = Field(default=1500, ge=1, le=3500)
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    recover_database(app.state.db_path)
+    yield
+
+
 def create_app(db_path: str | Path | None = None) -> FastAPI:
-    app = FastAPI(title="ChessMax")
+    app = FastAPI(title="ChessMax", lifespan=_lifespan)
     app.state.db_path = db_path
     app.state.analyze_fn = analyze
     app.state.playout_move_fn = best_move
@@ -111,6 +124,12 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     # Training modes (eval-hold, defense gym, guess, forced lines).
     app.include_router(build_modes_router(app))
+
+    # Shared spaced-repetition queue, and puzzles filtered by theme or rating.
+    app.include_router(build_practice_router(app))
+
+    # Linked Chess.com / Lichess accounts, synced in the background.
+    app.include_router(build_sync_router(app))
 
     # "Your Mistakes": personalized puzzles mined from the user's Chess.com games.
     app.include_router(build_mistakes_router(app))
@@ -286,7 +305,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
         puzzle_rating.set_step(connection, user_id, position_id, None)
         user_before = int(user["rating"])
-        rated = puzzle_rating.is_rated(connection, user_id, position_id)
+        rated = not request.practice and puzzle_rating.is_rated(
+            connection, user_id, position_id
+        )
         user_after = user_before
         if rated:
             user_after = puzzle_rating.record(
@@ -317,6 +338,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             ),
         )
         connection.commit()
+        if not outcome.solved:
+            practice.add_failed_puzzle(connection, user_id, position, outcome.best_move_uci)
 
         return {
             "status": outcome.status,

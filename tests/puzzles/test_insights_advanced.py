@@ -14,6 +14,7 @@ from server.insights_metrics import (
     persist_practice_flags,
 )
 from server.mistakes_run import _start_run
+from server.reviews import GRADING_VERSION
 from datetime import datetime, timezone
 
 
@@ -51,9 +52,9 @@ def _seed(
     )
     connection.execute(
         "INSERT INTO reviews (review_id, user_id, game_id, user_color, depth_tier, "
-        "status, progress, accuracy, total_loss, loss_type) "
-        "VALUES (?, ?, ?, 'white', 'shallow', 'complete', 1, ?, 30, 'cliff')",
-        (review_id, user_id, game_id, accuracy),
+        "status, progress, accuracy, total_loss, loss_type, grading_version) "
+        "VALUES (?, ?, ?, 'white', 'shallow', 'complete', 1, ?, 30, 'cliff', ?)",
+        (review_id, user_id, game_id, accuracy, GRADING_VERSION),
     )
     for m in moves:
         detail = {
