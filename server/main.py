@@ -36,8 +36,7 @@ from server.modes_api import build_modes_router
 from server.mistakes_api import build_mistakes_router
 from server.auth_api import build_auth_router
 from server.vol_games_api import build_vol_games_router
-from server.guess_elo_api import build_guess_elo_router
-from server.guess_eval_api import build_guess_eval_router
+from server.duels_api import include_duel_routers
 from server.insights_api import build_insights_router
 from server.reviews_api import build_reviews_router
 from server.devlabels_api import build_dev_labels_router
@@ -142,11 +141,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     # Daily check-in: the five-phase conductor over the modes above.
     app.include_router(build_daily_router(app))
 
-    # Guess the Elo Duels (matchmaking + guessing game).
-    app.include_router(build_guess_elo_router())
+    include_duel_routers(app)
 
-    # Guess the Eval Duels (1-minute eval guessing game).
-    app.include_router(build_guess_eval_router())
 
     # Volatility Bar API (/analyze/fen, /analyze/pgn SSE, /healthz) + its CORS policy.
     add_vol_cors_middleware(app)

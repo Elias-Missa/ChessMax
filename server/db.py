@@ -301,6 +301,11 @@ CREATE TABLE IF NOT EXISTS elo_duels (
     deadline_ts INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'active',
     winner TEXT,
+    mode TEXT NOT NULL DEFAULT 'duel',       -- duel | solo | daily
+    day TEXT,
+    started_ts REAL,
+    guessed_a_ts REAL,
+    guessed_b_ts REAL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (game_id) REFERENCES elo_games(id),
     FOREIGN KEY (player_a) REFERENCES users(id),
@@ -308,13 +313,30 @@ CREATE TABLE IF NOT EXISTS elo_duels (
 );
 CREATE INDEX IF NOT EXISTS idx_elo_duels_players ON elo_duels(player_a, player_b, status);
 
--- Guess the Eval Duels: positions with known engine eval (centipawns).
+-- Waiting room of both guessing duels. last_seen moves with every poll.
+CREATE TABLE IF NOT EXISTS duel_queue (
+    kind TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    since REAL NOT NULL,
+    last_seen REAL NOT NULL,
+    PRIMARY KEY (kind, user_id),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS duel_daily (
+    kind TEXT NOT NULL,
+    day TEXT NOT NULL,
+    item_id INTEGER NOT NULL,
+    PRIMARY KEY (kind, day)
+);
+
+-- Guess the Eval Duels: engine evaluations in centipawns from White's side.
 CREATE TABLE IF NOT EXISTS eval_positions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     fen TEXT NOT NULL,
     true_eval_cp INTEGER NOT NULL,
     fen_san_history TEXT,
-    source TEXT NOT NULL DEFAULT 'positions_db',
+    source TEXT NOT NULL DEFAULT 'measured',
+    retired INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -331,6 +353,11 @@ CREATE TABLE IF NOT EXISTS eval_duels (
     deadline_ts INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'active',
     winner TEXT,
+    mode TEXT NOT NULL DEFAULT 'duel',
+    day TEXT,
+    started_ts REAL,
+    guessed_a_ts REAL,
+    guessed_b_ts REAL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (position_id) REFERENCES eval_positions(id),
     FOREIGN KEY (player_a) REFERENCES users(id),

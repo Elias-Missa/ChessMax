@@ -99,6 +99,25 @@ def _profile(connection: sqlite3.Connection) -> None:
     ))
 
 
+def _duel_modes(connection: sqlite3.Connection) -> None:
+    for table in ("elo_duels", "eval_duels"):
+        add_columns(connection, table, (
+            ("mode", "TEXT NOT NULL DEFAULT 'duel'"), ("day", "TEXT"),
+            ("started_ts", "REAL"), ("guessed_a_ts", "REAL"), ("guessed_b_ts", "REAL"),
+        ))
+        connection.execute(
+            f"CREATE UNIQUE INDEX IF NOT EXISTS idx_{table}_daily "
+            f"ON {table}(player_a, day) WHERE mode = 'daily'"
+        )
+    add_columns(connection, "eval_positions", (("retired", "INTEGER NOT NULL DEFAULT 0"),))
+    # Copied from the import's placeholder 0.00, or written by hand and wrong.
+    # Kept for the duels already played on them, never dealt again.
+    connection.execute(
+        "UPDATE eval_positions SET retired = 1 "
+        "WHERE source = 'positions_db' OR source LIKE 'curated%'"
+    )
+
+
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "accounts and insight stages", _accounts_and_insight_stage),
     (2, "stable puzzle ids", _puzzle_identity),
@@ -106,6 +125,7 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (4, "win probability thresholds for hold modes", _win_probability_thresholds),
     (5, "playouts from any position", _playouts_from_any_position),
     (6, "profile fields", _profile),
+    (7, "duel modes and retired eval positions", _duel_modes),
 )
 
 
