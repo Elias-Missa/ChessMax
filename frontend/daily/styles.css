@@ -1323,3 +1323,23 @@
   font-size: 0.8rem;
   padding: 0.4rem 0.6rem;
 }
+
+/* ── Opponent ────────────────────────────────────────────────────────────── */
+
+#daily-root .dy-scout { display: flex; flex-wrap: wrap; gap: 0.8rem; align-items: end; }
+#daily-root .dy-scout label { display: grid; gap: 0.3rem; font-size: 0.85rem; color: var(--dy-dim); }
+#daily-root .dy-scout input, #daily-root .dy-scout select {
+  background: var(--dy-panel);
+  border: 1px solid var(--dy-line);
+  border-radius: 0.5rem;
+  color: inherit;
+  font: inherit;
+  padding: 0.55rem 0.7rem;
+}
+
+#daily-root #dyRepBack { white-space: nowrap; }
+@media (max-width: 720px) {
+  #daily-root .dy-bar-left { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+  #daily-root .dy-modes { max-width: 100%; overflow-x: auto; }
+  #daily-root .dy-modes button { white-space: nowrap; padding-inline: 0.6rem; }
+}

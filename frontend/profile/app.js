@@ -22,9 +22,16 @@ root.innerHTML = `
       <label class="td-field"><span>Time zone</span><select name="timezone"></select></label>
       <label class="td-field"><span>Board</span><select name="board">${Object.entries(BOARDS).map(
         ([key, label]) => `<option value="${key}">${label}</option>`).join("")}</select></label>
+      <label class="td-check"><input type="checkbox" name="arrows" /> Arrow colours that are easier to tell apart with colour blindness</label>
       <label class="td-check"><input type="checkbox" name="sound" /> Play move sounds</label>
       <label class="td-check"><input type="checkbox" name="dev_tools" /> Show developer tools</label>
       <p class="td-note" id="pfPrefsStatus" role="status"></p>
+    </form>
+    <form class="td-card" id="pfReminder">
+      <h2>Daily reminder</h2>
+      <p>Adds a repeating entry to the calendar on your phone or computer. Delete it there to stop.</p>
+      <label class="td-field"><span>Time</span><input name="time" type="time" value="19:00" required /></label>
+      <button class="td-button" type="submit">Get the calendar file</button>
     </form>
   </main>`;
 const el = (id) => document.getElementById(id);
@@ -75,10 +82,31 @@ el("pfSync").addEventListener("click", reporting("pfSyncStatus", async () => {
 prefs.addEventListener("change", reporting("pfPrefsStatus", async (event) => {
   const { name, value, checked, type } = event.target;
   if (name === "timezone") await api("/api/profile", { method: "PATCH", body: { timezone: value } });
+  else if (name === "arrows") await savePrefs({ arrows: checked ? "distinct" : null });
   else await savePrefs({ [name]: type === "checkbox" ? checked : value });
   if (name === "dev_tools") el("dev-tab").classList.toggle("hidden", !checked);
   el("pfPrefsStatus").textContent = "Saved.";
 }));
+
+/** A calendar entry at that time every day, in whatever time zone the device is in. */
+el("pfReminder").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const pad = (n) => String(n).padStart(2, "0");
+  const now = new Date();
+  const start = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}T${event.target.elements.time.value.replace(":", "")}00`;
+  const text = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ChessMax//Reminder//EN", "BEGIN:VEVENT",
+    `UID:daily-${now.getTime()}@chessmax`, `DTSTAMP:${now.toISOString().replace(/[-:]|\.\d+/g, "")}`,
+    `DTSTART:${start}`, "DURATION:PT25M", "RRULE:FREQ=DAILY", "SUMMARY:Chess practice",
+    `DESCRIPTION:${location.origin}/daily`, "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Chess practice",
+    "TRIGGER:PT0M", "END:VALARM", "END:VEVENT", "END:VCALENDAR", "",
+  ].join("\r\n");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "text/calendar" }));
+  link.download = "chess-practice.ics";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
 
 window.__profileShow = async () => {
   el("pfEmail").textContent = `Signed in as ${window.ChessMax.user.email || window.ChessMax.user.username}`;
@@ -89,6 +117,7 @@ window.__profileShow = async () => {
     accounts.elements.lichess.value = profile.lichess_username || "";
     prefs.elements.timezone.value = profile.timezone || own;
     prefs.elements.board.value = window.ChessMax.prefs.board;
+    prefs.elements.arrows.checked = window.ChessMax.prefs.arrows === "distinct";
     prefs.elements.sound.checked = window.ChessMax.prefs.sound !== false;
     prefs.elements.dev_tools.checked = Boolean(profile.settings.dev_tools);
     await showSync(sync);

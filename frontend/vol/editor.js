@@ -84,7 +84,7 @@ function paint() {
 
 export function paintArrow() {
   const best = result?.volatility.top_lines?.[0];
-  drawArrows(best && byId("arrowToggle").checked ? [{ uci: best.uci, color: "#a855f7" }] : [], orientation());
+  drawArrows(best && byId("arrowToggle").checked ? [{ uci: best.uci, color: "var(--arrow-best)" }] : [], orientation());
 }
 
 async function analyze() {

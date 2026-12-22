@@ -6,6 +6,9 @@
     <title>ChessMax</title>
     <link rel="icon"
       href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M9 26h14v3H9zm1.5-3 1-3h9l1 3zM12 18c-2-3 1-6 3-7l-1-3 3-1v3c3 1 6 3 6 8v2H12z' fill='%2339ff14'/></svg>" />
+    <link rel="manifest" href="/static/app/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/static/app/icon-192.png" />
+    <meta name="theme-color" content="#0b0d10" />
     <!-- Chessground layout first; ChessMax theme (green board + Merida pieces) wins after. -->
     <link rel="stylesheet" href="/static/vendor/lichess/chessground.css" />
     <link rel="stylesheet" href="/vendor/chessground/assets/chessground.base.css" />
@@ -764,7 +767,7 @@
     <!-- ════════════════════════════ PUZZLES APP ═══════════════════════════ -->
     <!-- `data-view` is authored so the hero/topbar swap is right on first paint;
          `switchTab` keeps it in sync from then on. -->
-    <div id="puzzles-root" data-view="train">
+    <div id="puzzles-root" class="hidden" data-view="train">
       <header class="topbar"><p id="topbar-tagline"></p></header>
 
       <!-- Puzzles home hero — shown on the Puzzles feed only (data-view="train").
@@ -1365,6 +1368,9 @@
               </select>
             </label>
             <a id="exportPgn" class="btn hidden" download>Download annotated PGN</a>
+            <button type="button" id="shareReview" class="btn hidden">Share this review</button>
+            <button type="button" id="shareStop" class="btn hidden">Stop sharing</button>
+            <p id="shareStatus" class="review-engine-note" role="status"></p>
           </div>
           <p id="engineNote" class="review-engine-note"></p>
         </details>
@@ -2563,6 +2569,7 @@
               <button type="button" role="tab" data-rep="build" aria-selected="false">Build</button>
               <button type="button" role="tab" data-rep="tree" aria-selected="false">Tree</button>
               <button type="button" role="tab" data-rep="lines" aria-selected="false">Your lines</button>
+              <button type="button" role="tab" data-rep="opponent" aria-selected="false">Opponent</button>
             </div>
           </div>
           <div class="dy-bar-right">
@@ -2728,6 +2735,16 @@
         <!-- Your lines: the book you CHOSE (builder) above what you actually
              PLAY (mined from your games). Two different repertoires, so they
              are two sections rather than one merged list. -->
+        <div class="hidden" id="dyOpponent">
+          <form class="dy-scout" id="dyScoutForm">
+            <label>Site <select name="source"><option value="chesscom">Chess.com</option><option value="lichess">Lichess</option></select></label>
+            <label>Opponent's name <input name="name" required minlength="2" autocomplete="off" autocapitalize="none" spellcheck="false" /></label>
+            <button type="submit" class="dy-primary">Look them up</button>
+          </form>
+          <p class="dy-why" id="dyScoutStatus" role="status">See what somebody usually plays, and where they score badly, before you meet them.</p>
+          <div class="dy-booklines" id="dyScout"></div>
+        </div>
+
         <div class="hidden" id="dyLinesView">
           <div id="dyBook"></div>
           <div class="dy-lines" id="dyLines"></div>

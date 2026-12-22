@@ -22,8 +22,8 @@ const byId = (id) => document.getElementById(id);
 const show = (id, on) => byId(id).classList.toggle("hidden", !on);
 const root = byId("vol-root");
 const SIDES = ["white", "black"];
-const BEST_COLOR = "#a855f7"; // the engine's move, on the board and in the panel
-const HUMAN_COLOR = "#ec4899"; // what players at this level choose
+const BEST_COLOR = "var(--arrow-best)"; // the engine's move, on the board and in the panel
+const HUMAN_COLOR = "var(--arrow-usual)"; // what players at this level choose
 
 let tab = "game";
 let game = null; // see game.js
@@ -70,6 +70,8 @@ window.__volShow = (name, query) => {
     showWhy();
   } else if (query?.get("game")) {
     void openStored(query.get("game"), Number(query.get("ply")) || 0);
+  } else if (query?.get("shared")) {
+    void openShared(query.get("shared"), Number(query.get("ply")) || 0);
   } else if (query?.has("example")) {
     void openSample();
   } else if (game && changed) {
@@ -86,7 +88,8 @@ function syncLanding() {
 /** The address always reopens what is on screen. */
 function publishAddress() {
   if (tab !== "game") return;
-  const query = game?.gameId ? `?game=${encodeURIComponent(game.gameId)}&ply=${index + 1}` : "";
+  const [name, id] = game?.sharedAs ? ["shared", game.sharedAs] : ["game", game?.gameId];
+  const query = id ? `?${name}=${encodeURIComponent(id)}&ply=${index + 1}` : "";
   history.replaceState(history.state, "", `/game-review${query}`);
 }
 
@@ -204,6 +207,28 @@ async function openStored(gameId, ply) {
   }
 }
 
+/** Somebody else's review, from a link. It can be read and replayed, not changed. */
+async function openShared(token, ply) {
+  if (game?.sharedAs === token) {
+    setBoardMode("review");
+    select(ply ? ply - 1 : Math.max(0, index));
+    return;
+  }
+  say("Opening the shared review…");
+  try {
+    const review = await api(`/api/shared/${encodeURIComponent(token)}`);
+    begin({ ...fromStored(review), sharedAs: token }, review.user_color === "black" ? "black" : "white");
+    select(ply ? ply - 1 : 0);
+    say("A shared review.");
+  } catch (error) {
+    byId("reviewFormStatus").textContent = error.message;
+    say(error.message);
+  }
+}
+
+/** A game of this account, rather than an example or somebody's link. */
+const canKeep = () => signedIn() && Boolean(game?.gameId);
+
 async function openSample() {
   const status = byId("reviewFormStatus");
   status.textContent = "Loading…";
@@ -284,7 +309,34 @@ function paintGame() {
   const link = byId("exportPgn");
   show("exportPgn", Boolean(game.reviewId));
   if (game.reviewId) link.href = `/api/review/${encodeURIComponent(game.reviewId)}/pgn`;
+  paintShare();
 }
+
+function paintShare(text = "") {
+  show("shareReview", Boolean(game.reviewId));
+  show("shareStop", Boolean(game.shareToken));
+  byId("shareReview").textContent = game.shareToken ? "Copy the link again" : "Share this review";
+  byId("shareStatus").textContent = text;
+}
+
+byId("shareReview").addEventListener("click", async () => {
+  const mine = game;
+  try {
+    const { token } = await api(`/api/review/${encodeURIComponent(mine.reviewId)}/share`, { method: "POST" });
+    mine.shareToken = token;
+    const link = `${location.origin}/game-review?shared=${token}`;
+    const copied = await navigator.clipboard?.writeText(link).then(() => true, () => false);
+    if (game === mine) paintShare(copied ? "Link copied. Anyone who has it can read this review." : `Anyone with this link can read this review: ${link}`);
+  } catch (error) { if (game === mine) paintShare(error.message); }
+});
+byId("shareStop").addEventListener("click", async () => {
+  const mine = game;
+  try {
+    await api(`/api/review/${encodeURIComponent(mine.reviewId)}/share`, { method: "DELETE" });
+    mine.shareToken = null;
+    if (game === mine) paintShare("The link no longer works.");
+  } catch (error) { if (game === mine) paintShare(error.message); }
+});
 
 function paintTable(counts, accuracy) {
   const row = (name, white, black, kind) => `<tr${kind ? ` data-kind="${kind}"` : ""}>
@@ -407,7 +459,7 @@ function paintCard(ply) {
   Look.renderFindability(byId("reviewFindability"), findable ? ply.find : null, best?.san, { playedSan: ply.san });
 
   show("retryStart", canRetry(ply));
-  show("saveCard", signedIn() && Boolean(best && best.uci !== ply.uci));
+  show("saveCard", canKeep() && Boolean(best && best.uci !== ply.uci));
   byId("playFromHere").href = `/training/playout?fen=${encodeURIComponent(ply.fenBefore)}`;
   byId("actionStatus").textContent = "";
 }
@@ -543,7 +595,7 @@ async function tryMove(uci) {
   const listed = ply.lines.find((line) => line.uci === uci);
   let solved = uci === best.uci || chess.in_checkmate();
   let checked = true;
-  if (!solved && signedIn()) {
+  if (!solved && canKeep()) {
     try {
       const answer = await api("/api/practice/check", { method: "POST", body: { fen: ply.fenBefore, move: uci, best: best.uci } });
       solved = answer.solved;
@@ -565,12 +617,12 @@ function finishRetry(text) {
   show("retryForm", false);
   show("retryNext", mistakes().some((i) => i > retry.index));
   setBoardMode("review");
-  byId("retryText").textContent = `${text} Line: ${(ply.lines[0].pv_san || []).join(" ")}${retry.missed && signedIn() ? ". It will come back in Practice." : ""}`;
+  byId("retryText").textContent = `${text} Line: ${(ply.lines[0].pv_san || []).join(" ")}${retry.missed && canKeep() ? ". It will come back in Practice." : ""}`;
 }
 
 /** Put the position in the practice queue. */
 function keep(ply, missed) {
-  if (!signedIn()) return Promise.resolve();
+  if (!canKeep()) return Promise.resolve();
   const { white, black } = game.meta;
   return api("/api/practice", {
     method: "POST",

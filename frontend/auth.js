@@ -65,6 +65,10 @@
   async function start() {
     const response = await fetch("/api/auth/me").catch(() => null);
     const user = response && response.ok ? await response.json() : null;
+    if (!response) {
+      el("bootError").textContent = "ChessMax cannot be reached. Check your connection and reload the page.";
+      el("bootError").classList.remove("hidden");
+    }
     el("shell-user").classList.toggle("hidden", !user);
     el("logout-btn").classList.toggle("hidden", !user);
     el("login-btn").classList.toggle("hidden", Boolean(user));

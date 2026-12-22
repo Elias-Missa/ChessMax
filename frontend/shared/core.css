@@ -90,3 +90,17 @@
   color: inherit;
   cursor: pointer;
 }
+
+/* ── Arrow colours for colour blindness: Okabe and Ito's set ────────────── */
+:root[data-arrows="distinct"] .cg-shapes [stroke="#15781B"] { stroke: #009E73; }
+:root[data-arrows="distinct"] .cg-shapes [fill="#15781B"] { fill: #009E73; }
+:root[data-arrows="distinct"] .cg-shapes [stroke="#882020"] { stroke: #D55E00; }
+:root[data-arrows="distinct"] .cg-shapes [fill="#882020"] { fill: #D55E00; }
+:root[data-arrows="distinct"] .cg-shapes [stroke="#003088"] { stroke: #56B4E9; }
+:root[data-arrows="distinct"] .cg-shapes [fill="#003088"] { fill: #56B4E9; }
+:root[data-arrows="distinct"] .cg-shapes [stroke="#e68f00"] { stroke: #F0E442; }
+:root[data-arrows="distinct"] .cg-shapes [fill="#e68f00"] { fill: #F0E442; }
+:root[data-arrows="distinct"] .cg-shapes [stroke="#ec4899"] { stroke: #0072B2; }
+:root[data-arrows="distinct"] .cg-shapes [fill="#ec4899"] { fill: #0072B2; }
+:root { --arrow-best: #a855f7; --arrow-usual: #ec4899; }
+:root[data-arrows="distinct"] { --arrow-best: #0072B2; --arrow-usual: #E69F00; }

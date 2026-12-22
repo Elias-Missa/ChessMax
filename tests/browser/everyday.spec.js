@@ -48,7 +48,7 @@ test("an opening can be built from the keyboard", async ({ page }) => {
 });
 
 const PAGES = [
-  "/", "/puzzles", "/profile", "/daily", "/daily/repertoire", "/training/endgame", "/training/practice",
+  "/", "/puzzles", "/profile", "/daily", "/daily/repertoire?view=opponent", "/training/endgame", "/training/practice",
   "/game-review", "/game-review/library", "/insights", "/duels/elo", "/duels/eval",
 ];
 for (const width of [390, 820, 1440]) {
@@ -61,3 +61,34 @@ for (const width of [390, 820, 1440]) {
     }
   });
 }
+
+test("an opponent can be looked up and prepared for", async ({ page }) => {
+  await page.goto("/daily/repertoire?view=opponent");
+  await page.getByLabel("Opponent's name").fill("demo_player");
+  await page.getByRole("button", { name: "Look them up" }).click();
+  await expect(page.locator("#dyScoutStatus")).toContainText("7 games");
+  await page.locator("#dyScout [data-prep]").first().click();
+  await expect(page.locator("#dyBuildBoard cg-board")).toBeVisible();
+  await expect(page.locator("#dyBuildSan")).toContainText("1.");
+});
+
+test("settings: distinct arrows are kept and a reminder can be downloaded", async ({ page }) => {
+  await page.goto("/profile");
+  await page.getByLabel("Arrow colours that are easier").check();
+  await expect(page.locator("#pfPrefsStatus")).toHaveText("Saved.");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-arrows", "distinct");
+  const file = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Get the calendar file" }).click();
+  expect((await file).suggestedFilename()).toBe("chess-practice.ics");
+});
+
+test("the installed app opens without a connection and says so", async ({ page, context }) => {
+  await page.goto("/");
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload({ waitUntil: "networkidle" });
+  await context.setOffline(true);
+  await page.goto("/puzzles");
+  await expect(page.locator("#bootError")).toContainText("cannot be reached");
+  await context.setOffline(false);
+});

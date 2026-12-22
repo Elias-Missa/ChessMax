@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import secrets
 import os
 import sqlite3
 import threading
@@ -101,6 +102,77 @@ class ReviewStartRequest(BaseModel):
     #: A game already in the caller's library, to analyse again or deeper.
     game_id: str | None = Field(default=None, max_length=200)
     meta: dict[str, Any] | None = None
+
+
+#: What a shared link shows. Ids and the account behind it stay out.
+SHARED_FIELDS = frozenset({
+    "user_color", "depth_tier", "detail", "moves", "pgn", "white_name", "black_name",
+    "white_rating", "black_rating", "result", "played_at", "time_class",
+})
+
+
+def _review_payload(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    """One finished review with its moves, as the review page reads it."""
+
+    review_id = row["review_id"]
+    game = connection.execute(
+        "SELECT pgn, white_name, black_name, white_rating, black_rating, result, "
+        "played_at, time_class, source FROM games WHERE game_id = ?",
+        (row["game_id"],),
+    ).fetchone()
+    moves = connection.execute(
+        "SELECT ply, san, is_user_move, phase, classification, win_prob, delta_w, "
+        "volatility, findability, findability_personal, r_find, time_spent, "
+        "clock_remaining, is_book, tactic_tags, detail FROM review_moves WHERE review_id = ? ORDER BY ply",
+        (review_id,),
+    ).fetchall()
+    # The three findability columns are the *score*; the band, the C_A curve
+    # and the realistic alternate move live only in the stored feature
+    # vector. Rebuilding them here (pure math over cached `pi_r`, no engine)
+    # is what lets a re-opened review show the same panel the live SSE run
+    # did — otherwise the panel renders a bare meter with no band.
+    constants = FindabilityConstants.load()
+    try:
+        row_rating = int(row["user_rating"]) if row["user_rating"] is not None else None
+    except (TypeError, ValueError):
+        row_rating = None
+    move_list = []
+    for m, note in zip(moves, move_notes(moves), strict=True):
+        d = {**dict(m), "note": note}
+        if d.get("detail"):
+            try:
+                d["detail"] = json.loads(d["detail"])
+            except json.JSONDecodeError:
+                pass
+        if d.get("findability") is not None:
+            d["findability_detail"] = _findability_detail(
+                d.get("detail"), int(d["findability"]), constants, row_rating
+            )
+        move_list.append(d)
+    detail = None
+    if row["detail_json"]:
+        try:
+            detail = json.loads(row["detail_json"])
+        except json.JSONDecodeError:
+            detail = row["detail_json"]
+    payload = {
+        **dict(row),
+        "detail": detail,
+        "moves": move_list,
+    }
+    if game is not None:
+        payload.update({
+            "pgn": game["pgn"],
+            "white_name": game["white_name"],
+            "black_name": game["black_name"],
+            "white_rating": game["white_rating"],
+            "black_rating": game["black_rating"],
+            "result": game["result"],
+            "played_at": game["played_at"],
+            "time_class": game["time_class"],
+            "source": game["source"],
+        })
+    return payload
 
 
 def build_reviews_router(app: FastAPI) -> APIRouter:
@@ -299,64 +371,62 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
                 row = get_review(connection, review_id, user_id=int(user["id"])) or row
             except Exception:  # noqa: BLE001
                 logger.exception("findability recompute failed for %s", review_id)
-        game = connection.execute(
-            "SELECT pgn, white_name, black_name, white_rating, black_rating, result, "
-            "played_at, time_class, source FROM games WHERE game_id = ?",
-            (row["game_id"],),
+        payload = _review_payload(connection, row)
+        shared = connection.execute(
+            "SELECT token FROM shared_reviews WHERE review_id = ?", (review_id,)
         ).fetchone()
-        moves = connection.execute(
-            "SELECT ply, san, is_user_move, phase, classification, win_prob, delta_w, "
-            "volatility, findability, findability_personal, r_find, time_spent, "
-            "clock_remaining, is_book, tactic_tags, detail FROM review_moves WHERE review_id = ? ORDER BY ply",
-            (review_id,),
-        ).fetchall()
-        # The three findability columns are the *score*; the band, the C_A curve
-        # and the realistic alternate move live only in the stored feature
-        # vector. Rebuilding them here (pure math over cached `pi_r`, no engine)
-        # is what lets a re-opened review show the same panel the live SSE run
-        # did — otherwise the panel renders a bare meter with no band.
-        constants = FindabilityConstants.load()
-        try:
-            row_rating = int(row["user_rating"]) if row["user_rating"] is not None else None
-        except (TypeError, ValueError):
-            row_rating = None
-        move_list = []
-        for m, note in zip(moves, move_notes(moves), strict=True):
-            d = {**dict(m), "note": note}
-            if d.get("detail"):
-                try:
-                    d["detail"] = json.loads(d["detail"])
-                except json.JSONDecodeError:
-                    pass
-            if d.get("findability") is not None:
-                d["findability_detail"] = _findability_detail(
-                    d.get("detail"), int(d["findability"]), constants, row_rating
-                )
-            move_list.append(d)
-        detail = None
-        if row["detail_json"]:
-            try:
-                detail = json.loads(row["detail_json"])
-            except json.JSONDecodeError:
-                detail = row["detail_json"]
-        payload = {
-            **dict(row),
-            "detail": detail,
-            "moves": move_list,
-        }
-        if game is not None:
-            payload.update({
-                "pgn": game["pgn"],
-                "white_name": game["white_name"],
-                "black_name": game["black_name"],
-                "white_rating": game["white_rating"],
-                "black_rating": game["black_rating"],
-                "result": game["result"],
-                "played_at": game["played_at"],
-                "time_class": game["time_class"],
-                "source": game["source"],
-            })
-        return payload
+        return {**payload, "share_token": None if shared is None else shared["token"]}
+
+    @router.post("/review/{review_id}/share")
+    def share_review(
+        review_id: str,
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> dict[str, str]:
+        """A read-only link to this one review. Asking again gives the same link."""
+
+        row = get_review(connection, review_id, user_id=int(user["id"]))
+        if row is None or row["status"] != "complete":
+            raise HTTPException(status_code=404, detail="Review not found")
+        with connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO shared_reviews (token, review_id) VALUES (?, ?)",
+                (secrets.token_urlsafe(18), review_id),
+            )
+        token = connection.execute(
+            "SELECT token FROM shared_reviews WHERE review_id = ?", (review_id,)
+        ).fetchone()["token"]
+        return {"token": token}
+
+    @router.delete("/review/{review_id}/share")
+    def unshare_review(
+        review_id: str,
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> dict[str, bool]:
+        with connection:
+            gone = connection.execute(
+                "DELETE FROM shared_reviews WHERE review_id = "
+                "(SELECT review_id FROM reviews WHERE review_id = ? AND user_id = ?)",
+                (review_id, int(user["id"])),
+            ).rowcount
+        return {"removed": bool(gone)}
+
+    @router.get("/shared/{token}")
+    def get_shared_review(
+        token: str, connection: sqlite3.Connection = Depends(get_connection)
+    ) -> dict[str, object]:
+        """The shared review, for anyone who has the link. No account needed."""
+
+        row = connection.execute(
+            "SELECT r.* FROM shared_reviews s JOIN reviews r ON r.review_id = s.review_id "
+            "WHERE s.token = ? AND r.status = 'complete'",
+            (token,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="This link no longer works.")
+        payload = _review_payload(connection, row)
+        return {k: v for k, v in payload.items() if k in SHARED_FIELDS}
 
     @router.get("/review/{review_id}/pgn")
     def export_review(

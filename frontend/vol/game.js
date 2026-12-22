@@ -83,7 +83,7 @@ export function fromStream(report, meta) {
 export function fromStored(review) {
   return {
     reviewId: review.review_id, gameId: review.game_id, color: review.user_color,
-    tier: review.depth_tier, pgn: review.pgn, summary: review.detail?.summary || null,
+    shareToken: review.share_token || null, tier: review.depth_tier, pgn: review.pgn, summary: review.detail?.summary || null,
     meta: {
       white: review.white_name || "White", black: review.black_name || "Black",
       whiteElo: review.white_rating, blackElo: review.black_rating, result: review.result || "*",

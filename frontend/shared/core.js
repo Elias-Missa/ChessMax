@@ -196,6 +196,7 @@
 
   function applyPrefs() {
     document.documentElement.dataset.board = prefs.board;
+    document.documentElement.dataset.arrows = prefs.arrows || "";
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* private mode */ }
     if (window.LichessAudio) window.LichessAudio.setEnabled(prefs.sound !== false);
   }
@@ -221,6 +222,8 @@
 
   applyPrefs();
   document.addEventListener("DOMContentLoaded", applyPrefs);
+  // Makes the app installable. Needs https or localhost; without it, nothing is lost.
+  navigator.serviceWorker?.register("/sw.js").catch(() => {});
 
   window.ChessMax = {
     api, errorText, escapeHtml,

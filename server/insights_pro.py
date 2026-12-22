@@ -122,7 +122,7 @@ def opening_variation(name: str) -> str:
     return name.split(",", 1)[0].strip()
 
 
-def _group_openings(facts: list[dict[str, Any]]) -> None:
+def group_opening_names(facts: list[dict[str, Any]]) -> None:
     """Name each game's opening at the finest level that has enough games.
 
     Folding every Sicilian into one line hides which one goes wrong; keeping
@@ -493,7 +493,7 @@ def build_game_facts(
             ),
         })
 
-    _group_openings(enriched)
+    group_opening_names(enriched)
     _mark_sessions(enriched)
     enriched.sort(key=lambda r: r.get("timestamp") or r.get("played_at") or "", reverse=True)
     return enriched

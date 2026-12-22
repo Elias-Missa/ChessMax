@@ -626,6 +626,13 @@ CREATE TABLE IF NOT EXISTS practice_cards (
 );
 CREATE INDEX IF NOT EXISTS idx_practice_due ON practice_cards(user_id, retired, due_at);
 
+-- A link anyone can open, to read one review and nothing else.
+CREATE TABLE IF NOT EXISTS shared_reviews (
+    token       TEXT PRIMARY KEY,
+    review_id   TEXT NOT NULL UNIQUE REFERENCES reviews(review_id) ON DELETE CASCADE,
+    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Every answer, because that is what refitting the schedule would need.
 CREATE TABLE IF NOT EXISTS practice_reviews (
     id            INTEGER PRIMARY KEY,

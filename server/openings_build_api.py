@@ -23,14 +23,15 @@ worse than one that shows them with a grey dot.
 from __future__ import annotations
 
 import sqlite3
-from typing import Any
+from typing import Any, Literal
 
 import chess
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from core.opening_book import OpeningBookConstants
-from server import opening_import, opening_prep, opening_tree_stats, openings_build
+from pipeline.ingest import IngestError
+from server import opening_import, opening_prep, opening_tree_stats, openings_build, opponent_prep
 from server.deps import current_user, get_connection
 from server.openings_build import COLORS, START_FEN
 
@@ -58,6 +59,11 @@ class ImportRequest(BaseModel):
     # the real bound on the work is `max_moves` in server.opening_import.
     pgn: str = Field(min_length=2, max_length=400_000)
     max_plies: int = Field(default=opening_import.MAX_PLIES, ge=2, le=60)
+
+
+class OpponentRequest(BaseModel):
+    source: Literal["chesscom", "lichess"]
+    name: str = Field(min_length=2, max_length=64, pattern=r"^\s*[\w-]+\s*$")
 
 
 def build_openings_router(app: FastAPI) -> APIRouter:
@@ -191,6 +197,22 @@ def build_openings_router(app: FastAPI) -> APIRouter:
         """The openings Insights says are costing most, as places to build."""
 
         return opening_prep.suggestions(connection, int(user["id"]), limit=limit)
+
+    @router.post("/opponent")
+    def opponent(
+        request: OpponentRequest,
+        user: sqlite3.Row = Depends(current_user),
+    ) -> dict[str, Any]:
+        """What a player usually opens with, from their public games."""
+
+        try:
+            return opponent_prep.fetch_and_scout(
+                request.source, request.name.strip(),
+                fetch_json=getattr(app.state, "fetch_json", None),
+                fetch_text=getattr(app.state, "fetch_text", None),
+            )
+        except IngestError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @router.post("/import")
     def import_pgn(

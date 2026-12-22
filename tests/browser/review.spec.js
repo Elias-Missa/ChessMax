@@ -132,3 +132,24 @@ for (const width of [390, 1100, 1440]) {
     expect(box.x).toBeGreaterThanOrEqual(0);
   });
 }
+
+test("a review can be shared with somebody who has no account", async ({ page, browser }) => {
+  await page.goto("/game-review");
+  await review(page, SCHOLAR);
+  await done(page);
+  await page.getByText("Display and export").click();
+  await page.locator("#shareReview").click();
+  await expect(page.locator("#shareStatus")).toContainText("Anyone");
+  const { reviews } = await (await page.request.get("/api/reviews")).json();
+  const { share_token: token } = await (await page.request.get(`/api/review/${reviews[0].review_id}`)).json();
+
+  const visitor = await (await browser.newContext()).newPage();
+  await visitor.goto(`/game-review?shared=${token}&ply=3`);
+  await expect(visitor.locator("#reviewMoveSan")).toContainText("2.");
+  await expect(visitor.locator("#shareReview")).toBeHidden();
+  await expect(visitor).toHaveURL(/shared=/);
+  await page.locator("#shareStop").click();
+  await expect(page.locator("#shareStatus")).toHaveText("The link no longer works.");
+  await visitor.reload();
+  await expect(visitor.locator("#reviewFormStatus")).toHaveText("This link no longer works.");
+});

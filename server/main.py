@@ -184,6 +184,15 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Frontend not found")
         return FileResponse(index_path, headers={"Cache-Control": "no-cache"})
 
+    @app.get("/sw.js")
+    def service_worker() -> FileResponse:
+        """Served from the root, because it may only answer for paths below its own."""
+
+        return FileResponse(
+            FRONTEND_DIR / "app" / "sw.js", media_type="text/javascript",
+            headers={"Cache-Control": "no-cache"},
+        )
+
     @app.get("/")
     def index() -> FileResponse:
         return _spa_index()

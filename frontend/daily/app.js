@@ -601,13 +601,12 @@
   // ── Repertoire: the drill ─────────────────────────────────────────────── //
 
   function setRepView(name) {
-    // Three views now, so this is a switch rather than the old boolean — a
-    // two-way toggle silently treated "build" as "drill".
-    const view = ["drill", "build", "tree", "lines"].includes(name) ? name : "drill";
+    const view = ["drill", "build", "tree", "lines", "opponent"].includes(name) ? name : "drill";
     $("dyDrill").classList.toggle("hidden", view !== "drill");
     $("dyBuild").classList.toggle("hidden", view !== "build");
     $("dyTree").classList.toggle("hidden", view !== "tree");
     $("dyLinesView").classList.toggle("hidden", view !== "lines");
+    $("dyOpponent").classList.toggle("hidden", view !== "opponent");
     document.querySelectorAll("#daily-repertoire [data-rep]").forEach((btn) => {
       const on = btn.dataset.rep === view;
       btn.classList.toggle("active", on);
@@ -1280,6 +1279,52 @@
     </article>`;
   }
 
+  // ── Opponent: what somebody else usually plays ────────────────────────── //
+
+  async function scout(event) {
+    event.preventDefault();
+    const form = event.target;
+    const button = form.querySelector("button");
+    const name = form.elements.name.value.trim();
+    button.disabled = true;
+    $("dyScout").innerHTML = "";
+    setText("dyScoutStatus", `Reading ${name}'s games…`);
+    try {
+      const found = await post("/api/opening-book/opponent", { source: form.elements.source.value, name });
+      setText("dyScoutStatus", found.games
+        ? `${found.games} games from the last ${found.days} days.`
+        : `${name} has no finished games in the last ${found.days} days.`);
+      if (found.games) $("dyScout").innerHTML = scoutSide(found, "white") + scoutSide(found, "black");
+    } catch (error) {
+      setText("dyScoutStatus", error.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  const share = (v) => `${Math.round(v * 100)}%`;
+
+  /** Their games with one colour, which are the ones you face with the other. */
+  function scoutSide(found, color) {
+    const side = found.sides[color];
+    const yours = color === "white" ? "black" : "white";
+    if (!side.games) return `<section><h3>When they are ${color}</h3><p class="dy-lines-empty">No games.</p></section>`;
+    const target = side.targets[0];
+    const hint = !target ? (side.lines.some((l) => l.n >= found.min_games)
+      ? "No line stands out as weak for them." : "Too few games in any one line to say which is weak.")
+      : `Aim for the ${escapeHtml(target.opening)}: they score ${share(target.score_pct)} in it, where their rating predicts ${share(target.expected_pct)}.`
+        + (target.clear ? "" : ` Only ${target.n} games, so it may be chance.`);
+    return `<section><h3>When they are ${color}</h3>
+      <p class="dy-why">${side.games} games, scoring ${share(side.score_pct)}. ${hint}</p>
+      <div class="dy-prep-list">${side.lines.map((line) => `<article class="dy-prepcard">
+        <header><h4>${escapeHtml(line.opening)}</h4><span class="dy-chip">${share(line.share)} of games</span></header>
+        <p class="dy-prep-line">${escapeHtml(line.moves.length ? sanText(sanLine(new Chess(), line.moves)) : "Different first moves")}</p>
+        <p class="dy-prep-why">Played ${line.n} time${line.n === 1 ? "" : "s"}, scoring ${share(line.score_pct)}${line.expected_pct == null ? "" : ` (${share(line.expected_pct)} predicted)`}</p>
+        ${line.moves.length ? `<button type="button" class="dy-mini dy-mini--go" data-prep data-prep-color="${yours}"
+          data-prep-line="${escapeHtml(line.moves.join(" "))}">Prepare for it as ${yours}</button>` : ""}
+      </article>`).join("")}</div></section>`;
+  }
+
   function setBuildColor(color) {
     build.color = color === "black" ? "black" : "white";
     $("dyBuildColor").value = build.color;
@@ -1596,12 +1641,15 @@
       build.color = event.target.value === "black" ? "black" : "white";
       buildReset();
     });
-    $("dyPrepList")?.addEventListener("click", (event) => {
+    const openPrep = (event) => {
       const btn = event.target.closest("button[data-prep]");
       if (!btn) return;
+      setRepView("build");
       setBuildColor(btn.dataset.prepColor);
       void goBuild(START_FEN, btn.dataset.prepLine.split(" ").filter(Boolean));
-    });
+    };
+    $("dyPrepList")?.addEventListener("click", openPrep);
+    $("dyScout").addEventListener("click", openPrep);
     $("dyPrepToggle")?.addEventListener("click", () => {
       const list = $("dyPrepList");
       const hidden = list.classList.toggle("hidden");
@@ -1639,6 +1687,7 @@
     document.querySelectorAll("#daily-repertoire [data-rep]").forEach((btn) => {
       btn.addEventListener("click", () => setRepView(btn.dataset.rep));
     });
+    $("dyScoutForm").addEventListener("submit", (event) => void scout(event));
     wireBuild();
     wireTree();
 
