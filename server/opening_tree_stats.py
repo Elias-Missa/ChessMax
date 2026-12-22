@@ -34,17 +34,14 @@ No engine and no network: every number here comes from reviews already stored.
 
 from __future__ import annotations
 
-import io
 import sqlite3
 from dataclasses import dataclass, field
 from statistics import fmean
 from typing import Any, Mapping, Sequence
 
-import chess
-import chess.pgn
 
-from core.repertoire import position_key
 from server.insights_pro import accuracy_for_delta_w, expected_score, user_points
+from server.replay import position_keys
 
 #: How deep to walk a game when matching it against the book. Matches the
 #: builder's own horizon; past it the position is not in the book anyway.
@@ -201,14 +198,10 @@ def collect(
             total_expected += expectancy
             rated += 1
 
-        try:
-            game = chess.pgn.read_game(io.StringIO(str(review["pgn"] or "")))
-        except Exception:  # noqa: BLE001 — one bad archive row is not an error
-            continue
-        if game is None:
+        keys = position_keys(str(review["pgn"] or ""), max_plies)
+        if not keys:
             continue
 
-        board = game.board()
         review_id = str(review["review_id"])
         seen: set[str] = set()
 
@@ -224,12 +217,8 @@ def collect(
                     entry.rated_games += 1
             return entry
 
-        for index, move in enumerate(game.mainline_moves()):
-            if index >= max_plies:
-                break
-            if move not in board.legal_moves:
-                break
-            entry = visit(position_key(board.fen()))
+        for index, key in enumerate(keys[:-1]):
+            entry = visit(key)
             # `review_moves.ply` is 1-based (see reviews_api / dev labels).
             acc = accuracy.get((review_id, index + 1))
             if acc is not None:
@@ -239,11 +228,10 @@ def collect(
                 bucket = by_ply.setdefault(index + 1, [0.0, 0])
                 bucket[0] += acc
                 bucket[1] += 1
-            board.push(move)
         # The position the game *ended* the window in is reached too, and a leaf
         # of the book is usually exactly that position. Crediting only positions
         # a move was played *from* leaves every deepest node with zero games.
-        visit(position_key(board.fen()))
+        visit(keys[-1])
 
     baseline = {
         "accuracy": fmean(all_accuracies) if all_accuracies else None,

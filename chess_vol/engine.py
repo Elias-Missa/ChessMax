@@ -127,6 +127,11 @@ class Engine:
             raise RuntimeError("Engine is not started; use it as a context manager.")
         return self._resolved_path
 
+    @property
+    def version(self) -> str:
+        """The name the binary gives itself, such as ``Stockfish 17.1``."""
+        return "" if self._engine is None else str(self._engine.id.get("name") or "")
+
     def __enter__(self) -> Engine:
         self._resolved_path = _resolve_path(self._explicit_path)
         self._engine = chess.engine.SimpleEngine.popen_uci(self._resolved_path)

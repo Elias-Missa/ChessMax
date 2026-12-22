@@ -19,7 +19,6 @@ repertoire and a reason, not an error.
 
 from __future__ import annotations
 
-import io
 import json
 import sqlite3
 from datetime import datetime, timezone
@@ -45,6 +44,7 @@ from core.repertoire import (
 )
 from server import practice
 from server.insights_pro import opening_family, opening_variation, user_points
+from server.replay import mainline
 
 #: Colours in the order the UI shows them. White first: it is the half of the
 #: repertoire the player chooses, so it is where a decision is even available.
@@ -119,31 +119,8 @@ def mainline_uci(pgn: Any, max_plies: int) -> list[str]:
     middlegame under the Caro-Kann.
     """
 
-    if not pgn:
-        return []
-    try:
-        game = chess.pgn.read_game(io.StringIO(str(pgn)))
-    except (ValueError, RuntimeError):
-        return []
-    if game is None:
-        return []
-    if game.headers.get("SetUp") == "1" or game.headers.get("FEN"):
-        return []
-    board = game.board()
-    if board.fen() != chess.STARTING_FEN:
-        return []
-    out: list[str] = []
-    try:
-        for move in game.mainline_moves():
-            if len(out) >= max_plies:
-                break
-            if move not in board.legal_moves:
-                break
-            out.append(move.uci())
-            board.push(move)
-    except (ValueError, RuntimeError):
-        return out
-    return out
+    line = mainline(str(pgn or ""))
+    return list(line.moves[:max_plies]) if line is not None and line.from_start else []
 
 
 # --------------------------------------------------------------------------- #

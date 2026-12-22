@@ -13,6 +13,7 @@ import chess.polyglot
 
 from core.cache import zobrist_key
 
+#: Stands for an engine that does not say which version it is.
 ENGINE_VERSION = "stockfish"
 DEFAULT_MAIA_VERSION = ""
 
@@ -142,13 +143,13 @@ class CachingEngine:
         inner: Any,
         connection: sqlite3.Connection,
         *,
-        engine_version: str = ENGINE_VERSION,
         maia_version: str = DEFAULT_MAIA_VERSION,
         lock: threading.Lock | None = None,
     ) -> None:
         self._inner = inner
         self._connection = connection
-        self._engine_version = engine_version
+        # Evaluations from another version are not this engine's answers.
+        self.engine_version = getattr(inner, "version", "") or ENGINE_VERSION
         self._maia_version = maia_version
         # Reviews may walk a game on several engines at once; one SQLite
         # connection is shared, so cache reads and writes are serialised. The
@@ -170,7 +171,7 @@ class CachingEngine:
                 board,
                 depth=depth,
                 multipv=multipv,
-                engine_version=self._engine_version,
+                engine_version=self.engine_version,
                 maia_version=self._maia_version,
             )
         if cached is not None:
@@ -189,7 +190,7 @@ class CachingEngine:
                 depth=depth,
                 multipv=multipv,
                 features=infos_to_features(infos, board.turn),
-                engine_version=self._engine_version,
+                engine_version=self.engine_version,
                 maia_version=self._maia_version,
             )
         return infos

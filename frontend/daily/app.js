@@ -25,7 +25,7 @@
 
   const $ = (id) => document.getElementById(id);
 
-  const { api, choosePromotion, dests, escapeHtml, isPromotion, play, sanLine, sanText } = window.ChessMax;
+  const { api, choosePromotion, dests, escapeHtml, isPromotion, moveBox, play, sanLine, sanText } = window.ChessMax;
   const post = (path, body) => api(path, { method: "POST", body });
 
   function setText(id, text) {
@@ -731,7 +731,10 @@
       },
     };
     if (drill.cg) drill.cg.set(config);
-    else drill.cg = Chessground(el, config);
+    else {
+      drill.cg = Chessground(el, config);
+      moveBox(el.closest(".dy-boardframe"), () => new Chess(drill.current.fen), (uci) => void answerCard(uci));
+    }
   }
 
   /** The move with its promotion piece, or null when the choice was cancelled. */
@@ -748,21 +751,24 @@
     const card = drill.current;
     if (!card) return;
     const played = await completeMove($("dyBoard"), card.fen, from, to, card.color);
-    if (!played) { drawBoard(card, { interactive: true, shapes: [] }); return; }
-    const first = !drill.answered && !drill.revealed;
+    if (played) void answerCard(played);
+    else drawBoard(card, { interactive: true, shapes: [] });
+  }
+
+  async function answerCard(played) {
+    const card = drill.current;
+    if (!card || drill.answered || drill.revealed) return;
     drill.answered = true;
     let correct = played === card.expected_uci;
-    if (first) {
-      try {
-        // More than one move can be right: the book may hold two for one position.
-        const result = await post("/api/repertoire/attempt", {
-          card_id: card.card_id, fen: card.fen, expected_uci: card.expected_uci,
-          played_uci: played, verdict: card.verdict,
-        });
-        correct = result.correct;
-      } catch (_) {
-        /* the answer still stands on screen; only the record is lost */
-      }
+    try {
+      // More than one move can be right: the book may hold two for one position.
+      const result = await post("/api/repertoire/attempt", {
+        card_id: card.card_id, fen: card.fen, expected_uci: card.expected_uci,
+        played_uci: played, verdict: card.verdict,
+      });
+      correct = result.correct;
+    } catch (_) {
+      /* the answer still stands on screen; only the record is lost */
     }
     if (drill.current === card) showResult(correct, played);
   }
@@ -1155,7 +1161,10 @@
       },
     };
     if (build.cg) build.cg.set(config);
-    else build.cg = Chessground(el, config);
+    else {
+      build.cg = Chessground(el, config);
+      moveBox(el.closest(".dy-boardframe"), () => new Chess(build.fen), (uci) => void playBuildMove(uci));
+    }
   }
 
   /** Show the position after `path`, played from `base`. */

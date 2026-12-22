@@ -10,6 +10,7 @@ from pathlib import Path
 import chess
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -167,6 +168,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     # Volatility Bar API (/analyze/fen, /analyze/pgn SSE, /healthz) + its CORS policy.
     add_vol_cors_middleware(app)
+    # Streams (text/event-stream) are left alone by default, so progress still
+    # arrives as it happens.
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
     app.include_router(vol_api_router)
 
     if FRONTEND_DIR.exists():

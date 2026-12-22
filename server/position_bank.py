@@ -74,7 +74,10 @@ def random_positions(
     and walks forward (wrapping once), so the cost is the gap to the next match.
     """
 
-    bounds = connection.execute("SELECT MIN(id) AS lo, MAX(id) AS hi FROM positions").fetchone()
+    # Two subqueries: asking for both ends in one SELECT makes SQLite read every row.
+    bounds = connection.execute(
+        "SELECT (SELECT MIN(id) FROM positions) AS lo, (SELECT MAX(id) FROM positions) AS hi"
+    ).fetchone()
     if bounds is None or bounds["lo"] is None:
         return []
     low, high = int(bounds["lo"]), int(bounds["hi"])

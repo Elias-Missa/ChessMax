@@ -68,3 +68,25 @@
 :root .cg-wrap coords.files coord { padding-right: 3px; }
 :root .cg-wrap coords.ranks { left: 3px; top: 1px; width: auto; }
 :root .cg-wrap coords.ranks coord { transform: none; }
+
+.cm-move-box { display: flex; gap: 0.5rem; margin-top: 0.7rem; }
+.cm-move-box input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  color: inherit;
+}
+.cm-move-box input[aria-invalid="true"] { border-color: #f28b82; }
+.cm-move-box button {
+  font: inherit;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}

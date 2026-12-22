@@ -204,6 +204,15 @@ def _daily_plan(connection: sqlite3.Connection) -> None:
     ))
 
 
+def _unusable_rows(connection: sqlite3.Connection) -> None:
+    """Free the space of a cache and an index that nothing can use any more."""
+
+    # Saved without the engine's version, so they could be anybody's answers.
+    connection.execute("DELETE FROM position_cache WHERE engine_version = 'stockfish'")
+    # Themes are searched in the middle of the text, where no index helps.
+    connection.execute("DROP INDEX IF EXISTS idx_positions_themes")
+
+
 #: A game reviewed quickly and then in full has two rows in ``reviews``. Anything
 #: that adds games up reads this view, which keeps the deeper one.
 BEST_REVIEWS_VIEW = """
@@ -234,6 +243,7 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (13, "puzzle hints", _puzzle_hints),
     (14, "unknown game dates", _unknown_dates),
     (15, "chosen daily phases", _daily_plan),
+    (16, "engine cache by version", _unusable_rows),
 )
 
 

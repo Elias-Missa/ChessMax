@@ -41,7 +41,6 @@ SHALLOW_DEPTH = 10
 SHALLOW_MULTIPV = 3
 FULL_DEPTH = 18
 FULL_MULTIPV = 6
-ENGINE_VERSION = "stockfish"
 
 #: Bump when grades, phases, book moves or tags change meaning. Stored reviews
 #: are then graded again from their own data the next time they are read.
@@ -266,8 +265,8 @@ def create_pending_review(
         """
         INSERT INTO reviews (
             review_id, user_id, game_id, user_color, user_rating, depth_tier,
-            status, progress, engine_version, constants_version, nodes, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?)
+            status, progress, constants_version, nodes, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)
         """,
         (
             review_id,
@@ -276,7 +275,6 @@ def create_pending_review(
             user_color,
             user_rating,
             depth_tier,
-            ENGINE_VERSION,
             constants_version() if depth_tier == "full" else None,
             nodes,
             _now_iso(),
@@ -398,7 +396,8 @@ def analyze_and_store(
                 feat = None
             if feat:
                 detail["findability_features"] = feat
-                _share_features(connection, ply.fen_before, feat, depth, multipv)
+                _share_features(connection, ply.fen_before, feat, depth, multipv,
+                                cached_engine.engine_version)
 
         found = ply.findability
         connection.execute(
@@ -431,7 +430,7 @@ def analyze_and_store(
         (
             params_nodes(depth, multipv),
             json.dumps({"summary": summary}, default=str) if summary else None,
-            ENGINE_VERSION,
+            cached_engine.engine_version,
             const_ver if depth_tier == "full" else None,
             GRADING_VERSION,
             _now_iso(),
@@ -446,15 +445,17 @@ def analyze_and_store(
 
 
 def _share_features(
-    connection: Any, fen: str, feat: dict[str, Any], depth: int, multipv: int
+    connection: Any, fen: str, feat: dict[str, Any], depth: int, multipv: int, engine_version: str
 ) -> None:
     """Share a feature vector across users through ``position_cache``."""
 
     board = chess.Board(fen)
-    existing = get_features(connection, board, depth=depth, multipv=multipv)
+    existing = get_features(
+        connection, board, depth=depth, multipv=multipv, engine_version=engine_version
+    )
     if existing is not None:
         put_features(
-            connection, board, depth=depth, multipv=multipv,
+            connection, board, depth=depth, multipv=multipv, engine_version=engine_version,
             features={**existing, "findability": feat},
         )
 

@@ -77,6 +77,25 @@
     return found ? uciOf(found) : null;
   }
 
+  /** A box under `boardHost` for playing a move by keyboard. `chess()` is the position now. */
+  function moveBox(boardHost, chess, onMove) {
+    const form = document.createElement("form");
+    form.className = "cm-move-box";
+    form.innerHTML = `<input type="text" placeholder="Type a move: Nf3" autocapitalize="off" spellcheck="false"
+        aria-label="Type a move, for example Nf3"><button type="submit">Play</button>`;
+    const input = form.firstElementChild;
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const uci = readMove(chess(), input.value);
+      input.setAttribute("aria-invalid", uci ? "false" : "true");
+      if (!uci) { announce("That is not a legal move here."); return; }
+      input.value = "";
+      onMove(uci);
+    });
+    boardHost.after(form);
+    return form;
+  }
+
   /** "24...Kd7 25.Rxa7+" with numbers read from the position itself. */
   function sanLine(chess, ucis) {
     const out = [];
@@ -205,7 +224,7 @@
 
   window.ChessMax = {
     api, errorText, escapeHtml,
-    uciOf, play, dests, isPromotion, readMove, sanLine, sanText, formatScore, choosePromotion,
+    uciOf, play, dests, isPromotion, readMove, moveBox, sanLine, sanText, formatScore, choosePromotion,
     opponentName, STAND_IN, announce,
     get prefs() { return prefs; }, savePrefs, syncProfile,
   };

@@ -45,8 +45,6 @@ CREATE INDEX IF NOT EXISTS idx_positions_classification
     ON positions(classification);
 CREATE INDEX IF NOT EXISTS idx_positions_opening
     ON positions(opening_tag);
-CREATE INDEX IF NOT EXISTS idx_positions_themes
-    ON positions(themes);
 """
 
 
