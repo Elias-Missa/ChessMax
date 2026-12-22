@@ -20,6 +20,9 @@ probabilities and returns win-percentage **points** lost (always ``>= 0``).
 from __future__ import annotations
 
 import math
+from typing import NewType
+
+import chess
 
 Wdl = tuple[int, int, int]
 
@@ -30,6 +33,25 @@ CP_LOGISTIC_K: float = 0.00368208
 #: Centipawn magnitude a mate is clamped to before the logistic, so a forced
 #: mate resolves to win_prob 1.0 / 0.0 rather than a finite plateau.
 MATE_CP_CLAMP: int = 10_000
+
+
+#: Centipawns: positive is good for White, or for whoever is to move. The two
+#: are one sign apart, and mixing them up has caused more wrong numbers here
+#: than any formula. Turn one into the other only through the functions below.
+CpWhite = NewType("CpWhite", int)
+CpMover = NewType("CpMover", int)
+
+
+def to_white(cp: CpMover | int, turn: chess.Color) -> CpWhite:
+    """The side to move's score as White sees it."""
+
+    return CpWhite(int(cp) if turn == chess.WHITE else -int(cp))
+
+
+def to_mover(cp: CpWhite | int, turn: chess.Color) -> CpMover:
+    """White's score as the side to move sees it."""
+
+    return CpMover(int(cp) if turn == chess.WHITE else -int(cp))
 
 
 def win_prob(wdl: Wdl) -> float:

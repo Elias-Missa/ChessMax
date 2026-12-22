@@ -29,6 +29,12 @@ test("make a report, act on it, and follow its plan", async ({ page }) => {
     await page.locator("#insights-open-deep").click();
     const games = page.locator(".kpi").first();
     await expect(games).toContainText("7");
+    // The page adds these up from single games; the server did so on its own.
+    const { runs } = await (await page.request.get("/api/insights")).json();
+    const { metrics } = await (await page.request.get(`/api/insights/${runs[0].run_id}`)).json();
+    const { accuracy, record: { score_pct: score } } = metrics.pro.headline;
+    await expect(page.locator(".kpi", { hasText: "Accuracy" })).toContainText(`${accuracy.mean.toFixed(1)}%`);
+    await expect(page.locator(".kpi", { hasText: "Score" })).toContainText(`${(score * 100).toFixed(1)}%`);
     const whole = await games.innerText();
     await page.locator('[data-filter="color"]').selectOption("white");
     await expect.poll(() => games.innerText()).not.toBe(whole);

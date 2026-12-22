@@ -44,9 +44,9 @@ def test_unreadable_and_set_up_games_are_left_out() -> None:
     assert scout([("", meta), (odd, meta)])["games"] == 0
 
 
-def _review(client: TestClient) -> str:
+def _review(client: TestClient, tier: str = "shallow") -> str:
     body = client.post("/api/review", json={
-        "pgn": PGN, "source": "pgn", "user_color": "white", "depth_tier": "shallow",
+        "pgn": PGN, "source": "pgn", "user_color": "white", "depth_tier": tier,
     }).json()
     for _ in range(200):
         if client.get(f"/api/review/{body['review_id']}").json()["status"] == "complete":
@@ -80,4 +80,16 @@ def test_deleting_a_review_ends_its_link(tmp_path: Path) -> None:
     review_id = _review(client)
     token = client.post(f"/api/review/{review_id}/share").json()["token"]
     assert client.delete(f"/api/review/{review_id}").status_code == 200
+    assert client.get(f"/api/shared/{token}").status_code == 404
+
+
+def test_the_link_follows_the_game_from_quick_to_full_review(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    quick = _review(client)
+    token = client.post(f"/api/review/{quick}/share").json()["token"]
+    full = _review(client, "full")
+    assert full != quick
+    assert client.get(f"/api/shared/{token}").json()["depth_tier"] == "full"
+    assert client.get(f"/api/review/{full}").json()["share_token"] == token
+    assert client.delete(f"/api/review/{full}/share").json() == {"removed": True}
     assert client.get(f"/api/shared/{token}").status_code == 404

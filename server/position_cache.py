@@ -12,6 +12,7 @@ import chess.engine
 import chess.polyglot
 
 from core.cache import zobrist_key
+from core.evaluation import to_white
 
 #: Stands for an engine that does not say which version it is.
 ENGINE_VERSION = "stockfish"
@@ -116,7 +117,7 @@ def features_to_infos(features: dict[str, Any], turn: chess.Color) -> list[dict[
             white_mate = mate if turn == chess.WHITE else -mate
             score = chess.engine.PovScore(chess.engine.Mate(white_mate), chess.WHITE)
         elif cp is not None:
-            white_cp = cp if turn == chess.WHITE else -cp
+            white_cp = to_white(cp, turn)
             score = chess.engine.PovScore(chess.engine.Cp(white_cp), chess.WHITE)
         else:
             continue

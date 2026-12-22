@@ -43,6 +43,7 @@ from core.endgame import (
     is_endgame,
     maia_rating_for,
 )
+from core.evaluation import to_mover, to_white
 
 from server.opponent import MoveSelector, opponent_move
 from server.position_bank import AnalysisFn, cached_eval, position_eval, random_positions
@@ -101,7 +102,7 @@ class ArenaPosition:
 
 
 def _user_pov(eval_cp_white: int, user_color: str) -> int:
-    return eval_cp_white if user_color == "w" else -eval_cp_white
+    return to_mover(eval_cp_white, chess.WHITE if user_color == "w" else chess.BLACK)
 
 
 def _recent_fens(connection: sqlite3.Connection, user_id: int) -> set[str]:
@@ -165,7 +166,7 @@ def candidates_from_own_games(
 
         # Stored `eval_cp` is side-to-move POV; normalise to White, then to the
         # user. Getting this wrong silently inverts every bucket.
-        eval_white = eval_cp if board.turn == chess.WHITE else -eval_cp
+        eval_white = to_white(eval_cp, board.turn)
         user_color = "w" if str(row["user_color"]) == "white" else "b"
         user_eval = _user_pov(int(eval_white), user_color)
         bucket = bucket_for_eval(user_eval, constants)

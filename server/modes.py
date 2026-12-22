@@ -25,7 +25,7 @@ from typing import Any, Callable, Literal
 
 import chess
 
-from core.evaluation import win_prob_cp
+from core.evaluation import to_white, win_prob_cp
 from server.engine import analyze
 from server.evalcheck import EvalCheck, check_eval_drop, position_eval_cp
 from server.grading import uci_line_to_san
@@ -864,7 +864,7 @@ def default_guess_actuals(fen: str) -> dict[str, Any]:
         result = compute_volatility(board, engine, depth=14, multipv=6)
 
     mover_eval = int(result.best_eval_cp)
-    white_eval = mover_eval if board.turn == chess.WHITE else -mover_eval
+    white_eval = to_white(mover_eval, board.turn)
     sharpness = float(result.score) if result.score is not None else 0.0
     return {
         "actual_eval_cp": white_eval,

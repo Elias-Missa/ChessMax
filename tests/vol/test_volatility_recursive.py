@@ -316,8 +316,7 @@ class TestSingleNormalization:
         res_d = compute_volatility(board, eng_d, recurse_depth=1, recurse_k=1, recurse_alpha=0.0)
 
         assert res_s.raw_cp == res_d.raw_cp
-        # With K_SHALLOW == K_DEEP by default, scores should match.
-        # If tuned apart (Phase 2), the formulas should still use the right K.
+        # The raw numbers agree; each mode turns its own into a score with its own K.
         expected_s = 100.0 * (1.0 - math.exp(-res_s.raw_cp / K_SHALLOW))  # type: ignore[arg-type]
         expected_d = 100.0 * (1.0 - math.exp(-res_d.raw_cp / K_DEEP))  # type: ignore[arg-type]
         assert res_s.score == expected_s

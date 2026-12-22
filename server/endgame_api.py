@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from core.endgame import BUCKETS, EndgameConstants
+from core.evaluation import to_white
 from server import endgame
 from server.deps import current_user, get_connection
 from server.opponent import OpponentUnavailable
@@ -67,10 +68,10 @@ def build_endgame_router(app: FastAPI) -> APIRouter:
         # `analyze` reports side-to-move POV; the arena reasons in White POV.
         stm_cp = int(moves[0]["eval"])
         try:
-            turn_white = chess.Board(fen).turn == chess.WHITE
+            turn = chess.Board(fen).turn
         except ValueError:
             return None
-        return stm_cp if turn_white else -stm_cp
+        return to_white(stm_cp, turn)
 
     def _rating_of(user: sqlite3.Row) -> int:
         try:

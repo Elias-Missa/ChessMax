@@ -14,6 +14,7 @@ import chess.pgn
 
 from chess_vol.config import MATE_BASE
 from core.coach import explain
+from core.evaluation import to_white
 from core.grading import label_for_loss
 from core.openings import is_book as in_book
 from core.openings import opening_at
@@ -348,7 +349,7 @@ def attach_move_reviews(
                 label = "brilliant"
             elif _is_great(prev, before, after):
                 label = "great"
-        eval_after_white = value if mover == chess.WHITE else -value
+        eval_after_white = to_white(value, mover)
         prev.review = MoveReview(
             classification=label,
             symbol=REVIEW_SYMBOLS[label],

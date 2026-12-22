@@ -25,7 +25,7 @@ from chess_vol.game_review import (
     move_accuracy,
 )
 from core.clocks import MoveTime, low_clock_seconds, move_times
-from core.evaluation import win_prob_cp
+from core.evaluation import to_mover, win_prob_cp
 from core.findability import FindabilityConstants
 from core.grading import MISTAKE_MIN, is_blunder
 from core.phases import PhaseTracker
@@ -711,8 +711,7 @@ def _stored_final_eval(row: Any) -> int | None:
     after = detail.get("eval_after_cp")
     if after is None:
         return None
-    mover_is_white = chess.Board(detail["fen_before"]).turn == chess.WHITE
-    return -int(after) if mover_is_white else int(after)
+    return to_mover(after, not chess.Board(detail["fen_before"]).turn)
 
 
 def _refresh_summary(connection: Any, review: Any, plies: list[Any]) -> None:
@@ -921,6 +920,11 @@ def delete_review(connection: Any, review_id: str, *, user_id: int) -> bool:
         )
     ]
     with connection:
+        connection.execute(
+            "DELETE FROM shared_games WHERE user_id = ? AND game_id = "
+            "(SELECT game_id FROM reviews WHERE review_id = ? AND user_id = ?)",
+            (user_id, review_id, user_id),
+        )
         for one in ids:
             connection.execute("DELETE FROM review_moves WHERE review_id = ?", (one,))
             connection.execute("DELETE FROM reviews WHERE review_id = ?", (one,))

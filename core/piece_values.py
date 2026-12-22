@@ -66,6 +66,7 @@ from typing import TYPE_CHECKING, Any
 
 import chess
 
+from core.evaluation import to_white
 from core.piece_features import (
     CLASSIC_VALUES_CP,
     PieceFeatures,
@@ -445,7 +446,7 @@ def _white_cp(
     if not infos:
         return 0, 1
     cp = info_to_cp(infos[0], board.turn)
-    return (cp if board.turn == chess.WHITE else -cp), 1
+    return to_white(cp, board.turn), 1
 
 
 # --------------------------------------------------------------------------- #

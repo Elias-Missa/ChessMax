@@ -373,7 +373,8 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
                 logger.exception("findability recompute failed for %s", review_id)
         payload = _review_payload(connection, row)
         shared = connection.execute(
-            "SELECT token FROM shared_reviews WHERE review_id = ?", (review_id,)
+            "SELECT token FROM shared_games WHERE user_id = ? AND game_id = ?",
+            (int(user["id"]), row["game_id"]),
         ).fetchone()
         return {**payload, "share_token": None if shared is None else shared["token"]}
 
@@ -383,18 +384,19 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
         connection: sqlite3.Connection = Depends(get_connection),
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, str]:
-        """A read-only link to this one review. Asking again gives the same link."""
+        """A read-only link to the review of this game. Asking again gives the same link."""
 
         row = get_review(connection, review_id, user_id=int(user["id"]))
         if row is None or row["status"] != "complete":
             raise HTTPException(status_code=404, detail="Review not found")
         with connection:
             connection.execute(
-                "INSERT OR IGNORE INTO shared_reviews (token, review_id) VALUES (?, ?)",
-                (secrets.token_urlsafe(18), review_id),
+                "INSERT OR IGNORE INTO shared_games (token, user_id, game_id) VALUES (?, ?, ?)",
+                (secrets.token_urlsafe(18), int(user["id"]), row["game_id"]),
             )
         token = connection.execute(
-            "SELECT token FROM shared_reviews WHERE review_id = ?", (review_id,)
+            "SELECT token FROM shared_games WHERE user_id = ? AND game_id = ?",
+            (int(user["id"]), row["game_id"]),
         ).fetchone()["token"]
         return {"token": token}
 
@@ -406,9 +408,9 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
     ) -> dict[str, bool]:
         with connection:
             gone = connection.execute(
-                "DELETE FROM shared_reviews WHERE review_id = "
-                "(SELECT review_id FROM reviews WHERE review_id = ? AND user_id = ?)",
-                (review_id, int(user["id"])),
+                "DELETE FROM shared_games WHERE user_id = ? AND game_id = "
+                "(SELECT game_id FROM reviews WHERE review_id = ? AND user_id = ?)",
+                (int(user["id"]), review_id, int(user["id"])),
             ).rowcount
         return {"removed": bool(gone)}
 
@@ -419,8 +421,9 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
         """The shared review, for anyone who has the link. No account needed."""
 
         row = connection.execute(
-            "SELECT r.* FROM shared_reviews s JOIN reviews r ON r.review_id = s.review_id "
-            "WHERE s.token = ? AND r.status = 'complete'",
+            "SELECT r.* FROM shared_games s "
+            "JOIN reviews r ON r.user_id = s.user_id AND r.game_id = s.game_id "
+            "WHERE s.token = ? AND r.status = 'complete' ORDER BY r.depth_tier = 'full' DESC",
             (token,),
         ).fetchone()
         if row is None:

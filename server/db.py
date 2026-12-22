@@ -626,11 +626,14 @@ CREATE TABLE IF NOT EXISTS practice_cards (
 );
 CREATE INDEX IF NOT EXISTS idx_practice_due ON practice_cards(user_id, retired, due_at);
 
--- A link anyone can open, to read one review and nothing else.
-CREATE TABLE IF NOT EXISTS shared_reviews (
+-- A link anyone can open, to read a player's review of one game and nothing
+-- else. It belongs to the game, because a full review replaces the quick one.
+CREATE TABLE IF NOT EXISTS shared_games (
     token       TEXT PRIMARY KEY,
-    review_id   TEXT NOT NULL UNIQUE REFERENCES reviews(review_id) ON DELETE CASCADE,
-    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    game_id     TEXT NOT NULL REFERENCES games(game_id),
+    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (user_id, game_id)
 );
 
 -- Every answer, because that is what refitting the schedule would need.

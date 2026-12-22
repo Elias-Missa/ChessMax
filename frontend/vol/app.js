@@ -323,18 +323,19 @@ byId("shareReview").addEventListener("click", async () => {
   const mine = game;
   try {
     const { token } = await api(`/api/review/${encodeURIComponent(mine.reviewId)}/share`, { method: "POST" });
-    mine.shareToken = token;
+    if (game.gameId === mine.gameId) game.shareToken = token; // the full review may have arrived meanwhile
     const link = `${location.origin}/game-review?shared=${token}`;
     const copied = await navigator.clipboard?.writeText(link).then(() => true, () => false);
-    if (game === mine) paintShare(copied ? "Link copied. Anyone who has it can read this review." : `Anyone with this link can read this review: ${link}`);
+    if (game.gameId === mine.gameId) paintShare(copied ? "Link copied. Anyone who has it can read this review." : `Anyone with this link can read this review: ${link}`);
   } catch (error) { if (game === mine) paintShare(error.message); }
 });
 byId("shareStop").addEventListener("click", async () => {
   const mine = game;
   try {
     await api(`/api/review/${encodeURIComponent(mine.reviewId)}/share`, { method: "DELETE" });
-    mine.shareToken = null;
-    if (game === mine) paintShare("The link no longer works.");
+    if (game.gameId !== mine.gameId) return;
+    game.shareToken = null;
+    paintShare("The link no longer works.");
   } catch (error) { if (game === mine) paintShare(error.message); }
 });
 
