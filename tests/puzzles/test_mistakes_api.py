@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -183,12 +184,14 @@ def _pgn_with_mistake() -> str:
 
 
 def _fetch_stub(url: str, user_agent: str) -> dict[str, Any]:
+    # This month's archive, always: a fixed one ages out of the lookback window.
+    now = datetime.now(timezone.utc)
     if url.endswith("/games/archives"):
-        return {"archives": ["https://api.chess.com/pub/player/alice/games/2026/06"]}
+        return {"archives": [f"https://api.chess.com/pub/player/alice/games/{now:%Y/%m}"]}
     return {
         "games": [{
             "rules": "chess", "time_class": "blitz", "rated": True,
-            "end_time": 4102444800,  # far-future so it's always within lookback
+            "end_time": int(now.timestamp()),
             "url": "https://chess.com/game/1", "uuid": "uuid-1",
             "pgn": _pgn_with_mistake(),
             "white": {"username": "alice", "rating": 1500, "result": "win"},

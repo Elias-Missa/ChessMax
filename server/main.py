@@ -21,6 +21,7 @@ from server.maia import (
     maia_top_moves,
     normalize_maia_rating,
 )
+from server.opponent import OpponentUnavailable, opponent_move
 from server.playout import (
     end_playout,
     list_recent_playouts,
@@ -28,7 +29,8 @@ from server.playout import (
     start_playout,
     takeback_playout,
 )
-from server.grading import evaluate_attempt, rating_update
+from server import puzzle_rating
+from server.grading import evaluate_attempt
 from server.modes import default_guess_actuals
 from server.modes_api import build_modes_router
 from server.mistakes_api import build_mistakes_router
@@ -81,7 +83,7 @@ class OpeningsRequest(BaseModel):
 
 
 class PlayoutStartRequest(BaseModel):
-    position_id: int = Field(ge=1)
+    position_id: int | None = Field(default=None, ge=1)
     maia_rating: int = Field(ge=1)
     fen: str = Field(min_length=8)
     user_color: str = Field(pattern="^[wb]$")
@@ -251,6 +253,14 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         position = get_position_by_id(connection, position_id)
         if position is None:
             raise HTTPException(status_code=404, detail="Position not found")
+        user_id = int(user["id"])
+        # Starting over is always fine; jumping ahead is not.
+        if request.step != 0 and request.step != puzzle_rating.expected_step(
+            connection, user_id, position_id
+        ):
+            raise HTTPException(
+                status_code=409, detail="This puzzle is not at that move. Start it again."
+            )
 
         try:
             outcome = evaluate_attempt(
@@ -261,9 +271,13 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
 
         if not outcome.is_terminal:
-            # 'continue' — no rating delta, no attempts row, no position update.
+            # 'continue': no rating delta and no attempts row, only the step.
+            puzzle_rating.set_step(connection, user_id, position_id, outcome.next_step)
+            connection.commit()
             return {
                 "status": outcome.status,
                 "position_classification": position["classification"],
@@ -274,27 +288,13 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 "user_rating_after": int(user["rating"]),
             }
 
+        puzzle_rating.set_step(connection, user_id, position_id, None)
         user_before = int(user["rating"])
-        position_before = int(position["rating"])
-        user_after, position_after = rating_update(
-            user_before,
-            position_before,
-            outcome.actual_score,
-        )
-
-        connection.execute(
-            "UPDATE users SET rating = ? WHERE id = ?",
-            (user_after, user["id"]),
-        )
-        if outcome.best_move_uci is not None:
-            connection.execute(
-                "UPDATE positions SET rating = ?, best_move = ?, best_eval = ? WHERE id = ?",
-                (position_after, outcome.best_move_uci, outcome.best_eval, position["id"]),
-            )
-        else:
-            connection.execute(
-                "UPDATE positions SET rating = ? WHERE id = ?",
-                (position_after, position["id"]),
+        rated = puzzle_rating.is_rated(connection, user_id, position_id)
+        user_after = user_before
+        if rated:
+            user_after = puzzle_rating.record(
+                connection, user, position, outcome.actual_score
             )
         connection.execute(
             """
@@ -305,17 +305,19 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 eval_loss,
                 grade,
                 user_rating_before,
-                user_rating_after
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                user_rating_after,
+                rated
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                user["id"],
+                user_id,
                 position["id"],
                 request.move,
                 outcome.eval_loss,
                 outcome.grade,
                 user_before,
                 user_after,
+                int(rated),
             ),
         )
         connection.commit()
@@ -329,7 +331,11 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             "solved": outcome.solved,
             "user_rating_after": user_after,
             "position_classification": position["classification"],
-            "position_rating": position_before,
+            "position_rating": int(position["rating"]),
+            "rated": rated,
+            "alternative": outcome.alternative,
+            "best_move_uci": outcome.best_move_uci,
+            "solution_uci": (position["solution_moves"] or "").split(),
             "opening_tag": position["opening_tag"],
             "can_play_out": outcome.can_play_out,
             "opponent_move": outcome.opponent_move_san,
@@ -349,8 +355,10 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         connection: sqlite3.Connection = Depends(get_connection),
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, object]:
-        position = get_position_by_id(connection, request.position_id)
-        if position is None:
+        if (
+            request.position_id is not None
+            and get_position_by_id(connection, request.position_id) is None
+        ):
             raise HTTPException(status_code=404, detail="Position not found")
         try:
             result = start_playout(
@@ -364,6 +372,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         return {
             "playout_id": result.playout_id,
             "fen": result.fen,
@@ -480,23 +490,19 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 "game_over": True,
                 "result": board.result(claim_draw=True),
             }
-        rating = normalize_maia_rating(request.rating)
-        move_uci, engine = app.state.playout_move_fn(board.fen(), rating)
-        if move_uci is None:
-            raise HTTPException(status_code=503, detail="engine returned no move")
         try:
-            move = chess.Move.from_uci(move_uci)
-        except ValueError as exc:
-            raise HTTPException(status_code=502, detail=f"engine returned bad move: {move_uci!r}") from exc
-        if move not in board.legal_moves:
-            raise HTTPException(status_code=502, detail=f"engine returned illegal move: {move_uci}")
-        san = board.san(move)
-        board.push(move)
+            reply = opponent_move(
+                app.state.playout_move_fn, board, normalize_maia_rating(request.rating)
+            )
+        except OpponentUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        san = board.san(reply.move)
+        board.push(reply.move)
         over = board.is_game_over(claim_draw=True)
         return {
-            "move": move_uci,
+            "move": reply.uci,
             "san": san,
-            "engine": engine,
+            "engine": reply.engine,
             "fen": board.fen(),
             "game_over": over,
             "result": board.result(claim_draw=True) if over else None,
@@ -509,6 +515,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     ) -> dict[str, object]:
         payload = load_stats(connection, int(user["id"]))
         payload["user_rating"] = int(user["rating"])
+        payload["puzzle_ratings"] = puzzle_rating.summary(connection, user)
         return payload
 
     return app

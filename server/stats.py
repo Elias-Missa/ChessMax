@@ -21,7 +21,7 @@ def load_stats(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
             p.opening_tag
         FROM attempts a
         JOIN positions p ON p.id = a.position_id
-        WHERE a.user_id = ?
+        WHERE a.user_id = ? AND a.rated = 1
         ORDER BY a.timestamp ASC, a.id ASC
         """,
         (user_id,),
@@ -52,7 +52,9 @@ def load_stats(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         "opening_accuracy": opening,
         "rating_history": rating_history,
         "playouts": {
-            "total": len(playouts),
+            # Games stopped early are listed but are nobody's result.
+            "total": sum(1 for p in playouts if p["result"] in ("win", "loss", "draw")),
+            "unfinished": sum(1 for p in playouts if p["result"] == "ended"),
             "wins": sum(1 for p in playouts if p["result"] == "win"),
             "losses": sum(1 for p in playouts if p["result"] == "loss"),
             "draws": sum(1 for p in playouts if p["result"] == "draw"),

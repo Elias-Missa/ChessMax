@@ -1,0 +1,11 @@
+{
+  "_comment": "Named endgames every player should know, dealt by the Endgame Arena when a study is chosen. `eval_cp` is a nominal value from the player's side (the bucket is what matters); tests/core/test_endgame_studies.py checks every claimed result against Stockfish.",
+  "studies": [
+    {"key": "lucena", "name": "Lucena: build the bridge", "bucket": "winning", "eval_cp": 600, "fen": "1K1k4/1P6/8/8/8/8/r7/2R5 w - - 0 1", "idea": "Your king is stuck in front of the pawn. Bring the rook to the fourth rank to shelter it from checks."},
+    {"key": "philidor", "name": "Philidor: hold the third rank", "bucket": "drawn", "eval_cp": 0, "fen": "4k3/7R/r7/3KP3/8/8/8/8 b - - 0 1", "idea": "Keep the rook on the sixth rank until the pawn steps up, then check from behind."},
+    {"key": "opposition", "name": "Opposition: win the key square", "bucket": "winning", "eval_cp": 500, "fen": "4k3/8/4K3/4P3/8/8/8/8 w - - 0 1", "idea": "The king leads and the pawn follows. Step aside to take the opposition again."},
+    {"key": "opposition_defence", "name": "Opposition: hold the draw", "bucket": "drawn", "eval_cp": 0, "fen": "4k3/8/8/4K3/4P3/8/8/8 b - - 0 1", "idea": "Step back so that you can meet the king face to face."},
+    {"key": "wrong_bishop", "name": "Wrong bishop: reach the corner", "bucket": "drawn", "eval_cp": 0, "fen": "5k2/8/5K2/7P/4B3/8/8/8 b - - 0 1", "idea": "The bishop does not cover the promotion corner. Get your king there and stay."},
+    {"key": "opposite_bishops", "name": "Opposite bishops: two pawns down", "bucket": "drawn", "eval_cp": 0, "fen": "8/3k4/3b4/3P1K2/4P3/8/4B3/8 b - - 0 1", "idea": "Blockade on the squares the other bishop can never touch."}
+  ]
+}

@@ -79,9 +79,9 @@ def test_engine_no_move_is_503() -> None:
     assert resp.status_code == 503
 
 
-def test_illegal_engine_move_is_502() -> None:
+def test_an_illegal_engine_move_is_unavailable() -> None:
     client = _client()
     # After 1.e4 it is black to move; "e2e4" is illegal (e2 is empty).
     client.app.state.playout_move_fn = FakeMover("e2e4")
     resp = client.post("/api/vol/play/maia-move", json={"fen": _after_e4()})
-    assert resp.status_code == 502
+    assert resp.status_code == 503

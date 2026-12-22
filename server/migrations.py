@@ -1,0 +1,140 @@
+"""Numbered schema migrations.
+
+``db.APP_SCHEMA`` creates what a *new* database needs. ``CREATE TABLE IF NOT
+EXISTS`` never touches an existing table, so every later change to one goes here
+as the next numbered step. Steps run once, in order, and are recorded in
+``schema_version``; they must also be harmless on a fresh database, where the
+schema already has the change.
+
+Add a step at the end. Never edit or renumber one that has shipped.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections.abc import Callable
+
+logger = logging.getLogger(__name__)
+
+
+def columns(connection: sqlite3.Connection, table: str) -> set[str]:
+    return {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+
+
+def add_columns(
+    connection: sqlite3.Connection, table: str, wanted: tuple[tuple[str, str], ...]
+) -> None:
+    existing = columns(connection, table)
+    if not existing:
+        return
+    for name, declaration in wanted:
+        if name not in existing:
+            connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
+
+
+def _accounts_and_insight_stage(connection: sqlite3.Connection) -> None:
+    """Everything the pre-numbering ``_migrate_add_columns`` used to add."""
+
+    # SQLite can't ALTER ADD COLUMN with UNIQUE, so email uniqueness is an index
+    # (NULLs stay distinct, so the legacy null-email 'default' row is fine).
+    add_columns(connection, "users", (
+        ("chesscom_username", "TEXT"), ("email", "TEXT"),
+        ("password_hash", "TEXT"), ("password_salt", "TEXT"),
+    ))
+    connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)")
+    add_columns(connection, "insight_runs", (
+        ("source", "TEXT NOT NULL DEFAULT 'chesscom'"),
+        ("stage", "TEXT"), ("stage_detail", "TEXT"),
+        ("games_total", "INTEGER DEFAULT 0"),
+    ))
+
+
+def _puzzle_identity(connection: sqlite3.Connection) -> None:
+    add_columns(connection, "positions", (("source_id", "TEXT"),))
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_positions_source_id "
+        "ON positions(source, source_id) WHERE source_id IS NOT NULL"
+    )
+
+
+def _rated_attempts(connection: sqlite3.Connection) -> None:
+    add_columns(connection, "attempts", (("rated", "INTEGER NOT NULL DEFAULT 1"),))
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_attempts_user_position "
+        "ON attempts(user_id, position_id)"
+    )
+
+
+def _win_probability_thresholds(connection: sqlite3.Connection) -> None:
+    add_columns(connection, "hold_sessions", (("threshold_win", "REAL"),))
+
+
+def _playouts_from_any_position(connection: sqlite3.Connection) -> None:
+    """Let a playout start from a position that is not in the bank."""
+
+    for table in ("playouts", "playout_sessions"):
+        row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+        ).fetchone()
+        if row is None or "position_id INTEGER NOT NULL" not in row[0]:
+            continue
+        sql = row[0].replace("position_id INTEGER NOT NULL", "position_id INTEGER")
+        names = ", ".join(sorted(columns(connection, table)))
+        connection.execute(sql.replace(table, f"{table}_new", 1))
+        connection.execute(f"INSERT INTO {table}_new ({names}) SELECT {names} FROM {table}")
+        connection.execute(f"DROP TABLE {table}")
+        connection.execute(f"ALTER TABLE {table}_new RENAME TO {table}")
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_playouts_user ON playouts(user_id)")
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_playout_sessions_user_status "
+        "ON playout_sessions(user_id, status)"
+    )
+
+
+def _profile(connection: sqlite3.Connection) -> None:
+    add_columns(connection, "users", (
+        ("lichess_username", "TEXT"), ("timezone", "TEXT"), ("settings", "TEXT"),
+        ("is_dev", "INTEGER NOT NULL DEFAULT 0"),
+    ))
+
+
+MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
+    (1, "accounts and insight stages", _accounts_and_insight_stage),
+    (2, "stable puzzle ids", _puzzle_identity),
+    (3, "rated and unrated attempts", _rated_attempts),
+    (4, "win probability thresholds for hold modes", _win_probability_thresholds),
+    (5, "playouts from any position", _playouts_from_any_position),
+    (6, "profile fields", _profile),
+)
+
+
+def migrate(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS schema_version ("
+        "version INTEGER PRIMARY KEY, name TEXT NOT NULL, "
+        "applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
+    )
+    done = {int(row[0]) for row in connection.execute("SELECT version FROM schema_version")}
+    connection.commit()
+    pending = [step for step in MIGRATIONS if step[0] not in done]
+    if not pending:
+        return
+    # Rebuilding a table that others reference needs foreign keys off, which
+    # SQLite only allows outside a transaction.
+    enforced = connection.execute("PRAGMA foreign_keys").fetchone()[0]
+    connection.execute("PRAGMA foreign_keys = OFF")
+    try:
+        for version, name, step in pending:
+            with connection:
+                connection.execute("BEGIN")
+                step(connection)
+                connection.execute(
+                    "INSERT INTO schema_version (version, name) VALUES (?, ?)", (version, name)
+                )
+            logger.info("applied schema migration %s: %s", version, name)
+    finally:
+        connection.execute(f"PRAGMA foreign_keys = {'ON' if enforced else 'OFF'}")
+
+
+__all__ = ["MIGRATIONS", "add_columns", "columns", "migrate"]

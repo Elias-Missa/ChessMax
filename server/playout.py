@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import json
 import sqlite3
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,11 +12,14 @@ import chess
 import chess.pgn
 
 from server.maia import best_move
+from server.opponent import MoveSelector, opponent_move
 
 
 ACTIVE_STATUS = "active"
 TERMINAL_STATUSES = {"checkmate", "draw", "ended"}
-MoveSelector = Callable[[str, int], tuple[str | None, str]]
+# A playout stopped before the game was over. It is archived so it can be
+# reopened, but it is nobody's win, loss or draw.
+UNFINISHED_RESULT = "ended"
 
 
 @dataclass(frozen=True)
@@ -64,13 +66,15 @@ def start_playout(
     connection: sqlite3.Connection,
     *,
     user_id: int,
-    position_id: int,
+    position_id: int | None,
     fen: str,
     maia_rating: int,
     user_color: str,
     move_selector: MoveSelector = best_move,
 ) -> PlayoutStartResult:
     board = chess.Board(fen)
+    if not board.is_valid():
+        raise ValueError("That position is not legal")
     color = normalize_user_color(user_color)
     _clear_active_sessions(connection, user_id)
 
@@ -113,14 +117,11 @@ def start_playout(
 
     # If it's not the user's turn at start, engine plays immediately.
     if status == ACTIVE_STATUS and board.turn != (chess.WHITE if color == "w" else chess.BLACK):
-        maia_move, engine_name = move_selector(board.fen(), maia_rating)
-        reply = _legal_move_or_none(board, maia_move)
-        if reply is not None:
-            board.push(reply)
-            move_list.append(maia_move)
-            status, result = terminal_status_for_board(board, color)
-        else:
-            maia_move = None
+        reply = opponent_move(move_selector, board, maia_rating)
+        maia_move, engine_name = reply.uci, reply.engine
+        board.push(reply.move)
+        move_list.append(maia_move)
+        status, result = terminal_status_for_board(board, color)
 
     connection.execute(
         """
@@ -163,10 +164,12 @@ def play_user_move(
     move_selector: MoveSelector = best_move,
 ) -> PlayoutMoveResult:
     session = _load_active_session(connection, playout_id, user_id)
-    board = chess.Board(str(session["fen"]))
     color = str(session["user_color"])
     user_turn = chess.WHITE if color == "w" else chess.BLACK
     move_list = _decode_move_list(session["move_list"])
+    # Replayed from the start rather than loaded from the current FEN: a FEN has
+    # no history, so threefold repetition could never be seen.
+    board = _rebuild_board(str(session["initial_fen"]), move_list)
     maia_rating = int(session["maia_rating"])
 
     if board.turn != user_turn:
@@ -184,14 +187,11 @@ def play_user_move(
     engine_name = str(session["engine"] or "maia")
 
     if status == ACTIVE_STATUS:
-        maia_move, engine_name = move_selector(board.fen(), maia_rating)
-        reply = _legal_move_or_none(board, maia_move)
-        if reply is None:
-            # The game isn't over, so no reply means the engine failed.
-            # Nothing is committed yet — surface it and let the user retry
-            # instead of silently recording a fake draw.
-            raise RuntimeError("Engine reply unavailable — please retry the move")
-        board.push(reply)
+        # Raises when no engine answers. Nothing is committed yet, so the user
+        # can retry the same move.
+        reply = opponent_move(move_selector, board, maia_rating)
+        maia_move, engine_name = reply.uci, reply.engine
+        board.push(reply.move)
         move_list.append(maia_move)
         status, result = terminal_status_for_board(board, color)
 
@@ -286,10 +286,12 @@ def end_playout(
     if session is None:
         raise ValueError("Playout not found")
 
-    board = chess.Board(str(session["fen"]))
+    board = _rebuild_board(
+        str(session["initial_fen"]), _decode_move_list(session["move_list"])
+    )
     color = str(session["user_color"])
     status, inferred_result = terminal_status_for_board(board, color)
-    result = str(session["result"] or inferred_result or "draw")
+    result = str(session["result"] or inferred_result or UNFINISHED_RESULT)
     if status == ACTIVE_STATUS:
         status = "ended"
 
@@ -332,7 +334,7 @@ def list_recent_playouts(
         payload.append(
             {
                 "id": int(row["id"]),
-                "position_id": int(row["position_id"]),
+                "position_id": row["position_id"],
                 "maia_rating": int(row["maia_rating"]),
                 "result": str(row["result"]),
                 "engine": str(row["engine"]),
@@ -373,18 +375,6 @@ def terminal_status_for_board(board: chess.Board, user_color: str) -> tuple[str,
     user_is_white = user_color == "w"
     user_won = bool(outcome.winner) == user_is_white
     return "checkmate", "win" if user_won else "loss"
-
-
-def _legal_move_or_none(board: chess.Board, uci: str | None) -> chess.Move | None:
-    """Parse ``uci`` and return it only if legal in ``board``."""
-
-    if not uci:
-        return None
-    try:
-        move = chess.Move.from_uci(uci)
-    except ValueError:
-        return None
-    return move if move in board.legal_moves else None
 
 
 def _rebuild_board(initial_fen: str, moves: list[str]) -> chess.Board:
@@ -446,7 +436,7 @@ def _archive_and_close(connection: sqlite3.Connection, playout_id: int) -> dict[
     move_list = _decode_move_list(session["move_list"])
     # A session with no recorded result was abandoned mid-game (e.g. the user
     # started a new playout) — archive it as 'ended', not as a fake draw.
-    result = str(session["result"] or "ended")
+    result = str(session["result"] or UNFINISHED_RESULT)
     user_color = str(session["user_color"] or "w")
     pgn = _build_pgn(str(session["initial_fen"]), move_list, result, user_color)
     engine = str(session["engine"] or "maia")
@@ -458,7 +448,7 @@ def _archive_and_close(connection: sqlite3.Connection, playout_id: int) -> dict[
         """,
         (
             int(session["user_id"]),
-            int(session["position_id"]),
+            session["position_id"],
             int(session["maia_rating"]),
             result,
             pgn,

@@ -9,20 +9,22 @@ Built as a factory so the routes share ``app.state`` with the main app:
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from dataclasses import asdict
+from typing import Literal
 
 import chess
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from server import db
+from server.engine import background_work
 from server.deps import current_user, get_connection
 from server.maia import normalize_maia_rating
 from server.modes import (
-    DEFAULT_DEFENSE_MOVES,
-    DEFAULT_DEFENSE_THRESHOLD_CP,
     DEFAULT_HOLD_MOVES,
-    DEFAULT_HOLD_THRESHOLD_CP,
+    STRICTNESS,
     HoldMode,
     end_hold_session,
     forced_summary,
@@ -35,12 +37,15 @@ from server.modes import (
     score_guess,
     start_hold_session,
     validate_forced_line,
+    warm_defense_pool,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class HoldStartRequest(BaseModel):
     target_moves: int = Field(default=DEFAULT_HOLD_MOVES, ge=1, le=40)
-    threshold_cp: int = Field(default=DEFAULT_HOLD_THRESHOLD_CP, ge=10, le=500)
+    strictness: Literal["forgiving", "normal", "strict"] = "normal"
     maia_rating: int = Field(default=1500, ge=1)
 
 
@@ -78,12 +83,14 @@ def build_modes_router(app: FastAPI) -> APIRouter:
                 user_id=int(user["id"]),
                 mode=mode,
                 target_moves=request.target_moves,
-                threshold_cp=request.threshold_cp,
+                threshold_win=STRICTNESS[request.strictness],
                 maia_rating=normalize_maia_rating(request.maia_rating),
                 analyzer=app.state.analyze_fn,
             )
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         return asdict(result)
 
     def _play_hold(
@@ -150,13 +157,26 @@ def build_modes_router(app: FastAPI) -> APIRouter:
     ) -> dict[str, object]:
         return hold_summary(connection, int(user["id"]), "evalhold")
 
+    def _warm_defense_pool() -> None:
+        connection = db.connect(app.state.db_path)
+        try:
+            with background_work():
+                warm_defense_pool(connection, app.state.analyze_fn)
+        except Exception:  # noqa: BLE001 — a warm-up must never surface to a player
+            logger.exception("could not prepare defence positions")
+        finally:
+            connection.close()
+
     @router.post("/defense/start")
     def defense_start(
         request: HoldStartRequest,
+        background: BackgroundTasks,
         connection: sqlite3.Connection = Depends(get_connection),
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, object]:
-        return _start_hold("defense", request, connection, user)
+        result = _start_hold("defense", request, connection, user)
+        background.add_task(_warm_defense_pool)
+        return result
 
     @router.post("/defense/{session_id}/move")
     def defense_move(

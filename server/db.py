@@ -1,7 +1,7 @@
-"""SQLite helpers for the FastAPI app.
+"""SQLite schema and connections for the FastAPI app.
 
-The app is single-user. We keep the ``users`` table for ratings and attempt
-history but auto-provision one row (the singleton) and resolve it server-side.
+``APP_SCHEMA`` is what a new database gets. Changes to a table that already
+exists somewhere go in :mod:`server.migrations` as a numbered step as well.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import threading
 from pathlib import Path
 
 from pipeline.import_puzzles import ensure_positions_schema
+from server.migrations import migrate
 
 
 # Anchored to the repo root so the server works regardless of the CWD uvicorn
@@ -32,6 +33,10 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT UNIQUE,
     password_hash TEXT,
     password_salt TEXT,
+    lichess_username TEXT,
+    timezone TEXT,
+    settings TEXT,
+    is_dev INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -44,16 +49,40 @@ CREATE TABLE IF NOT EXISTS attempts (
     grade TEXT NOT NULL,
     user_rating_before INTEGER NOT NULL,
     user_rating_after INTEGER NOT NULL,
+    rated INTEGER NOT NULL DEFAULT 1,
     timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (position_id) REFERENCES positions(id)
 );
 CREATE INDEX IF NOT EXISTS idx_attempts_user ON attempts(user_id);
 
+-- Which move of a multi-move puzzle this player is allowed to answer next. The
+-- client sends a step too, but trusting it let a request jump to the last move.
+CREATE TABLE IF NOT EXISTS puzzle_progress (
+    user_id INTEGER NOT NULL,
+    position_id INTEGER NOT NULL,
+    step INTEGER NOT NULL,
+    PRIMARY KEY (user_id, position_id),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+-- Glicko-2, one row per kind of puzzle (tactical | quiet).
+CREATE TABLE IF NOT EXISTS puzzle_ratings (
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    rating REAL NOT NULL,
+    rd REAL NOT NULL,
+    volatility REAL NOT NULL,
+    games INTEGER NOT NULL DEFAULT 0,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, kind),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
 CREATE TABLE IF NOT EXISTS playouts (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL,
-    position_id INTEGER NOT NULL,
+    position_id INTEGER,
     maia_rating INTEGER NOT NULL,
     result TEXT NOT NULL,
     pgn TEXT NOT NULL,
@@ -67,7 +96,7 @@ CREATE INDEX IF NOT EXISTS idx_playouts_user ON playouts(user_id);
 CREATE TABLE IF NOT EXISTS playout_sessions (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL,
-    position_id INTEGER NOT NULL,
+    position_id INTEGER,
     maia_rating INTEGER NOT NULL,
     user_color TEXT NOT NULL,
     engine TEXT NOT NULL,
@@ -107,6 +136,7 @@ CREATE TABLE IF NOT EXISTS hold_sessions (
     move_list TEXT NOT NULL DEFAULT '[]',
     target_moves INTEGER NOT NULL,
     threshold_cp INTEGER NOT NULL,
+    threshold_win REAL,
     baseline_eval_cp INTEGER NOT NULL,
     moves_survived INTEGER NOT NULL DEFAULT 0,
     min_eval_cp INTEGER NOT NULL,
@@ -671,45 +701,7 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
 def ensure_app_schema(connection: sqlite3.Connection) -> None:
     ensure_positions_schema(connection)
     connection.executescript(APP_SCHEMA)
-    _migrate_add_columns(connection)
-
-
-def _migrate_add_columns(connection: sqlite3.Connection) -> None:
-    """Add columns introduced after a table's first creation.
-
-    ``CREATE TABLE IF NOT EXISTS`` never alters an existing table, so columns
-    added to a schema definition won't reach a DB that predates them (e.g. the
-    shipped ``data/trainer.db``). Add them idempotently here.
-    """
-
-    existing = {row["name"] for row in connection.execute("PRAGMA table_info(users)")}
-    # SQLite can't ALTER ADD COLUMN with UNIQUE, so add plain columns and back the
-    # email uniqueness with a separate index (NULLs stay distinct, so the legacy
-    # null-email 'default' row is unaffected).
-    for column in ("chesscom_username", "email", "password_hash", "password_salt"):
-        if column not in existing:
-            connection.execute(f"ALTER TABLE users ADD COLUMN {column} TEXT")
-    connection.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)"
-    )
-    insight_cols = {
-        row["name"] for row in connection.execute("PRAGMA table_info(insight_runs)")
-    }
-    if insight_cols and "source" not in insight_cols:
-        connection.execute(
-            "ALTER TABLE insight_runs ADD COLUMN source TEXT NOT NULL DEFAULT 'chesscom'"
-        )
-    if insight_cols:
-        for column, decl in (
-            ("stage", "TEXT"),
-            ("stage_detail", "TEXT"),
-            ("games_total", "INTEGER DEFAULT 0"),
-        ):
-            if column not in insight_cols:
-                connection.execute(
-                    f"ALTER TABLE insight_runs ADD COLUMN {column} {decl}"
-                )
-    connection.commit()
+    migrate(connection)
 
 
 def get_singleton_user(connection: sqlite3.Connection) -> sqlite3.Row:

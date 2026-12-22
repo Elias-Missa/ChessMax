@@ -10,10 +10,10 @@ Eval-hold and the defense gym share a single "hold session" state machine
 (:func:`start_hold_session` / :func:`play_hold_move`); they differ only in
 how a candidate position is picked and in the per-move fail criterion:
 
-- ``evalhold``: fail when a single move drops more than ``threshold_cp``
-  versus the engine's best move (the Puzzles-2.0 rule, looped over N moves).
-- ``defense``: start from a worse position (~ -1 to -2) and fail when the
-  eval collapses more than ``threshold_cp`` below the starting baseline.
+- ``evalhold``: fail when a single move gives up more than ``threshold_win``
+  points of win probability versus the engine's best move.
+- ``defense``: start from a worse position (~ -1 to -2) and fail when the win
+  probability falls more than ``threshold_win`` points below the start.
 """
 
 from __future__ import annotations
@@ -25,26 +25,34 @@ from typing import Any, Callable, Literal
 
 import chess
 
-from server.engine import MATE_SCORE_CP, analyze
+from core.evaluation import win_prob_cp
+from server.engine import analyze
 from server.evalcheck import EvalCheck, check_eval_drop, position_eval_cp
 from server.grading import uci_line_to_san
+from server.opponent import opponent_move
+from server.position_bank import position_eval, random_positions
 from server.replies import engine_reply
 
 HoldMode = Literal["evalhold", "defense"]
 HOLD_MODES: tuple[HoldMode, ...] = ("evalhold", "defense")
 
 DEFAULT_HOLD_MOVES = 5
-DEFAULT_HOLD_THRESHOLD_CP = 100
 DEFAULT_DEFENSE_MOVES = 6
-DEFAULT_DEFENSE_THRESHOLD_CP = 100
+# How much a move may cost, in win-probability points. PLACEHOLDER steps.
+STRICTNESS: dict[str, float] = {"forgiving": 15.0, "normal": 10.0, "strict": 5.0}
+DEFAULT_THRESHOLD_WIN = STRICTNESS["normal"]
 
 # Defense gym eval band (mover POV): "roughly -1 to -2".
 DEFENSE_BAND_CP = (-260, -75)
 DEFENSE_SCAN_LIMIT = 10
+# Positions kept scored in advance, so starting a session costs no search.
+DEFENSE_POOL_TARGET = 12
 DEFENSE_EVAL_DEPTH = 12
 
-FORCED_TOLERANCE_CP = 50
-FORCED_OPPONENT_TOLERANCE_CP = 30
+# Win-probability points a deviation from the forced line may cost. The
+# opponent's replies are held tighter: they have to be near-best to count.
+FORCED_TOLERANCE_WIN = 5.0
+FORCED_OPPONENT_TOLERANCE_WIN = 3.0
 FORCED_DEPTH = 12
 
 GUESS_EVAL_CLAMP_CP = 800
@@ -64,12 +72,11 @@ def pick_random_position(
     *,
     classification: str | None = None,
 ) -> sqlite3.Row | None:
-    where = "WHERE classification = ?" if classification else ""
-    params = (classification,) if classification else ()
-    return connection.execute(
-        f"SELECT * FROM positions {where} ORDER BY RANDOM() LIMIT 1",
-        params,
-    ).fetchone()
+    if classification:
+        rows = random_positions(connection, "classification = ?", (classification,))
+    else:
+        rows = random_positions(connection)
+    return rows[0] if rows else None
 
 
 def pick_quietish_position(connection: sqlite3.Connection) -> sqlite3.Row | None:
@@ -81,70 +88,113 @@ def pick_quietish_position(connection: sqlite3.Connection) -> sqlite3.Row | None
     )
 
 
+@dataclass(frozen=True)
+class DefenseStart:
+    position: sqlite3.Row
+    fen: str
+    eval_cp: int | None
+
+
+def _defense_start(position: sqlite3.Row, eval_cp: int) -> DefenseStart | None:
+    """This bank position as a defence exercise, or ``None``.
+
+    Bank positions are mostly level or good for the side to move. One that is
+    good for them is a fair defence for the *other* side once the best move has
+    been played, so both chairs are considered.
+    """
+
+    low, high = DEFENSE_BAND_CP
+    if low <= eval_cp <= high:
+        return DefenseStart(position, str(position["fen"]), eval_cp)
+    if not low <= -eval_cp <= high:
+        return None
+    board = chess.Board(str(position["fen"]))
+    best = str(position["solution_moves"] or position["best_move"] or "").split()[:1]
+    try:
+        move = chess.Move.from_uci(best[0])
+    except (IndexError, ValueError):
+        return None
+    if move not in board.legal_moves:
+        return None
+    board.push(move)
+    if board.is_game_over():
+        return None
+    return DefenseStart(position, board.fen(), -eval_cp)
+
+
 def pick_defense_position(
     connection: sqlite3.Connection,
     *,
     analyzer: AnalysisFn = analyze,
     scan_limit: int = DEFENSE_SCAN_LIMIT,
-) -> tuple[sqlite3.Row | None, int | None]:
-    """Find a bank position whose mover-POV eval sits in the defense band.
+) -> DefenseStart | None:
+    """A position the mover is worse in but not lost.
 
-    Evals are computed on demand (depth :data:`DEFENSE_EVAL_DEPTH`) and cached
-    in ``position_evals`` so repeat lookups are free. Returns
-    ``(position, eval_cp)``; falls back to the most-negative known position,
-    then to any position, so the mode always starts.
+    Scored positions come first and cost no search (see
+    :func:`warm_defense_pool`). Otherwise a few unscored ones are evaluated now;
+    if none fits, the worst known position is used so the mode always starts.
     """
 
     low, high = DEFENSE_BAND_CP
-
     cached = connection.execute(
         """
         SELECT p.*, pe.eval_cp AS cached_eval
-        FROM positions p JOIN position_evals pe ON pe.position_id = p.id
-        WHERE pe.eval_cp BETWEEN ? AND ?
-        ORDER BY RANDOM() LIMIT 1
+        FROM position_evals pe JOIN positions p ON p.id = pe.position_id
+        WHERE pe.eval_cp BETWEEN ? AND ? OR -pe.eval_cp BETWEEN ? AND ?
+        ORDER BY RANDOM() LIMIT 20
         """,
-        (low, high),
-    ).fetchone()
-    if cached is not None:
-        return cached, int(cached["cached_eval"])
-
-    uncached = connection.execute(
-        """
-        SELECT p.* FROM positions p
-        LEFT JOIN position_evals pe ON pe.position_id = p.id
-        WHERE pe.position_id IS NULL
-        ORDER BY RANDOM() LIMIT ?
-        """,
-        (scan_limit,),
+        (low, high, low, high),
     ).fetchall()
-    for row in uncached:
-        try:
-            eval_cp = position_eval_cp(
-                str(row["fen"]), depth=DEFENSE_EVAL_DEPTH, analyzer=analyzer
-            )
-        except RuntimeError:
-            continue
-        connection.execute(
-            "INSERT OR REPLACE INTO position_evals (position_id, eval_cp, depth) VALUES (?, ?, ?)",
-            (int(row["id"]), eval_cp, DEFENSE_EVAL_DEPTH),
-        )
-        connection.commit()
-        if low <= eval_cp <= high:
-            return row, eval_cp
+    for row in cached:
+        start = _defense_start(row, int(row["cached_eval"]))
+        if start is not None:
+            return start
 
-    # No banked position in the band: take the worst (most negative) known one.
-    fallback = connection.execute(
+    for row in _unscored_positions(connection, scan_limit):
+        eval_cp = position_eval(connection, row, analyzer, depth=DEFENSE_EVAL_DEPTH)
+        start = None if eval_cp is None else _defense_start(row, eval_cp)
+        if start is not None:
+            return start
+
+    worst = connection.execute(
         """
         SELECT p.*, pe.eval_cp AS cached_eval
-        FROM positions p JOIN position_evals pe ON pe.position_id = p.id
+        FROM position_evals pe JOIN positions p ON p.id = pe.position_id
         ORDER BY pe.eval_cp ASC LIMIT 1
         """,
     ).fetchone()
-    if fallback is not None:
-        return fallback, int(fallback["cached_eval"])
+    if worst is not None:
+        return DefenseStart(worst, str(worst["fen"]), int(worst["cached_eval"]))
     any_row = pick_random_position(connection)
-    return any_row, None
+    return None if any_row is None else DefenseStart(any_row, str(any_row["fen"]), None)
+
+
+def _unscored_positions(connection: sqlite3.Connection, limit: int) -> list[sqlite3.Row]:
+    return random_positions(
+        connection,
+        "NOT EXISTS (SELECT 1 FROM position_evals pe WHERE pe.position_id = positions.id)",
+        limit=limit,
+    )
+
+
+def warm_defense_pool(
+    connection: sqlite3.Connection, analyzer: AnalysisFn = analyze
+) -> int:
+    """Score a few more positions if the ready pool is short. Runs after a reply."""
+
+    low, high = DEFENSE_BAND_CP
+    ready = int(connection.execute(
+        "SELECT COUNT(*) FROM position_evals "
+        "WHERE eval_cp BETWEEN ? AND ? OR -eval_cp BETWEEN ? AND ?",
+        (low, high, low, high),
+    ).fetchone()[0])
+    if ready >= DEFENSE_POOL_TARGET:
+        return 0
+    rows = _unscored_positions(connection, DEFENSE_SCAN_LIMIT)
+    return sum(
+        position_eval(connection, row, analyzer, depth=DEFENSE_EVAL_DEPTH) is not None
+        for row in rows
+    )
 
 
 def pick_forced_position(
@@ -154,24 +204,15 @@ def pick_forced_position(
 ) -> sqlite3.Row | None:
     """Tactical puzzle with a solution of at least ``min_plies`` plies."""
 
-    row = connection.execute(
-        """
-        SELECT * FROM positions
-        WHERE classification = 'tactical' AND solution_moves IS NOT NULL
-          AND (LENGTH(solution_moves) - LENGTH(REPLACE(solution_moves, ' ', ''))) >= ?
-        ORDER BY RANDOM() LIMIT 1
-        """,
-        (min_plies - 1,),
-    ).fetchone()
-    if row is not None:
-        return row
-    return connection.execute(
-        """
-        SELECT * FROM positions
-        WHERE classification = 'tactical' AND solution_moves IS NOT NULL
-        ORDER BY RANDOM() LIMIT 1
-        """,
-    ).fetchone()
+    tactical = "classification = 'tactical' AND solution_moves IS NOT NULL"
+    long_enough = (
+        f"{tactical} AND "
+        "(LENGTH(solution_moves) - LENGTH(REPLACE(solution_moves, ' ', ''))) >= ?"
+    )
+    rows = random_positions(connection, long_enough, (min_plies - 1,)) or random_positions(
+        connection, tactical
+    )
+    return rows[0] if rows else None
 
 
 # --------------------------------------------------------------------------- #
@@ -187,7 +228,7 @@ class HoldStartResult:
     fen: str
     user_color: str
     target_moves: int
-    threshold_cp: int
+    threshold_win: float
     baseline_eval_cp: int
     maia_rating: int
     streak: int
@@ -200,10 +241,11 @@ class HoldMoveResult:
     move_list: list[str]
     moves_survived: int
     target_moves: int
-    threshold_cp: int
+    threshold_win: float
     baseline_eval_cp: int
     min_eval_cp: int
     drop_cp: float
+    win_loss: float
     played_eval_cp: float
     best_eval_cp: float
     best_move_uci: str | None
@@ -246,36 +288,39 @@ def start_hold_session(
     user_id: int,
     mode: HoldMode,
     target_moves: int,
-    threshold_cp: int,
+    threshold_win: float = DEFAULT_THRESHOLD_WIN,
     maia_rating: int,
     analyzer: AnalysisFn = analyze,
 ) -> HoldStartResult:
     if mode not in HOLD_MODES:
         raise ValueError(f"Unknown hold mode: {mode}")
 
+    cached_eval: int | None = None
     if mode == "defense":
-        position, cached_eval = pick_defense_position(connection, analyzer=analyzer)
+        start = pick_defense_position(connection, analyzer=analyzer)
+        if start is None:
+            raise ValueError("No positions available")
+        position, fen, cached_eval = start.position, start.fen, start.eval_cp
     else:
-        position, cached_eval = pick_quietish_position(connection), None
-    if position is None:
-        raise ValueError("No positions available")
-
-    fen = str(position["fen"])
+        position = pick_quietish_position(connection)
+        if position is None:
+            raise ValueError("No positions available")
+        fen = str(position["fen"])
     baseline = (
         cached_eval
         if cached_eval is not None
         else position_eval_cp(fen, analyzer=analyzer)
     )
-    user_color = str(position["side_to_move"])
+    user_color = "w" if chess.Board(fen).turn == chess.WHITE else "b"
 
     _close_stale_hold_sessions(connection, user_id, mode)
     cursor = connection.execute(
         """
         INSERT INTO hold_sessions (
             user_id, mode, position_id, user_color, maia_rating, engine,
-            fen, initial_fen, move_list, target_moves, threshold_cp,
+            fen, initial_fen, move_list, target_moves, threshold_cp, threshold_win,
             baseline_eval_cp, moves_survived, min_eval_cp, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'active')
         """,
         (
             user_id,
@@ -288,7 +333,7 @@ def start_hold_session(
             fen,
             "[]",
             target_moves,
-            threshold_cp,
+            threshold_win,
             int(baseline),
             0,
             int(baseline),
@@ -302,7 +347,7 @@ def start_hold_session(
         fen=fen,
         user_color=user_color,
         target_moves=target_moves,
-        threshold_cp=threshold_cp,
+        threshold_win=threshold_win,
         baseline_eval_cp=int(baseline),
         maia_rating=maia_rating,
         streak=current_streak(connection, user_id, mode),
@@ -327,32 +372,35 @@ def play_hold_move(
 
     mode = str(session["mode"])
     fen = str(session["fen"])
-    board = chess.Board(fen)
+    move_list = _decode_moves(session["move_list"])
+    # Replayed so the board has a history; a bare FEN can never see a repetition.
+    board = _replay(str(session["initial_fen"]), move_list)
     user_turn = chess.WHITE if str(session["user_color"]) == "w" else chess.BLACK
     if board.turn != user_turn:
         raise ValueError("It is not your turn in this session")
 
-    threshold = int(session["threshold_cp"])
+    threshold = float(session["threshold_win"] or DEFAULT_THRESHOLD_WIN)
     baseline = int(session["baseline_eval_cp"])
     target = int(session["target_moves"])
-    move_list = _decode_moves(session["move_list"])
 
-    check = check_eval_drop(fen, move_uci, threshold_cp=threshold, analyzer=analyzer)
+    check = check_eval_drop(fen, move_uci, analyzer=analyzer)
     best_move_san = _safe_san(board, check.best_move_uci)
 
     if mode == "defense":
         # Defense gym: fail only when the eval collapses below the baseline
         # floor; matching the (already bad) baseline is success.
-        failed = check.played_eval_cp < baseline - threshold and not check.mate_delivered
+        start_win = 100 * win_prob_cp(baseline)
+        now_win = 100 * win_prob_cp(check.played_eval_cp)
+        failed = now_win < start_win - threshold and not check.mate_delivered
         detail_fail = (
-            f"Eval collapsed to {_fmt_cp(check.played_eval_cp)} "
-            f"(floor was {_fmt_cp(baseline - threshold)})."
+            f"Your chances fell from {start_win:.0f}% to {now_win:.0f}% "
+            f"(the floor was {max(0.0, start_win - threshold):.0f}%)."
         )
     else:
-        failed = not check.ok
+        failed = check.win_loss > threshold
         detail_fail = (
-            f"That move dropped {abs(round(check.drop_cp))} cp "
-            f"(ceiling {threshold} cp)."
+            f"That move gave up {check.win_loss:.0f} points of winning chances "
+            f"(the limit is {threshold:.0f})."
         )
 
     board.push(chess.Move.from_uci(move_uci))
@@ -390,27 +438,17 @@ def play_hold_move(
             reply_uci=None, reply_san=None, engine=str(session["engine"]),
         )
 
-    reply_uci, engine_name = reply_fn(
-        board.fen(), style="maia", maia_rating=int(session["maia_rating"])
+    # Raises when no engine answers. Nothing has been committed for this move,
+    # so the session keeps its previous position and the user can retry.
+    reply = opponent_move(
+        lambda at, rating: reply_fn(at, style="maia", maia_rating=rating),
+        board,
+        int(session["maia_rating"]),
     )
-    reply_san = None
-    if reply_uci is not None:
-        try:
-            reply_move = chess.Move.from_uci(reply_uci)
-        except ValueError:
-            reply_move = None
-        if reply_move is None or reply_move not in board.legal_moves:
-            reply_uci = None
-        else:
-            reply_san = _safe_san(board, reply_uci)
-            board.push(reply_move)
-            move_list.append(reply_uci)
-    if reply_uci is None:
-        # The game isn't over (checked above), so a missing/illegal engine
-        # reply is an engine fault. Nothing has been committed for this move,
-        # so the session stays at its previous position and the user can
-        # simply retry — never persist a session stuck on the wrong turn.
-        raise RuntimeError("Engine reply unavailable — please retry the move")
+    reply_uci, engine_name = reply.uci, reply.engine
+    reply_san = board.san(reply.move)
+    board.push(reply.move)
+    move_list.append(reply_uci)
 
     outcome = board.outcome(claim_draw=True)
     if outcome is not None:
@@ -446,10 +484,11 @@ def play_hold_move(
         move_list=move_list,
         moves_survived=moves_survived,
         target_moves=target,
-        threshold_cp=threshold,
+        threshold_win=threshold,
         baseline_eval_cp=baseline,
         min_eval_cp=min_eval,
         drop_cp=check.drop_cp,
+        win_loss=round(check.win_loss, 1),
         played_eval_cp=check.played_eval_cp,
         best_eval_cp=check.best_eval_cp,
         best_move_uci=check.best_move_uci,
@@ -534,10 +573,11 @@ def _finish_hold(
         move_list=move_list,
         moves_survived=moves_survived,
         target_moves=int(session["target_moves"]),
-        threshold_cp=int(session["threshold_cp"]),
+        threshold_win=float(session["threshold_win"] or DEFAULT_THRESHOLD_WIN),
         baseline_eval_cp=int(session["baseline_eval_cp"]),
         min_eval_cp=min_eval,
         drop_cp=check.drop_cp,
+        win_loss=round(check.win_loss, 1),
         played_eval_cp=check.played_eval_cp,
         best_eval_cp=check.best_eval_cp,
         best_move_uci=check.best_move_uci,
@@ -581,16 +621,17 @@ def _record_hold_result(
 def _close_stale_hold_sessions(
     connection: sqlite3.Connection, user_id: int, mode: str
 ) -> None:
-    stale = connection.execute(
-        "SELECT * FROM hold_sessions WHERE user_id = ? AND mode = ? AND status = 'active'",
+    """Drop a session the player walked away from.
+
+    Not recorded as a loss: opening a new session (or reloading the page) says
+    nothing about whether they could have held the last one. Pressing End is
+    still a fail.
+    """
+
+    connection.execute(
+        "DELETE FROM hold_sessions WHERE user_id = ? AND mode = ? AND status = 'active'",
         (user_id, mode),
-    ).fetchall()
-    for session in stale:
-        _record_hold_result(
-            connection, session, passed=False, detail="Abandoned.",
-            moves_survived=int(session["moves_survived"]),
-        )
-        connection.execute("DELETE FROM hold_sessions WHERE id = ?", (int(session["id"]),))
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -625,17 +666,21 @@ def validate_forced_line(
     solution_line: list[str],
     *,
     analyzer: AnalysisFn = analyze,
-    tolerance_cp: int = FORCED_TOLERANCE_CP,
-    opponent_tolerance_cp: int = FORCED_OPPONENT_TOLERANCE_CP,
+    tolerance: float = FORCED_TOLERANCE_WIN,
+    opponent_tolerance: float = FORCED_OPPONENT_TOLERANCE_WIN,
     depth: int = FORCED_DEPTH,
 ) -> ForcedOutcome:
     """Validate a full pre-entered line against the engine's principal play.
 
     Walks the user's line ply by ply. At each ply the user's move passes if
     it matches the stored solution / engine best move, or if its eval stays
-    within ``tolerance_cp`` of best (``opponent_tolerance_cp`` for opponent
+    within ``tolerance`` win points of best (``opponent_tolerance`` for opponent
     replies, which must be near-best to count as "the opponent's best").
     Validation stops at the first wrong ply.
+
+    Once an accepted alternative leaves the stored line, the rest of that line
+    describes a game nobody is playing, so later plies are judged against the
+    engine's best move in the position actually reached.
     """
 
     start_board = chess.Board(fen)
@@ -645,9 +690,15 @@ def validate_forced_line(
     verdicts: list[ForcedVerdict] = []
     matched = 0
     failed = False
+    diverged = False
 
     for ply in range(total):
-        expected_uci: str | None = solution_line[ply] if ply < len(solution_line) else None
+        if diverged and not failed and board.is_game_over():
+            total = ply  # the alternative finished the game sooner
+            break
+        expected_uci: str | None = solution_line[ply]
+        if diverged:
+            expected_uci = None if failed else _best_move(board, analyzer, depth)
         expected_san = _safe_san(board, expected_uci)
         user_uci = user_line[ply] if ply < len(user_line) else None
 
@@ -695,13 +746,12 @@ def validate_forced_line(
 
         # Deviation: ask the engine whether the move is close enough to best.
         is_user_ply = ply % 2 == 0
-        allowed = tolerance_cp if is_user_ply else opponent_tolerance_cp
+        allowed = tolerance if is_user_ply else opponent_tolerance
         try:
             check = check_eval_drop(
-                board.fen(), user_uci, threshold_cp=allowed,
-                depth=depth, analyzer=analyzer,
+                board.fen(), user_uci, depth=depth, analyzer=analyzer,
             )
-            within = check.drop_cp <= allowed
+            within = check.win_loss <= allowed
         except (RuntimeError, ValueError):
             within = False
 
@@ -713,6 +763,7 @@ def validate_forced_line(
                 note="Not the main line, but the eval holds.",
             ))
             matched += 1
+            diverged = True
             board.push(user_move)
             continue
 
@@ -735,6 +786,14 @@ def validate_forced_line(
         solution_san=solution_san,
         solution_uci=list(solution_line),
     )
+
+
+def _best_move(board: chess.Board, analyzer: AnalysisFn, depth: int) -> str | None:
+    try:
+        top = analyzer(board.fen(), depth=depth, multipv=1).get("top_moves", [])
+    except RuntimeError:
+        return None
+    return str(top[0]["move"]) if top else None
 
 
 def record_forced_attempt(
@@ -904,6 +963,13 @@ def _decode_moves(raw: str | None) -> list[str]:
     return [str(m) for m in data if isinstance(m, str)] if isinstance(data, list) else []
 
 
+def _replay(initial_fen: str, moves: list[str]) -> chess.Board:
+    board = chess.Board(initial_fen)
+    for uci in moves:
+        board.push(chess.Move.from_uci(uci))
+    return board
+
+
 def _safe_san(board: chess.Board, uci: str | None) -> str | None:
     if not uci:
         return None
@@ -914,13 +980,6 @@ def _safe_san(board: chess.Board, uci: str | None) -> str | None:
         return board.san(move)
     except ValueError:
         return None
-
-
-def _fmt_cp(cp: float) -> str:
-    if abs(cp) >= MATE_SCORE_CP / 2:
-        return "mate"
-    pawns = cp / 100.0
-    return f"{'+' if pawns >= 0 else ''}{pawns:.2f}"
 
 
 def _clamp(value: float, low: float, high: float) -> float:

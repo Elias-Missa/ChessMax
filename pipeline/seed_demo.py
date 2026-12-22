@@ -13,6 +13,7 @@ from pathlib import Path
 
 import chess
 
+from pipeline.import_puzzles import default_db_path
 from server import db
 
 
@@ -164,7 +165,7 @@ def _main() -> None:
     parser.add_argument(
         "--db",
         type=Path,
-        default=Path("data") / "trainer.db",
+        default=default_db_path(),
         help="SQLite database path to create or update",
     )
     args = parser.parse_args()

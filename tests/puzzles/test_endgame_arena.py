@@ -56,20 +56,38 @@ def seed_review_endgame(db_path: Path, user_id: int, fen: str, eval_cp: int) -> 
     connection.close()
 
 
-def seed_puzzle_endgame(db_path: Path, fen: str, best_eval: float) -> None:
+def seed_puzzle_endgame(
+    db_path: Path, fen: str, eval_cp: int | None, solution: str = "g2g3"
+) -> None:
+    """An imported puzzle. The import itself never knows the evaluation, so
+    ``best_eval`` is always 0.0; a score lives in ``position_evals``."""
+
     connection = db.connect(db_path)
-    connection.execute(
+    cursor = connection.execute(
         "INSERT INTO positions (fen, side_to_move, source, classification, "
-        "best_move, best_eval, themes, rating) "
-        "VALUES (?, 'w', 'lichess', 'tactical', 'g2g3', ?, 'rookEndgame endgame', 1500)",
-        (fen, best_eval),
+        "best_move, best_eval, solution_moves, themes, rating) "
+        "VALUES (?, 'w', 'lichess_puzzle', 'tactical', ?, 0.0, ?, 'rookEndgame,endgame', 1500)",
+        (fen, solution, solution),
     )
+    if eval_cp is not None:
+        connection.execute(
+            "INSERT INTO position_evals (position_id, eval_cp, depth) VALUES (?, ?, 14)",
+            (cursor.lastrowid, eval_cp),
+        )
     connection.commit()
     connection.close()
 
 
 def always(uci: str):
-    return lambda fen, rating: uci
+    """A move selector shaped like the real one: ``(uci, engine)``."""
+
+    return lambda fen, rating: (uci, "maia")
+
+
+def any_legal(fen: str, rating: int) -> tuple[str, str]:
+    """An opponent that keeps moving, for tests that need a few plies played."""
+
+    return next(iter(chess.Board(fen).legal_moves)).uci(), "maia"
 
 
 def eval_of(cp: int):
@@ -136,10 +154,10 @@ def test_a_stored_eval_is_normalised_from_side_to_move_to_the_user(tmp_path: Pat
 def test_puzzles_supply_endgames_when_there_are_no_reviews(tmp_path: Path) -> None:
     db_path = tmp_path / "t.db"
     client_for(create_app(db_path))
-    seed_puzzle_endgame(db_path, WON_FEN, 5.0)
+    seed_puzzle_endgame(db_path, WON_FEN, 500)
 
     connection = db.connect(db_path)
-    found = endgame.candidates_from_puzzles(connection)
+    found = endgame.candidates_from_puzzles(connection, buckets=(WINNING,))
     connection.close()
     assert len(found) == 1
     assert found[0].source == endgame.PUZZLES
@@ -151,7 +169,7 @@ def test_the_picker_falls_back_when_one_corpus_is_empty(tmp_path: Path) -> None:
 
     db_path = tmp_path / "t.db"
     client_for(create_app(db_path))
-    seed_puzzle_endgame(db_path, LEVEL_FEN, 0.0)
+    seed_puzzle_endgame(db_path, LEVEL_FEN, 0)
     connection = db.connect(db_path)
     uid = user_id_of(db_path)
     for seed in range(6):
@@ -171,7 +189,7 @@ def test_a_winning_start_faces_a_stronger_maia(tmp_path: Path) -> None:
     app = create_app(db_path)
     app.state.playout_move_fn = always("g7g8")
     client = client_for(app)
-    seed_puzzle_endgame(db_path, WON_FEN, 5.0)
+    seed_puzzle_endgame(db_path, WON_FEN, 500)
 
     body = client.post("/api/endgame/start", json={"bucket": "winning"}).json()
     assert body["bucket"] == WINNING
@@ -183,7 +201,7 @@ def test_a_losing_start_faces_a_weaker_maia(tmp_path: Path) -> None:
     app = create_app(db_path)
     app.state.playout_move_fn = always("g7g8")
     client = client_for(app)
-    seed_puzzle_endgame(db_path, LOST_FEN, -5.0)
+    seed_puzzle_endgame(db_path, LOST_FEN, -500)
 
     body = client.post("/api/endgame/start", json={"bucket": "losing"}).json()
     assert body["bucket"] == LOSING
@@ -200,7 +218,7 @@ def start_level_game(tmp_path: Path, maia_move: str = "g7g8"):
     app = create_app(db_path)
     app.state.playout_move_fn = always(maia_move)
     client = client_for(app)
-    seed_puzzle_endgame(db_path, LEVEL_FEN, 0.0)
+    seed_puzzle_endgame(db_path, LEVEL_FEN, 0)
     state = client.post("/api/endgame/start", json={}).json()
     return client, app, db_path, state
 
@@ -263,10 +281,10 @@ def play_some_moves(client: TestClient, sid: int, count: int = 4) -> None:
 def test_maia_accepts_a_draw_in_a_position_it_is_not_winning(tmp_path: Path) -> None:
     db_path = tmp_path / "t.db"
     app = create_app(db_path)
-    app.state.playout_move_fn = always("g7g8")
+    app.state.playout_move_fn = any_legal
     app.state.analyze_fn = eval_of(0)  # dead level
     client = client_for(app)
-    seed_puzzle_endgame(db_path, LEVEL_FEN, 0.0)
+    seed_puzzle_endgame(db_path, LEVEL_FEN, 0)
     sid = client.post("/api/endgame/start", json={}).json()["session_id"]
     play_some_moves(client, sid, 4)
 
@@ -282,11 +300,11 @@ def test_maia_declines_and_plays_on_when_it_is_winning(tmp_path: Path) -> None:
 
     db_path = tmp_path / "t.db"
     app = create_app(db_path)
-    app.state.playout_move_fn = always("g7g8")
+    app.state.playout_move_fn = any_legal
     # White (the user) to move at −800 => Maia is +800 and has no reason to agree.
     app.state.analyze_fn = eval_of(-800)
     client = client_for(app)
-    seed_puzzle_endgame(db_path, LEVEL_FEN, 0.0)
+    seed_puzzle_endgame(db_path, LEVEL_FEN, 0)
     sid = client.post("/api/endgame/start", json={}).json()["session_id"]
     play_some_moves(client, sid, 4)
 
@@ -301,7 +319,7 @@ def test_a_draw_cannot_be_claimed_before_playing(tmp_path: Path) -> None:
     app = create_app(db_path)
     app.state.analyze_fn = eval_of(0)
     client = client_for(app)
-    seed_puzzle_endgame(db_path, LEVEL_FEN, 0.0)
+    seed_puzzle_endgame(db_path, LEVEL_FEN, 0)
     sid = client.post("/api/endgame/start", json={}).json()["session_id"]
 
     body = client.post(f"/api/endgame/{sid}/draw", json={}).json()
@@ -319,7 +337,7 @@ def test_resigning_a_winning_start_is_graded_as_throwing_it(tmp_path: Path) -> N
     app = create_app(db_path)
     app.state.playout_move_fn = always("g7g8")
     client = client_for(app)
-    seed_puzzle_endgame(db_path, WON_FEN, 5.0)
+    seed_puzzle_endgame(db_path, WON_FEN, 500)
     sid = client.post("/api/endgame/start", json={"bucket": "winning"}).json()["session_id"]
 
     body = client.post(f"/api/endgame/{sid}/resign", json={}).json()
@@ -333,7 +351,7 @@ def test_a_finished_game_lands_in_the_summary_and_offers_a_pgn(tmp_path: Path) -
     app = create_app(db_path)
     app.state.playout_move_fn = always("g7g8")
     client = client_for(app)
-    seed_puzzle_endgame(db_path, LEVEL_FEN, 0.0)
+    seed_puzzle_endgame(db_path, LEVEL_FEN, 0)
     sid = client.post("/api/endgame/start", json={}).json()["session_id"]
     client.post(f"/api/endgame/{sid}/resign", json={})
 
@@ -363,7 +381,7 @@ def test_one_user_cannot_touch_anothers_session(tmp_path: Path) -> None:
     app = create_app(db_path)
     app.state.playout_move_fn = always("g7g8")
     owner = client_for(app, "owner@x.com")
-    seed_puzzle_endgame(db_path, LEVEL_FEN, 0.0)
+    seed_puzzle_endgame(db_path, LEVEL_FEN, 0)
     sid = owner.post("/api/endgame/start", json={}).json()["session_id"]
 
     intruder = TestClient(app, raise_server_exceptions=False)
@@ -421,9 +439,70 @@ def test_a_small_corpus_repeats_rather_than_running_dry(tmp_path: Path) -> None:
     app = create_app(db_path)
     app.state.playout_move_fn = always("g7g8")
     client = client_for(app)
-    seed_puzzle_endgame(db_path, LEVEL_FEN, 0.0)
+    seed_puzzle_endgame(db_path, LEVEL_FEN, 0)
 
     for _ in range(3):
         res = client.post("/api/endgame/start", json={})
         assert res.status_code == 200, res.text
         client.post(f"/api/endgame/{res.json()['session_id']}/resign", json={})
+
+
+# --------------------------------------------------------------------------- #
+# Regressions: the arena that played the first legal move                      #
+# --------------------------------------------------------------------------- #
+
+
+def test_the_real_selector_shape_is_what_the_arena_plays(tmp_path: Path) -> None:
+    """``best_move`` returns a pair. Reading it as a move string failed to parse,
+    and the fallback was the first legal move on the list."""
+
+    client, _, _, state = start_level_game(tmp_path, maia_move="f7f5")
+    body = client.post(f"/api/endgame/{state['session_id']}/move",
+                       json={"move": "g2g3"}).json()
+    board = chess.Board(LEVEL_FEN)
+    board.push_uci("g2g3")
+    assert body["maia_move_uci"] == "f7f5" != next(iter(board.legal_moves)).uci()
+    assert body["engine"] == "maia"
+
+
+def test_no_engine_pauses_the_game_instead_of_inventing_a_move(tmp_path: Path) -> None:
+    client, app, _, state = start_level_game(tmp_path)
+    app.state.playout_move_fn = lambda fen, rating: (None, "stockfish")
+    sid = state["session_id"]
+    assert client.post(f"/api/endgame/{sid}/move", json={"move": "g2g3"}).status_code == 503
+    # Nothing was saved, so the same move works once an engine is back.
+    app.state.playout_move_fn = always("g7g8")
+    assert client.post(f"/api/endgame/{sid}/move", json={"move": "g2g3"}).status_code == 200
+
+
+def test_an_unscored_import_is_measured_before_it_is_dealt(tmp_path: Path) -> None:
+    """Every import says 0.0. Two rooks up must not be served as a draw."""
+
+    db_path = tmp_path / "t.db"
+    app = create_app(db_path)
+    app.state.analyze_fn = eval_of(500)
+    client = client_for(app)
+    seed_puzzle_endgame(db_path, WON_FEN, None)
+    assert client.post("/api/endgame/start", json={"bucket": "drawn"}).status_code == 404
+    body = client.post("/api/endgame/start", json={"bucket": "winning"}).json()
+    assert body["start_eval_cp"] == 500
+
+
+def test_a_losing_exercise_is_a_won_puzzle_from_the_other_chair(tmp_path: Path) -> None:
+    db_path = tmp_path / "t.db"
+    app = create_app(db_path)
+    client = client_for(app)
+    seed_puzzle_endgame(db_path, WON_FEN, 500, solution="e1e7")
+    body = client.post("/api/endgame/start", json={"bucket": "losing"}).json()
+    assert body["user_color"] == "b"
+    assert body["start_eval_cp"] == -500
+    assert chess.Board(body["fen"]).turn == chess.BLACK
+
+
+def test_a_named_study_can_be_dealt_without_any_corpus(tmp_path: Path) -> None:
+    client = client_for(create_app(tmp_path / "t.db"))
+    studies = client.get("/api/endgame/summary").json()["studies"]
+    assert {"lucena", "philidor"} <= {study["key"] for study in studies}
+    body = client.post("/api/endgame/start", json={"study": "lucena"}).json()
+    assert body["bucket"] == WINNING
+    assert client.post("/api/endgame/start", json={"study": "nope"}).status_code == 404

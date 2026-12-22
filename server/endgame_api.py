@@ -8,8 +8,9 @@ whole mode is testable without lc0 or Stockfish:
 
 Both are optional at runtime. A missing Stockfish makes the draw offer lenient
 (``draw_offer_verdict`` accepts on an unknown evaluation rather than trapping
-someone in a position they hold) and turns the hint off; a missing Maia falls
-back to a legal move. Neither breaks the board.
+someone in a position they hold) and turns the hint off; a missing Maia is
+played by a weakened Stockfish and the response says so in ``engine``. When no
+engine answers at all, ``/move`` returns 503 and the move can be retried.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from pydantic import BaseModel, Field
 from core.endgame import BUCKETS, EndgameConstants
 from server import endgame
 from server.deps import current_user, get_connection
+from server.opponent import OpponentUnavailable
 
 logger = logging.getLogger("server.endgame")
 
@@ -33,6 +35,7 @@ DEFAULT_USER_RATING = 1500
 
 class StartRequest(BaseModel):
     bucket: Literal["drawn", "winning", "losing"] | None = None
+    study: str | None = Field(default=None, max_length=40)
 
 
 class MoveRequest(BaseModel):
@@ -47,12 +50,6 @@ class HintRequest(BaseModel):
 def build_endgame_router(app: FastAPI) -> APIRouter:
     router = APIRouter(prefix="/api/endgame")
 
-    def _move_selector(fen: str, maia_rating: int) -> str | None:
-        fn = getattr(app.state, "playout_move_fn", None)
-        if fn is None:
-            return None
-        return fn(fen, maia_rating)
-
     def _eval_fn(fen: str) -> int | None:
         """White-POV centipawns for ``fen``, or ``None`` without an engine."""
 
@@ -60,8 +57,9 @@ def build_endgame_router(app: FastAPI) -> APIRouter:
         if analyze is None:
             return None
         try:
-            data = analyze(fen)
+            data = analyze(fen, depth=16, multipv=1)
         except Exception:  # noqa: BLE001 — a dead engine is not a broken arena
+            logger.exception("arena evaluation failed")
             return None
         moves = (data or {}).get("top_moves") or []
         if not moves or moves[0].get("eval") is None:
@@ -91,7 +89,8 @@ def build_endgame_router(app: FastAPI) -> APIRouter:
             user_id=int(user["id"]),
             user_rating=_rating_of(user),
             bucket=body.bucket,
-            move_selector=_move_selector,
+            study=body.study,
+            analyzer=getattr(app.state, "analyze_fn", None),
         )
         if state is None:
             raise HTTPException(
@@ -124,11 +123,13 @@ def build_endgame_router(app: FastAPI) -> APIRouter:
                 session_id=session_id,
                 user_id=int(user["id"]),
                 move_uci=body.move,
-                move_selector=_move_selector,
+                move_selector=app.state.playout_move_fn,
                 eval_fn=_eval_fn,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except OpponentUnavailable as exc:
+            raise HTTPException(status_code=503, detail=f"{exc}. Try that move again.") from exc
         return state.as_dict()
 
     @router.post("/{session_id}/takeback")
@@ -204,7 +205,7 @@ def build_endgame_router(app: FastAPI) -> APIRouter:
         analyze = getattr(app.state, "analyze_fn", None)
         if analyze is not None:
             try:
-                data = analyze(body.fen) or {}
+                data = analyze(body.fen, depth=16, multipv=1) or {}
                 top = (data.get("top_moves") or [])[:1]
                 if top and top[0].get("move"):
                     best = {"uci": top[0]["move"], "eval_cp": top[0].get("eval")}
@@ -232,6 +233,10 @@ def build_endgame_router(app: FastAPI) -> APIRouter:
         payload = endgame.summary(connection, user_id)
         payload["recent"] = endgame.recent_results(connection, user_id)
         payload["buckets_order"] = list(BUCKETS)
+        payload["studies"] = [
+            {k: study[k] for k in ("key", "name", "bucket", "idea")}
+            for study in endgame.load_studies()
+        ]
         payload["ladder"] = EndgameConstants.load().ladder_steps
         return payload
 

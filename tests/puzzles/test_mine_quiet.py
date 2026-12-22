@@ -167,7 +167,7 @@ def test_mine_quiet_positions_filters_games_and_inserts_rows() -> None:
             10.0,
             None,
             None,
-            1500,
+            1200,  # every choice is equally good, so it starts easy
             None,
         )
     ]
