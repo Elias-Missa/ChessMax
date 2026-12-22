@@ -8,9 +8,12 @@ hands off to, and the running clock follows the player into that tab.
 
 Two rules shape everything here:
 
-* **Five minutes is a floor, not a cap.** ``target_seconds`` is what the ring
-  fills to; nothing stops at it and nothing is discarded past it. A phase ends
-  when the player says it ends.
+* **The target is not a cap.** ``target_seconds`` is what the ring fills to;
+  nothing stops at it and nothing is discarded past it. A phase ends when the
+  player says it ends, but only counts after ``MIN_SECONDS``: a streak of days
+  ticked off unopened would say nothing.
+* **The player picks the phases and the length.** The plan is copied onto the
+  day when it starts, so changing it later never rewrites the past.
 * **The day is the player's day, not the server's.** The client sends its local
   date because only it knows the timezone. The value is clamped to ±1 day of
   UTC so a wrong clock cannot mint a week of streak, which is the only abuse
@@ -27,12 +30,18 @@ import random
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Iterable, Sequence
+from typing import Any, Sequence
 
-#: How long a phase's ring takes to fill. Five minutes each, so the whole
-#: check-in is a 25-minute floor — short enough to do before work, which is the
-#: only length a daily habit survives at.
+#: How long a phase's ring takes to fill when nothing else was chosen.
 TARGET_SECONDS = 300
+
+#: The lengths of a whole check-in the player can pick, in minutes.
+LENGTHS = (10, 25, 45)
+DEFAULT_LENGTH = 25
+
+#: Time a phase needs before it can be called done. A PLACEHOLDER: long enough
+#: to have done something, short enough never to be the reason to give up.
+MIN_SECONDS = 60
 
 #: Largest time jump one heartbeat may add. The client ticks every few seconds;
 #: anything larger is a throttled background tab or a machine that slept, and
@@ -146,12 +155,41 @@ def month_bounds(month: str | None) -> tuple[str, str, str]:
 # --------------------------------------------------------------------------- #
 
 
+def clean_plan(raw: Any) -> tuple[list[str], int]:
+    """``(phase keys, minutes)`` from a stored or posted plan; never empty."""
+
+    raw = raw if isinstance(raw, dict) else {}
+    chosen = raw.get("phases")
+    keys = [k for k in PHASE_KEYS if isinstance(chosen, list) and k in chosen]
+    minutes = raw.get("minutes")
+    return keys or list(PHASE_KEYS), minutes if minutes in LENGTHS else DEFAULT_LENGTH
+
+
+def set_plan(
+    connection: sqlite3.Connection, session_id: int, keys: Sequence[str], minutes: int
+) -> None:
+    """Give a day its phases and share the time out over them."""
+
+    connection.execute(
+        "UPDATE daily_sessions SET plan = ?, active_phase = "
+        "CASE WHEN active_phase IN (SELECT value FROM json_each(?)) THEN active_phase END "
+        "WHERE id = ?",
+        (json.dumps(list(keys)), json.dumps(list(keys)), int(session_id)),
+    )
+    connection.execute(
+        "UPDATE daily_phase_runs SET target_seconds = ? WHERE session_id = ?",
+        (round(minutes * 60 / len(keys)), int(session_id)),
+    )
+    _resync(connection, session_id)
+
+
 def get_or_create_session(
     connection: sqlite3.Connection,
     user_id: int,
     day: str,
+    plan: Any = None,
 ) -> sqlite3.Row:
-    """Today's session, created with its five phase rows on first touch."""
+    """Today's session. A new day takes the player's current ``plan``."""
 
     row = connection.execute(
         "SELECT * FROM daily_sessions WHERE user_id = ? AND day = ?",
@@ -171,6 +209,7 @@ def get_or_create_session(
         (int(user_id), day),
     ).fetchone()
     _ensure_phase_rows(connection, int(row["id"]), int(user_id))
+    set_plan(connection, int(row["id"]), *clean_plan(plan))
     return row
 
 
@@ -215,9 +254,12 @@ def phase_rows(
             (int(session_id),),
         )
     }
-    # Return them in the order the check-in runs, not the order SQLite hands
-    # them back — the sequence is the product.
-    return [rows[key] for key in PHASE_KEYS if key in rows]
+    stored = connection.execute(
+        "SELECT plan FROM daily_sessions WHERE id = ?", (int(session_id),)
+    ).fetchone()["plan"]
+    plan = json.loads(stored) if stored else PHASE_KEYS
+    # In the order the check-in runs, not the order SQLite hands them back.
+    return [rows[key] for key in PHASE_KEYS if key in rows and key in plan]
 
 
 def start_phase(
@@ -294,6 +336,10 @@ def add_seconds(
     return int(row["seconds_spent"]) if row else 0
 
 
+class TooSoon(ValueError):
+    """A phase was called done before any practice happened in it."""
+
+
 def finish_phase(
     connection: sqlite3.Connection,
     session_id: int,
@@ -310,6 +356,8 @@ def finish_phase(
         raise ValueError(f"unknown status: {status!r}")
     if seconds:
         add_seconds(connection, session_id, phase, seconds)
+    if status == DONE and add_seconds(connection, session_id, phase, 0) < MIN_SECONDS:
+        raise TooSoon("Give this phase at least a minute before you mark it done, or skip it.")
     # Skipping out of a second round does not undo the first.
     connection.execute(
         """
@@ -360,16 +408,16 @@ def _resync(connection: sqlite3.Connection, session_id: int) -> None:
     rows = phase_rows(connection, session_id)
     done = sum(1 for r in rows if str(r["status"]) == DONE)
     total = sum(int(r["seconds_spent"] or 0) for r in rows)
-    complete = done == len(PHASES)
+    complete = bool(rows) and done == len(rows)
     connection.execute(
         """
         UPDATE daily_sessions
-           SET phases_done = ?, seconds_total = ?,
+           SET phases_done = ?, phases_total = ?, seconds_total = ?,
                completed_at = CASE WHEN ? THEN COALESCE(completed_at, CURRENT_TIMESTAMP)
                                    ELSE NULL END
          WHERE id = ?
         """,
-        (done, total, 1 if complete else 0, int(session_id)),
+        (done, len(rows), total, 1 if complete else 0, int(session_id)),
     )
     connection.commit()
 
@@ -413,10 +461,11 @@ def session_payload(
         "day": str(session["day"]),
         "phases": phases,
         "phases_done": done,
-        "phases_total": len(PHASES),
-        "complete": done == len(PHASES),
+        "phases_total": len(phases),
+        "complete": done == len(phases),
         "seconds_total": sum(p["seconds_spent"] for p in phases),
-        "target_total": len(PHASES) * TARGET_SECONDS,
+        "target_total": sum(p["target_seconds"] for p in phases),
+        "minimum_seconds": MIN_SECONDS,
         "active_phase": active,
         "next_phase": next(
             (p["key"] for p in phases if p["status"] in (PENDING, ACTIVE)), None
@@ -437,7 +486,7 @@ def month_days(
     label, first, last = month_bounds(month)
     rows = connection.execute(
         """
-        SELECT id, day, phases_done, seconds_total, completed_at
+        SELECT id, day, phases_done, phases_total, seconds_total, completed_at
         FROM daily_sessions
         WHERE user_id = ? AND day >= ? AND day <= ?
         ORDER BY day
@@ -457,9 +506,9 @@ def month_days(
             {
                 "day": str(row["day"]),
                 "phases_done": int(row["phases_done"] or 0),
-                "phases_total": len(PHASES),
+                "phases_total": int(row["phases_total"]),
                 "seconds_total": int(row["seconds_total"] or 0),
-                "complete": int(row["phases_done"] or 0) == len(PHASES),
+                "complete": row["completed_at"] is not None,
                 "done_phases": [k for k in PHASE_KEYS if k in done_keys],
             }
         )
@@ -474,57 +523,44 @@ def month_days(
 def streaks(
     connection: sqlite3.Connection, user_id: int, today: str
 ) -> dict[str, Any]:
-    """Current and best run of fully-completed days.
+    """Runs of completed days, where one missed day a week is forgiven.
 
-    Today not being finished yet does not break the streak — it has not been
-    missed until it is over — so the current run is counted from today when
-    today is complete and from yesterday otherwise.
+    A single bad day should not undo a month. Today is never counted as missed:
+    it is not over. A forgiven day keeps the run but does not add to it.
     """
 
-    rows = connection.execute(
-        """
-        SELECT day FROM daily_sessions
-        WHERE user_id = ? AND phases_done >= ?
-        ORDER BY day
-        """,
-        (int(user_id), len(PHASES)),
-    ).fetchall()
-    complete = [str(r["day"]) for r in rows]
-    return {
-        "current": _current_streak(complete, today),
-        "best": _best_streak(complete),
-        "total_days": len(complete),
+    complete = {
+        str(r["day"])
+        for r in connection.execute(
+            "SELECT day FROM daily_sessions WHERE user_id = ? AND completed_at IS NOT NULL",
+            (int(user_id),),
+        )
     }
-
-
-def _current_streak(complete: Sequence[str], today: str) -> int:
-    have = set(complete)
-    try:
-        cursor = date.fromisoformat(today)
-    except ValueError:
-        return 0
-    if cursor.isoformat() not in have:
-        cursor -= timedelta(days=1)
-    run = 0
-    while cursor.isoformat() in have:
-        run += 1
-        cursor -= timedelta(days=1)
-    return run
-
-
-def _best_streak(complete: Iterable[str]) -> int:
-    best = 0
-    run = 0
-    previous: date | None = None
-    for raw in sorted(set(complete)):
-        try:
-            current = date.fromisoformat(raw)
-        except ValueError:
-            continue
-        run = run + 1 if previous is not None and current - previous == timedelta(days=1) else 1
-        previous = current
-        best = max(best, run)
-    return best
+    last = date.fromisoformat(today)
+    run = best = 0
+    free_used: set[tuple[int, int]] = set()
+    forgiven: list[str] = []
+    day = date.fromisoformat(min(complete)) if complete else last
+    while day <= last:
+        week = day.isocalendar()[:2]
+        if day.isoformat() in complete:
+            run += 1
+            best = max(best, run)
+        elif day == last:
+            pass
+        elif run and week not in free_used:
+            free_used.add(week)
+            forgiven.append(day.isoformat())
+        else:
+            run = 0
+        day += timedelta(days=1)
+    return {
+        "current": run,
+        "best": best,
+        "total_days": len(complete),
+        "free_day_left": last.isocalendar()[:2] not in free_used,
+        "forgiven_days": forgiven,
+    }
 
 
 # --------------------------------------------------------------------------- #

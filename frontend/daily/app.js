@@ -25,52 +25,18 @@
 
   const $ = (id) => document.getElementById(id);
 
-  const api = async (path, opts) => {
-    const res = await fetch(
-      path,
-      Object.assign(
-        { headers: { "Content-Type": "application/json" }, credentials: "same-origin" },
-        opts || {},
-      ),
-    );
-    if (!res.ok) {
-      let detail = `${res.status}`;
-      try {
-        const body = await res.json();
-        detail = detailText(body && body.detail) || detail;
-      } catch (_) {
-        /* non-JSON error body */
-      }
-      throw new Error(detail);
-    }
-    return res.status === 204 ? null : res.json();
-  };
-
-  // FastAPI reports 422 as a list of error objects and everything else as a
-  // string; a bare `detail` renders "[object Object]" on the path users hit.
-  function detailText(detail) {
-    if (typeof detail === "string") return detail;
-    if (Array.isArray(detail)) {
-      return detail.map((d) => (d && d.msg ? d.msg : "")).filter(Boolean).join(" · ");
-    }
-    return "";
-  }
+  const { api, choosePromotion, dests, escapeHtml, isPromotion, play, sanLine, sanText } = window.ChessMax;
+  const post = (path, body) => api(path, { method: "POST", body });
 
   function setText(id, text) {
     const el = $(id);
     if (el) el.textContent = text;
   }
 
-  function escapeHtml(text) {
-    return String(text == null ? "" : text).replace(
-      /[&<>"']/g,
-      (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]),
-    );
-  }
-
   // ── Time ──────────────────────────────────────────────────────────────── //
 
   const FLUSH_MS = 15000;
+  const PAUSED = "chessmax.daily.paused";
   const RING_CIRCUMFERENCE = 2 * Math.PI * 52;
   const MONTHS = [
     "January", "February", "March", "April", "May", "June",
@@ -179,7 +145,7 @@
     await flush();
     const data = await api(`/api/daily/phase/${key}/start`, {
       method: "POST",
-      body: JSON.stringify({ day: state.day }),
+      body: { day: state.day },
     });
     clock.phase = key;
     clock.pending = 0;
@@ -187,6 +153,7 @@
     clock.target = (phaseOf(data, key) || {}).target_seconds || 300;
     clock.running = true;
     clock.lastFlush = Date.now();
+    rememberPause();
     applySession(data);
     goToPhase(key);
   }
@@ -197,11 +164,18 @@
 
   async function finishPhase(key, status) {
     const seconds = clock.phase === key ? clock.pending : 0;
-    clock.pending = 0;
-    const data = await api(`/api/daily/phase/${key}/finish`, {
-      method: "POST",
-      body: JSON.stringify({ day: state.day, seconds, status: status || "done" }),
-    });
+    clock.pending -= seconds;
+    let data;
+    try {
+      data = await post(`/api/daily/phase/${key}/finish`, { day: state.day, seconds, status: status || "done" });
+    } catch (error) {
+      // Too early to count: the server kept these seconds, and the clock goes on.
+      if (clock.phase === key) {
+        if (error.status === 409) clock.base += seconds;
+        else clock.pending += seconds;
+      }
+      throw error;
+    }
     clock.phase = null;
     clock.running = false;
     clock.base = 0;
@@ -213,7 +187,7 @@
   async function reopenPhase(key) {
     const data = await api(`/api/daily/phase/${key}/reopen`, {
       method: "POST",
-      body: JSON.stringify({ day: state.day }),
+      body: { day: state.day },
     });
     applySession(data);
     void refreshCalendar();
@@ -228,7 +202,7 @@
     try {
       const res = await api(`/api/daily/phase/${phase}/heartbeat`, {
         method: "POST",
-        body: JSON.stringify({ day: state.day, seconds }),
+        body: { day: state.day, seconds },
       });
       if (res && clock.phase === phase) clock.base = res.seconds_spent || clock.base;
     } catch (_) {
@@ -246,28 +220,16 @@
       navigate("/daily/repertoire");
       return;
     }
+    if (key === "review" && phase.payload && phase.payload.game_id) {
+      void window.ChessMax.openReview(phase.payload.game_id, phase.payload.ply || 1);
+      return;
+    }
     navigate(phase.route);
-    if (key === "review") await openReviewGame(phase.payload);
   }
 
   function navigate(path) {
     if (window.__shellNavigate) window.__shellNavigate(path);
     else window.location.href = path;
-  }
-
-  // The review tab owns the loader; we only ask it to open the picked game at
-  // the ply the review already identified as the costliest move.
-  async function openReviewGame(payload) {
-    if (!payload || !payload.game_id) return;
-    if (typeof window.__volOpenGameById !== "function") return;
-    // The vol app was hidden a moment ago; let the shell finish showing it so
-    // Chessground measures a non-zero container.
-    await new Promise((resolve) => requestAnimationFrame(() => resolve()));
-    try {
-      await window.__volOpenGameById(payload.game_id, { ply: payload.ply || 1 });
-    } catch (_) {
-      /* the review tab reports its own failure in-place */
-    }
   }
 
   // ── The HUD ───────────────────────────────────────────────────────────── //
@@ -303,8 +265,21 @@
     return el;
   }
 
+  /** A paused clock stays paused through a reload. */
+  function rememberPause() {
+    try {
+      if (clock.running) localStorage.removeItem(PAUSED);
+      else localStorage.setItem(PAUSED, `${state.day} ${clock.phase}`);
+    } catch (_) { /* private mode: it starts running again, as before */ }
+  }
+
+  function wasPaused() {
+    try { return localStorage.getItem(PAUSED) === `${state.day} ${clock.phase}`; } catch (_) { return false; }
+  }
+
   function togglePause() {
     clock.running = !clock.running;
+    rememberPause();
     if (!clock.running) void flush();
     renderHud();
   }
@@ -312,7 +287,14 @@
   async function onHudDone() {
     const key = clock.phase;
     if (!key) return;
-    const data = await finishPhase(key, "done");
+    let data;
+    try {
+      data = await finishPhase(key, "done");
+    } catch (error) {
+      $("dyHudTitle").textContent = error.message;
+      clock.message = Date.now() + 5000;
+      return;
+    }
     const next = (data.phases || []).find((p) => p.status === "pending");
     if (next) await startPhase(next.key);
     else navigate("/daily");
@@ -336,7 +318,7 @@
     const pct = Math.max(0, Math.min(1, seconds / (clock.target || 300)));
     const ring = 2 * Math.PI * 18;
     $("dyHudStep").textContent = `${index + 1}/${total}`;
-    $("dyHudTitle").textContent = phase.title;
+    if (!(clock.message > Date.now())) $("dyHudTitle").textContent = phase.title;
     $("dyHudTime").textContent = `${fmtClock(seconds)} / ${fmtClock(clock.target)}`;
     const fill = $("dyHudFill");
     fill.style.strokeDasharray = `${ring}`;
@@ -370,13 +352,18 @@
     $("dyStreak").textContent = String(streak.current);
     $("dyBest").textContent = String(streak.best);
     $("dyTotalDays").textContent = String(streak.total_days);
+    $("dyRingTotal").textContent = `of ${s.phases_total} done`;
+    $("dyFree").textContent = streak.free_day_left
+      ? "You can miss one day a week without losing the streak. This week’s is unused."
+      : "This week’s free day is used. The next one comes on Monday.";
+    renderPlan();
 
     const primary = $("dyPrimary");
     if (s.complete) {
       primary.textContent = "Done for today";
       primary.disabled = true;
       $("dySub").textContent =
-        `All five phases in ${fmtMinutes(s.seconds_total)}. Come back tomorrow.`;
+        `${s.phases_total === 1 ? "Your phase" : `All ${s.phases_total} phases`} in ${fmtMinutes(s.seconds_total)}. Come back tomorrow.`;
       $("dyHeroNote").textContent = streak.current
         ? `${streak.current}-day streak.`
         : "";
@@ -390,8 +377,7 @@
           ? `Continue — ${next.title}`
           : "Start check-in";
       primary.dataset.phase = next ? next.key : "";
-      $("dySub").textContent =
-        "Five phases, five minutes each. Stay as long as you like.";
+      $("dySub").textContent = `${s.phases_total} ${s.phases_total === 1 ? "phase" : "phases"}, about ${s.minutes} minutes. Stay as long as you like.`;
       $("dyHeroNote").textContent = s.seconds_total
         ? `${fmtMinutes(s.seconds_total)} logged today.`
         : "";
@@ -446,16 +432,41 @@
   }
 
   function phaseActions(phase, live) {
-    if (phase.status === "done" || phase.status === "skipped") {
-      return `<button type="button" class="dy-mini" data-act="reopen">Reopen</button>
-              <button type="button" class="dy-mini" data-act="revisit">Revisit</button>`;
+    const button = (act, text, go) => `<button type="button" class="dy-mini${go ? " dy-mini--go" : ""}" data-act="${act}">${text}</button>`;
+    if (live) return button("start", "Continue", true) + button("done", phase.status === "done" ? "Stop" : "Mark done");
+    if (phase.status === "done") return button("start", "Practise more") + button("reopen", "Undo");
+    if (phase.status === "skipped") return button("start", "Start", true);
+    return button("start", "Start", true) + button("skip", "Skip");
+  }
+
+  // ── What the check-in is made of ──────────────────────────────────────── //
+
+  function renderPlan() {
+    const s = state.session;
+    const chosen = new Set(s.phases.map((p) => p.key));
+    $("dyPlanPhases").innerHTML = s.all_phases.map((p) => `<label>
+      <input type="checkbox" name="phase" value="${p.key}"${chosen.has(p.key) ? " checked" : ""} />
+      ${escapeHtml(p.title)}</label>`).join("");
+    for (const radio of $("dyPlan").querySelectorAll("[name=minutes]")) {
+      radio.checked = Number(radio.value) === s.minutes;
     }
-    if (live) {
-      return `<button type="button" class="dy-mini dy-mini--go" data-act="resume">Resume</button>
-              <button type="button" class="dy-mini" data-act="done">Mark done</button>`;
+  }
+
+  async function onPlanChange() {
+    const form = new FormData($("dyPlan"));
+    const phases = form.getAll("phase");
+    const note = $("dyPlanNote");
+    if (!phases.length) { note.textContent = "Keep at least one phase."; renderPlan(); return; }
+    note.textContent = "";
+    try {
+      await flush();
+      applySession(await api("/api/daily/plan", {
+        method: "PUT", body: { day: state.day, phases, minutes: Number(form.get("minutes")) },
+      }));
+      void refreshCalendar();
+    } catch (error) {
+      note.textContent = error.message;
     }
-    return `<button type="button" class="dy-mini dy-mini--go" data-act="start">Start</button>
-            <button type="button" class="dy-mini" data-act="skip">Skip</button>`;
   }
 
   async function onPhaseClick(event) {
@@ -465,11 +476,10 @@
     const act = button.dataset.act;
     button.disabled = true;
     try {
-      if (act === "start" || act === "resume") await startPhase(key);
+      if (act === "start") await startPhase(key);
       else if (act === "done") await finishPhase(key, "done");
       else if (act === "skip") await finishPhase(key, "skipped");
       else if (act === "reopen") await reopenPhase(key);
-      else if (act === "revisit") await goToPhase(key);
     } catch (err) {
       $("dyHeroNote").textContent = err.message || String(err);
     } finally {
@@ -531,6 +541,7 @@
   }
 
   function dayCell(iso, day, record) {
+    const forgiven = ((state.session && state.session.streak && state.session.streak.forgiven_days) || []).includes(iso);
     const done = record ? record.phases_done : 0;
     const total = record ? record.phases_total : 5;
     const classes = ["dy-day"];
@@ -539,6 +550,7 @@
     if (done >= total) classes.push("is-full");
     else if (done > 0) classes.push("is-part");
     if (iso === state.selectedDay) classes.push("is-selected");
+    if (forgiven) classes.push("is-free");
     const dots = Array.from({ length: total }, (_, i) =>
       `<i class="${i < done ? "on" : ""}"></i>`,
     ).join("");
@@ -549,10 +561,14 @@
   }
 
   function onCalendarClick(event) {
+    describeDay(event);
+    renderCalendar();
+  }
+
+  function describeDay(event) {
     const cell = event.target.closest("button[data-day]");
     if (!cell) return;
     state.selectedDay = cell.dataset.day;
-    renderCalendar();
     const record = ((state.calendar && state.calendar.days) || []).find(
       (d) => d.day === state.selectedDay,
     );
@@ -561,8 +577,10 @@
     if (!record) {
       $("dyCalDetail").textContent =
         state.selectedDay > state.day
-          ? `${label} — still to come.`
-          : `${label} — nothing logged.`;
+          ? `${label}: still to come.`
+          : cell.classList.contains("is-free")
+            ? `${label}: your free day that week. The streak went on.`
+            : `${label}: nothing logged.`;
       return;
     }
     const titles = (record.done_phases || [])
@@ -576,7 +594,7 @@
       // comma-joined list reads as one long run-on.
       .join(" · ");
     $("dyCalDetail").textContent =
-      `${label} — ${record.phases_done} of ${record.phases_total}, ` +
+      `${label}: ${record.phases_done} of ${record.phases_total}, ` +
       `${fmtMinutes(record.seconds_total)}${titles ? `. ${titles}` : "."}`;
   }
 
@@ -636,6 +654,7 @@
     const parts = [];
     if (counts.fix) parts.push(`<span class="dy-chip dy-chip--fix">${counts.fix} to fix</span>`);
     if (counts.gap) parts.push(`<span class="dy-chip dy-chip--gap">${counts.gap} undecided</span>`);
+    if (counts.book) parts.push(`<span class="dy-chip">${counts.book} from your book</span>`);
     if (counts.keep) parts.push(`<span class="dy-chip">${counts.keep} to reinforce</span>`);
     if (repertoire && repertoire.games) {
       parts.push(`<span class="dy-chip dy-chip--muted">from ${repertoire.games} games</span>`);
@@ -643,7 +662,13 @@
     $("dyRepCounts").innerHTML = parts.join("");
   }
 
-  const VERDICT_LABEL = { fix: "Fix this", gap: "Undecided", keep: "Your line" };
+  const VERDICT_LABEL = { fix: "Fix this", gap: "Undecided", keep: "Your line", book: "Your book" };
+  const PROMPT = {
+    fix: "Your usual move here costs you. Find the better one.",
+    gap: "You have played several different moves here. Play the one you have decided on.",
+    keep: "Your own line. Play it without thinking about it.",
+    book: "You chose this move in your book. Play it.",
+  };
 
   function showCard(index) {
     if (index < 0 || index >= drill.cards.length) return;
@@ -661,12 +686,7 @@
     $("dyPrompt").textContent = `You are ${side}. What do you play?`;
     // The reason names the move — it is the answer, so it waits until they
     // have committed to one.
-    $("dyWhy").textContent =
-      card.verdict === "fix"
-        ? "The reviews say your usual move here costs you. Find the better one."
-        : card.verdict === "gap"
-          ? "You have played several different moves here. Play the one you have decided on."
-          : "Your own line. Play it without thinking about it.";
+    $("dyWhy").textContent = PROMPT[card.verdict] || "";
     $("dyFeedback").classList.add("hidden");
     $("dyFeedback").textContent = "";
     $("dyAltsWrap").classList.add("hidden");
@@ -675,7 +695,7 @@
     $("dyDrillProgress").textContent =
       `Card ${index + 1} of ${drill.cards.length}`;
     $("dyLineSan").textContent = formatLine(card.line_san);
-    $("dyTurn").textContent = `${side} to move · move ${Math.floor(card.ply / 2) + 1}`;
+    $("dyTurn").textContent = `${side} to move · move ${card.fen.split(" ")[5]}`;
     drawBoard(card, { interactive: true, shapes: [] });
   }
 
@@ -687,16 +707,6 @@
       else out.push(san);
     });
     return out.join(" ");
-  }
-
-  function legalDests(chess) {
-    const dests = new Map();
-    chess.moves({ verbose: true }).forEach((move) => {
-      const targets = dests.get(move.from) || [];
-      targets.push(move.to);
-      dests.set(move.from, targets);
-    });
-    return dests;
   }
 
   function drawBoard(card, opts) {
@@ -716,7 +726,7 @@
       movable: {
         free: false,
         color: opts.interactive ? orientation : undefined,
-        dests: opts.interactive ? legalDests(chess) : new Map(),
+        dests: opts.interactive ? dests(chess) : new Map(),
         events: { after: onDrillMove },
       },
     };
@@ -724,33 +734,37 @@
     else drill.cg = Chessground(el, config);
   }
 
+  /** The move with its promotion piece, or null when the choice was cancelled. */
+  async function completeMove(board, fen, from, to, orientation) {
+    const chess = new Chess(fen);
+    if (!isPromotion(chess, from, to)) return from + to;
+    const piece = await choosePromotion(board, {
+      color: chess.turn() === "w" ? "white" : "black", square: to, orientation,
+    });
+    return piece ? from + to + piece : null;
+  }
+
   async function onDrillMove(from, to) {
     const card = drill.current;
     if (!card) return;
-    // Openings never promote inside the first sixteen plies, but a queen is the
-    // right default if one ever does — the expected move carries its own suffix.
-    const played = from + to + (card.expected_uci.length > 4 ? card.expected_uci[4] : "");
-    const correct = played === card.expected_uci
-      || from + to === card.expected_uci.slice(0, 4);
+    const played = await completeMove($("dyBoard"), card.fen, from, to, card.color);
+    if (!played) { drawBoard(card, { interactive: true, shapes: [] }); return; }
     const first = !drill.answered && !drill.revealed;
     drill.answered = true;
-    showResult(correct, played);
+    let correct = played === card.expected_uci;
     if (first) {
       try {
-        await api("/api/repertoire/attempt", {
-          method: "POST",
-          body: JSON.stringify({
-            card_id: card.card_id,
-            fen: card.fen,
-            expected_uci: card.expected_uci,
-            played_uci: from + to,
-            verdict: card.verdict,
-          }),
+        // More than one move can be right: the book may hold two for one position.
+        const result = await post("/api/repertoire/attempt", {
+          card_id: card.card_id, fen: card.fen, expected_uci: card.expected_uci,
+          played_uci: played, verdict: card.verdict,
         });
+        correct = result.correct;
       } catch (_) {
-        /* the answer still stands on screen; the log is best-effort */
+        /* the answer still stands on screen; only the record is lost */
       }
     }
+    if (drill.current === card) showResult(correct, played);
   }
 
   function showResult(correct, playedUci) {
@@ -760,7 +774,8 @@
     box.className = `dy-feedback ${correct ? "is-right" : "is-wrong"}`;
     const expected = escapeHtml(card.expected_san || card.expected_uci);
     if (correct) {
-      box.innerHTML = `<strong>${expected}</strong> — yes. ${escapeHtml(card.reason)}`;
+      const san = escapeHtml((playedUci && sanFor(card.fen, playedUci)) || card.expected_san);
+      box.innerHTML = `Yes, <strong>${san}</strong>. ${escapeHtml(card.reason)}`;
     } else {
       const played = escapeHtml(sanFor(card.fen, playedUci) || playedUci);
       box.innerHTML =
@@ -782,14 +797,7 @@
   }
 
   function sanFor(fen, uci) {
-    if (typeof Chess === "undefined" || !uci || uci.length < 4) return null;
-    const chess = new Chess();
-    if (!chess.load(fen)) return null;
-    const move = chess.move({
-      from: uci.slice(0, 2),
-      to: uci.slice(2, 4),
-      promotion: uci[4] || "q",
-    });
+    const move = play(new Chess(fen), uci);
     return move ? move.san : null;
   }
 
@@ -874,7 +882,7 @@
       return `<section class="dy-linecol">
         <h2>Your book as ${color}
           <small>${tree.decisions} decision${tree.decisions === 1 ? "" : "s"}
-          · ${tree.moves} moves · ${tree.max_ply} plies deep</small></h2>
+          · ${tree.moves} moves · <a href="/api/opening-book/export?color=${color}" download>Download PGN</a></small></h2>
         ${lines || '<p class="dy-lines-empty">No complete line yet.</p>'}
       </section>`;
     });
@@ -882,15 +890,14 @@
   }
 
   function bookLine(line) {
-    const moves = line.moves
-      .map((move, i) => {
-        const number = i % 2 === 0 ? `<span class="dy-ln-num">${i / 2 + 1}.</span>` : "";
-        const cls = move.role === "mine" ? "dy-ln-move is-keep" : "dy-ln-move";
-        return `${number}<span class="${cls}">${escapeHtml(move.san)}</span>`;
-      })
-      .join(" ");
+    // A study chapter may start anywhere, so the numbers come from the position.
+    const played = sanLine(new Chess(line.moves[0].fen), line.moves.map((m) => m.uci));
+    const moves = played.map((m, i) => {
+      const number = m.side === "w" || i === 0 ? `<span class="dy-ln-num">${m.label}</span>` : "";
+      return `${number}<span class="dy-ln-move${line.moves[i].role === "mine" ? " is-keep" : ""}">${escapeHtml(m.san)}</span>`;
+    }).join(" ");
     return `<article class="dy-linecard">
-      <header><h3>${line.plies} plies</h3></header>
+      <header><h3>${Math.ceil(line.plies / 2)} moves</h3></header>
       <p class="dy-ln">${moves}</p>
     </article>`;
   }
@@ -962,9 +969,9 @@
 
   const build = {
     color: "white",
+    base: START_FEN,   // where the path starts: a study chapter may begin anywhere
+    path: [],          // uci moves from there
     fen: START_FEN,
-    path: [],          // uci moves from the start, for the back button
-    sans: [],
     data: null,
     cg: null,
     expanded: false,
@@ -1027,14 +1034,10 @@
   function candidateRow(c) {
     const dots = SIGNAL_KEYS.map((k) => signalDot(k, c.signals[k])).join("");
     const lit = SIGNAL_KEYS.filter((k) => c.signals[k] === true).length;
-    const peer = c.peer_score == null
-      ? "—"
-      : `${Math.round(c.peer_score * 100)}%`;
-    const games = c.peer_games ? fmtCount(c.peer_games) : "—";
-    const mast = c.master_share ? `${(c.master_share * 100).toFixed(1)}%` : "—";
-    const evalCell = c.eval_cp == null
-      ? "—"
-      : `${c.eval_cp > 0 ? "+" : ""}${(c.eval_cp / 100).toFixed(2)}`;
+    // Share of games over the mover's score, once per database.
+    const cell = (share, score, games) => (games
+      ? `<span class="dy-cand-stat" title="${games.toLocaleString("en")} games">${percent(share)}<small>scores ${percent(score)}</small></span>`
+      : '<span class="dy-cand-stat">–</span>');
     const flags = [];
     if (c.in_repertoire) flags.push('<span class="dy-flag is-mine">in your book</span>');
     if (c.low_sample) flags.push('<span class="dy-flag">few games</span>');
@@ -1045,10 +1048,9 @@
       <button type="button" class="dy-cand-main" data-act="play" data-uci="${escapeHtml(c.uci)}">
         <span class="dy-cand-san">${escapeHtml(c.san)}</span>
         <span class="dy-cand-dots">${dots}</span>
-        <span class="dy-cand-stat" title="Share of master games">${mast}</span>
-        <span class="dy-cand-stat" title="Your rating band's score with this move">${peer}</span>
-        <span class="dy-cand-stat dy-cand-n" title="Games at your level">${games}</span>
-        <span class="dy-cand-stat dy-cand-eval" title="Engine evaluation">${evalCell}</span>
+        ${cell(c.master_share, c.master_score, c.master_games)}
+        ${cell(c.peer_share, c.peer_score, c.peer_games)}
+        <span class="dy-cand-stat dy-cand-eval">${c.eval_cp == null ? "–" : window.ChessMax.formatScore(c.eval_cp)}</span>
       </button>
       <div class="dy-cand-side">
         ${flags.join("")}
@@ -1059,15 +1061,16 @@
     </div>`;
   }
 
-  function fmtCount(n) {
-    if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
-    if (n >= 1000) return `${Math.round(n / 1000)}k`;
-    return String(n);
-  }
+  const percent = (share) => `${Math.round(share * 100)}%`;
+
+  const CAND_HEAD = `<div class="dy-cand-head" aria-hidden="true">
+    <span>Move</span><span></span><span>Masters</span><span>Your level</span><span>Engine</span>
+  </div>`;
 
   function renderBuild(data) {
     drawBuildBoard(data);
-    setText("dyBuildSan", build.sans.length ? prettyLine(build.sans) : "Start position");
+    setText("dyBuildSan", build.path.length ? sanText(sanLine(new Chess(build.base), build.path))
+      : build.base === START_FEN ? "Start position" : "Set-up position");
     setText(
       "dyBuildOpening",
       data.opening_name || (data.opening_eco ? data.opening_eco : "—"),
@@ -1102,7 +1105,7 @@
     const host = $("dyBuildCands");
     if (host) {
       host.innerHTML = shown.length
-        ? shown.map(candidateRow).join("")
+        ? CAND_HEAD + shown.map(candidateRow).join("")
         : `<p class="dy-lines-empty">No candidate data for this position.
              Any legal move on the board still works.</p>`;
     }
@@ -1122,12 +1125,6 @@
     );
   }
 
-  function prettyLine(sans) {
-    return sans
-      .map((san, i) => (i % 2 === 0 ? `${i / 2 + 1}. ${san}` : san))
-      .join(" ");
-  }
-
   function drawBuildBoard(data) {
     const el = $("dyBuildBoard");
     if (!el || typeof Chessground === "undefined" || typeof Chess === "undefined") return;
@@ -1144,37 +1141,41 @@
       movable: {
         free: false,
         color: chess.turn() === "w" ? "white" : "black",
-        dests: legalDests(chess),
+        dests: dests(chess),
         // The spec is explicit that an unlisted legal move must work
         // ("Something else…"), so the board is always live — the candidate
         // table ranks, it does not gate.
-        events: { after: (from, to) => void playBuildMove(from + to) },
+        events: {
+          after: async (from, to) => {
+            const uci = await completeMove(el, build.fen, from, to, build.color);
+            if (uci) void playBuildMove(uci);
+            else drawBuildBoard(data);
+          },
+        },
       },
     };
     if (build.cg) build.cg.set(config);
     else build.cg = Chessground(el, config);
   }
 
-  async function playBuildMove(uci) {
-    const chess = new Chess();
-    if (!chess.load(build.fen)) return;
-    const from = uci.slice(0, 2);
-    const to = uci.slice(2, 4);
-    const move = chess.move({ from, to, promotion: uci[4] || "q" });
-    if (!move) return;
-    build.path.push(move.from + move.to + (move.promotion || ""));
-    build.sans.push(move.san);
-    build.fen = chess.fen();
+  /** Show the position after `path`, played from `base`. */
+  function goBuild(base, path) {
+    const line = sanLine(new Chess(base), path);
+    build.base = base;
+    build.path = line.map((m) => m.uci);
+    build.fen = line.length ? line[line.length - 1].fen : base;
     build.expanded = false;
-    await loadBuild(true);
+    return loadBuild(true);
   }
+
+  const playBuildMove = (uci) => goBuild(build.base, [...build.path, uci]);
 
   async function addBuildMove(uci) {
     try {
       const cand = (build.data?.candidates || []).find((c) => c.uci === uci);
       await api("/api/opening-book/edges", {
         method: "POST",
-        body: JSON.stringify({
+        body: {
           color: build.color,
           fen: build.fen,
           uci,
@@ -1185,7 +1186,7 @@
           signals: cand ? cand.signals : null,
           opening_name: build.data?.opening_name || null,
           opening_eco: build.data?.opening_eco || null,
-        }),
+        },
       });
       await loadBuild(true);
     } catch (err) {
@@ -1197,7 +1198,7 @@
     try {
       await api("/api/opening-book/edges/delete", {
         method: "POST",
-        body: JSON.stringify({ color: build.color, fen: build.fen, uci }),
+        body: { color: build.color, fen: build.fen, uci },
       });
       await loadBuild(true);
     } catch (err) {
@@ -1206,25 +1207,10 @@
   }
 
   function buildBack() {
-    if (!build.path.length) return;
-    build.path.pop();
-    build.sans.pop();
-    const chess = new Chess();
-    build.path.forEach((u) =>
-      chess.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] || "q" }),
-    );
-    build.fen = chess.fen();
-    build.expanded = false;
-    void loadBuild(true);
+    if (build.path.length) void goBuild(build.base, build.path.slice(0, -1));
   }
 
-  function buildReset() {
-    build.path = [];
-    build.sans = [];
-    build.fen = START_FEN;
-    build.expanded = false;
-    void loadBuild(true);
-  }
+  const buildReset = () => void goBuild(START_FEN, []);
 
   // ── Build: prep suggestions from Insights ─────────────────────────────── //
   //
@@ -1267,7 +1253,7 @@
   }
 
   function prepRow(s) {
-    const line = s.line_san && s.line_san.length ? prettyLine(s.line_san) : "from move one";
+    const line = s.line_san && s.line_san.length ? sanText(sanLine(new Chess(), s.line_uci)) : "from move one";
     const done = s.in_book && s.first_gap_ply == null;
     return `<article class="dy-prepcard${done ? " is-done" : ""}">
       <header>
@@ -1277,7 +1263,7 @@
       </header>
       <p class="dy-prep-line">${escapeHtml(line)}</p>
       <p class="dy-prep-why">${escapeHtml(s.why || "")}</p>
-      <button type="button" class="dy-mini dy-mini--go" data-prep="${escapeHtml(s.fen)}"
+      <button type="button" class="dy-mini dy-mini--go" data-prep
               data-prep-color="${escapeHtml(s.color)}"
               data-prep-line="${escapeHtml((s.line_uci || []).join(" "))}">
         ${done ? "Review it" : "Prep this"}
@@ -1285,25 +1271,9 @@
     </article>`;
   }
 
-  async function openPrep(fen, color, lineUci) {
-    // Jump the builder straight to the position the games actually reach.
+  function setBuildColor(color) {
     build.color = color === "black" ? "black" : "white";
-    const select = $("dyBuildColor");
-    if (select) select.value = build.color;
-    build.path = lineUci ? lineUci.split(" ").filter(Boolean) : [];
-    build.fen = fen;
-    build.sans = [];
-    try {
-      const chess = new Chess();
-      build.path.forEach((u) => {
-        const mv = chess.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] || "q" });
-        if (mv) build.sans.push(mv.san);
-      });
-    } catch (_) {
-      build.sans = [];
-    }
-    build.expanded = false;
-    await loadBuild(true);
+    $("dyBuildColor").value = build.color;
   }
 
   // ── Build: PGN import ─────────────────────────────────────────────────── //
@@ -1320,7 +1290,7 @@
     try {
       const report = await api("/api/opening-book/import", {
         method: "POST",
-        body: JSON.stringify({ color: build.color, pgn }),
+        body: { color: build.color, pgn },
       });
       status.textContent = report.message || "Done.";
       // A paste with none of your own moves in it is a wrong-colour import and
@@ -1542,17 +1512,17 @@
     return `${head} — ${bits.join(" · ")}`;
   }
 
+  /** Where the branch starts and the moves from there to this circle. */
   function treePathTo(key) {
     const byKey = new Map(((tree.data && tree.data.nodes) || []).map((n) => [n.key, n]));
-    const uci = [];
-    const san = [];
+    const path = [];
     let node = byKey.get(key);
     // Bounded by the node count: a malformed parent chain must not spin here.
-    for (let guard = 0; node && node.parent && guard < 200; guard += 1) {
-      if (node.uci) { uci.unshift(node.uci); san.unshift(node.san); }
+    for (let left = byKey.size; node && node.parent && byKey.has(node.parent) && left > 0; left -= 1) {
+      path.unshift(node.uci);
       node = byKey.get(node.parent);
     }
-    return { uci, san };
+    return { base: node.fen, path };
   }
 
   function wireTree() {
@@ -1573,19 +1543,10 @@
       svg.addEventListener("click", (event) => {
         const g = event.target.closest("g[data-key]");
         if (!g) return;
-        build.color = tree.color;
-        const select = $("dyBuildColor");
-        if (select) select.value = build.color;
-        build.fen = g.dataset.fen;
-        // Walk the parent chain so the builder shows how this position was
-        // reached. Without it a node six plies deep opens correctly but is
-        // labelled "Start position", which reads as a bug.
-        const { uci, san } = treePathTo(g.dataset.key);
-        build.path = uci;
-        build.sans = san;
-        build.expanded = false;
+        setBuildColor(tree.color);
+        const { base, path } = treePathTo(g.dataset.key);
+        void goBuild(base, path);
         setRepView("build");
-        void loadBuild(true);
       });
     }
     $("dyTreeColor")?.addEventListener("change", (event) => {
@@ -1629,7 +1590,8 @@
     $("dyPrepList")?.addEventListener("click", (event) => {
       const btn = event.target.closest("button[data-prep]");
       if (!btn) return;
-      void openPrep(btn.dataset.prep, btn.dataset.prepColor, btn.dataset.prepLine);
+      setBuildColor(btn.dataset.prepColor);
+      void goBuild(START_FEN, btn.dataset.prepLine.split(" ").filter(Boolean));
     });
     $("dyPrepToggle")?.addEventListener("click", () => {
       const list = $("dyPrepList");
@@ -1663,7 +1625,8 @@
     $("dyRepRefresh").addEventListener("click", () => void loadDrill(true));
     $("dyShow").addEventListener("click", revealAnswer);
     $("dyNextCard").addEventListener("click", nextCard);
-    $("dyRepEmptyCta").addEventListener("click", () => navigate("/game-review"));
+    $("dyRepEmptyBuild").addEventListener("click", () => setRepView("build"));
+    $("dyPlan").addEventListener("change", () => void onPlanChange());
     document.querySelectorAll("#daily-repertoire [data-rep]").forEach((btn) => {
       btn.addEventListener("click", () => setRepView(btn.dataset.rep));
     });
@@ -1689,7 +1652,7 @@
     });
   }
 
-  async function activate(path) {
+  async function activate(path, query) {
     state.view = path === "/daily/repertoire" ? "repertoire" : "home";
     $("daily-home").classList.toggle("hidden", state.view !== "home");
     $("daily-repertoire").classList.toggle("hidden", state.view !== "repertoire");
@@ -1702,6 +1665,7 @@
           await refreshCalendar();
         }
       } else {
+        if (query && query.get("view")) setRepView(query.get("view"));
         await loadDrill(false);
         // Chessground measures on insert and the root was hidden until now.
         window.dispatchEvent(new Event("resize"));
@@ -1712,7 +1676,7 @@
     renderHud();
   }
 
-  window.__dailySetActive = function (isActive, path) {
+  window.__dailySetActive = function (isActive, path, query) {
     wire();
     state.active = !!isActive;
     state.path = path || state.path;
@@ -1720,7 +1684,7 @@
       renderHud();
       return;
     }
-    void activate(state.path);
+    void activate(state.path, query);
   };
 
   // The HUD has to come back after a reload even when the player lands on
@@ -1729,17 +1693,12 @@
     wire();
     try {
       await loadToday();
-      if (clock.phase) clock.running = true;
+      if (clock.phase) clock.running = !wasPaused();
     } catch (_) {
-      /* not signed in yet — `chessmax:authenticated` retries */
+      /* the check-in page asks again */
     }
     renderHud();
   }
 
-  document.addEventListener("chessmax:authenticated", () => void restore());
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => void restore());
-  } else {
-    void restore();
-  }
+  void restore();
 })();

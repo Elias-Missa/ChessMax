@@ -11,7 +11,9 @@ Times are stored as UTC ISO strings so they sort as text.
 
 from __future__ import annotations
 
+import html
 import logging
+import re
 import sqlite3
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
@@ -359,6 +361,45 @@ def _game_of(connection: sqlite3.Connection, card: sqlite3.Row) -> dict[str, Any
         "game_move_san": board.san(move) if move in board.legal_moves else move.uci(),
         "game_url": row["game_url"],
     }
+
+
+def _board_html(board: chess.Board) -> str:
+    """The position as a plain table, so a flashcard needs no pictures or add-ons."""
+
+    rows = []
+    ranks = range(7, -1, -1) if board.turn == chess.WHITE else range(8)
+    files = range(8) if board.turn == chess.WHITE else range(7, -1, -1)
+    for rank in ranks:
+        cells = "".join(
+            f'<td style="width:36px;height:36px;padding:0;color:#111;background:'
+            f'{"#eeeed2" if (rank + file) % 2 else "#8fae6b"}">'
+            f'{piece.unicode_symbol() if (piece := board.piece_at(chess.square(file, rank))) else ""}</td>'
+            for file in files
+        )
+        rows.append(f"<tr>{cells}</tr>")
+    return (
+        '<table style="border-collapse:collapse;margin:auto;font-size:30px;line-height:1;'
+        f'text-align:center">{"".join(rows)}</table>'
+    )
+
+
+def anki_text(connection: sqlite3.Connection, user_id: int) -> str:
+    """The queue in Anki's text format: a stable id, the position, the answer."""
+
+    out = ["#separator:tab", "#html:true", "#guid column:1", "#deck:ChessMax"]
+    for card in connection.execute(
+        "SELECT * FROM practice_cards WHERE user_id = ? AND retired = 0 ORDER BY id", (user_id,)
+    ):
+        board = chess.Board(card["fen"])
+        side = "White" if board.turn == chess.WHITE else "Black"
+        front = f"{_board_html(board)}<p>{side} to move. {html.escape(card['title'] or '')}</p>"
+        line = [chess.Move.from_uci(uci) for uci in str(card["line"]).split()]
+        back = f"<b>{html.escape(board.variation_san(line))}</b>"
+        if card["note"]:
+            back += f"<p>{html.escape(card['note'])}</p>"
+        fields = (f"chessmax-{card['kind']}-{card['ref']}", front, back)
+        out.append("\t".join(re.sub(r"\s+", " ", field) for field in fields))
+    return "\n".join(out) + "\n"
 
 
 def _line_san(fen: str, line: Sequence[str]) -> list[str]:

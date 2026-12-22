@@ -42,6 +42,7 @@ function queueView(name, kinds, { tagline, about, empty }) {
       </div>
       <button type="button" class="btn-secondary btn-wide hidden" data-el="early">Practise ahead</button>
     </div>
+    <p class="hint"><a href="/api/practice/export" download>Download all cards for Anki</a></p>
     <div data-el="extra"></div>`;
   const ui = Object.fromEntries(
     Array.from(root.querySelectorAll("[data-el]"), (node) => [node.dataset.el, node]),

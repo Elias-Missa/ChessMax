@@ -26,7 +26,7 @@ import sqlite3
 from typing import Any
 
 import chess
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from core.opening_book import OpeningBookConstants
@@ -104,6 +104,20 @@ def build_openings_router(app: FastAPI) -> APIRouter:
     ) -> dict[str, Any]:
         return openings_build.load_tree(
             connection, int(user["id"]), color=_color(color)
+        )
+
+    @router.get("/export")
+    def export(
+        color: str = Query(default="white"),
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> Response:
+        resolved = _color(color)
+        tree = openings_build.load_tree(connection, int(user["id"]), color=resolved)
+        return Response(
+            openings_build.book_pgn(tree),
+            media_type="application/x-chess-pgn",
+            headers={"Content-Disposition": f'attachment; filename="repertoire-{resolved}.pgn"'},
         )
 
     @router.get("/graph")

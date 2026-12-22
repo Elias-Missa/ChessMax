@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 import uvicorn  # noqa: E402
 
 from pipeline.seed_demo import DEMO_POSITIONS, DemoPosition, seed_demo_positions  # noqa: E402
-from server import db  # noqa: E402
+from server import db, opening_cache  # noqa: E402
 from server.main import create_app  # noqa: E402
 
 POSITIONS = (
@@ -47,6 +47,13 @@ def chesscom(url: str, _agent: str) -> dict:
     return {"games": games.get("/".join(url.split("/")[-2:]), [])}
 
 
+def explorer(url: str, _agent: str) -> dict:
+    """Lichess's opening statistics, the same few moves everywhere."""
+
+    rows = (("e2e4", "e4", 500, 300, 400), ("d2d4", "d4", 400, 300, 300), ("g1f3", "Nf3", 90, 60, 50))
+    return {"moves": [dict(zip(("uci", "san", "white", "draws", "black"), r, strict=True)) for r in rows]}
+
+
 def main() -> None:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
     with tempfile.TemporaryDirectory() as folder:
@@ -55,6 +62,7 @@ def main() -> None:
         connection = db.connect(database)
         seed_demo_positions(connection, POSITIONS)
         connection.close()
+        opening_cache.FETCH_JSON = explorer
         app.state.fetch_json = chesscom
         app.state.fetch_text = lambda *_args, **_kwargs: ""  # a Lichess account without games
         uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

@@ -70,6 +70,8 @@ window.__volShow = (name, query) => {
     showWhy();
   } else if (query?.get("game")) {
     void openStored(query.get("game"), Number(query.get("ply")) || 0);
+  } else if (query?.has("example")) {
+    void openSample();
   } else if (game && changed) {
     setBoardMode("review");
     select(index);

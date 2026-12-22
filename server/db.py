@@ -572,6 +572,8 @@ CREATE TABLE IF NOT EXISTS daily_sessions (
     phases_done    INTEGER NOT NULL DEFAULT 0,
     seconds_total  INTEGER NOT NULL DEFAULT 0,
     active_phase   TEXT,                       -- whose clock is running
+    plan           TEXT,                       -- JSON phase keys; NULL is all of them
+    phases_total   INTEGER NOT NULL DEFAULT 5, -- how many of them that day had
     started_at     TIMESTAMP,
     completed_at   TIMESTAMP,
     created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

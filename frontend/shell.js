@@ -11,7 +11,7 @@ const CHART = `${VENDOR}/chart.umd.min.js`;
 const APPS = {
   home: {
     root: "home-root", open: true,
-    scripts: ["/static/home/opera.js", "/static/home/app.js"],
+    scripts: [...BOARD, "/static/home/opera.js", "/static/home/app.js"], modules: ["/static/home/try.js"],
     show: () => window.__homeSetActive(true), hide: () => window.__homeSetActive(false),
   },
   today: { root: "today-root", modules: ["/static/today/app.js"], show: () => window.__todayShow() },
@@ -46,7 +46,7 @@ const APPS = {
   },
   daily: {
     root: "daily-root", scripts: [...BOARD, "/static/daily/app.js"],
-    show: (route) => window.__dailySetActive(true, route.path),
+    show: (route, query) => window.__dailySetActive(true, route.path, query),
     hide: () => window.__dailySetActive(false),
   },
   elo: {

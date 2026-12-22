@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from server import practice
@@ -76,6 +76,20 @@ def build_practice_router(app: FastAPI) -> APIRouter:
             "card": practice.card_payload(card),
             "summary": practice.summary(connection, user_id),
         }
+
+    @router.get("/practice/export")
+    def get_export(
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> Response:
+        """Every card as a text file Anki imports."""
+
+        _sync(connection, int(user["id"]))
+        return Response(
+            practice.anki_text(connection, int(user["id"])),
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="chessmax-anki.txt"'},
+        )
 
     @router.post("/practice/{card_id}/attempt")
     def post_attempt(

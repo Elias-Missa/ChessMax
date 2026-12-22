@@ -270,13 +270,33 @@
             <span>Volatility</span><i></i><span>Findability 0–100</span><i></i>
             <span>Maia-3 conditioned on your rating</span><i></i><span>Win %, never centipawns</span><i></i>
             <span>4.29M puzzles indexed</span><i></i><span>Leaks priced in rating points</span><i></i>
-            <span>Stockfish depth 20 · MultiPV 6</span><i></i><span>Free and open</span><i></i>
+            <span>Stockfish depth 18 · six lines</span><i></i><span>Free and open</span><i></i>
             <span>Volatility</span><i></i><span>Findability 0–100</span><i></i>
             <span>Maia-3 conditioned on your rating</span><i></i><span>Win %, never centipawns</span><i></i>
             <span>4.29M puzzles indexed</span><i></i><span>Leaks priced in rating points</span><i></i>
-            <span>Stockfish depth 20 · MultiPV 6</span><i></i><span>Free and open</span><i></i>
+            <span>Stockfish depth 18 · six lines</span><i></i><span>Free and open</span><i></i>
           </div>
         </div>
+
+        <!-- ── One puzzle, playable without an account ─────────────────── -->
+        <section class="hm-section hm-try" aria-labelledby="hmTryTitle">
+          <div class="hm-try-board" id="hmTryBoard"></div>
+          <div class="hm-try-copy">
+            <h2 class="hm-section-title" id="hmTryTitle">Your move</h2>
+            <p>Morphy’s game from the panel above, two moves before the end. Can you find what he found?</p>
+            <p class="hm-try-status" id="hmTryStatus" role="status"></p>
+            <form class="hm-try-form" id="hmTryForm">
+              <label for="hmTryMove">Or type a move</label>
+              <input id="hmTryMove" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Nf3" />
+              <button type="submit" class="hm-btn hm-btn--ghost hm-btn--sm">Play</button>
+              <button type="button" class="hm-btn hm-btn--ghost hm-btn--sm" id="hmTryRestart">Start over</button>
+            </form>
+            <p class="hm-cta hidden" id="hmTryMore">
+              <a class="hm-btn hm-btn--primary" href="/puzzles">More puzzles</a>
+              <a class="hm-btn hm-btn--ghost" href="/game-review?example=1">See this game reviewed</a>
+            </p>
+          </div>
+        </section>
 
         <!-- ── The tools ─────────────────────────────────────────────── -->
         <section class="hm-section">
@@ -2438,9 +2458,7 @@
           <div class="dy-hero-main">
             <span class="dy-eyebrow" id="dyDate">—</span>
             <h1 class="dy-title">Daily check-in</h1>
-            <p class="dy-sub" id="dySub">
-              Five phases, five minutes each. Stay as long as you like.
-            </p>
+            <p class="dy-sub" id="dySub"></p>
             <div class="dy-hero-actions">
               <button type="button" class="dy-primary" id="dyPrimary">Start check-in</button>
               <span class="dy-hero-note" id="dyHeroNote"></span>
@@ -2455,7 +2473,7 @@
               </svg>
               <div class="dy-ring-label">
                 <strong id="dyRingDone">0</strong>
-                <span>of 5 done</span>
+                <span id="dyRingTotal">of 5 done</span>
               </div>
             </div>
             <dl class="dy-streaks">
@@ -2463,10 +2481,30 @@
               <div><dt>Best</dt><dd id="dyBest">0</dd></div>
               <div><dt>Days</dt><dd id="dyTotalDays">0</dd></div>
             </dl>
+            <p class="dy-free" id="dyFree"></p>
           </div>
         </header>
 
         <ol class="dy-phases" id="dyPhases" aria-label="Today's phases"></ol>
+
+        <details class="dy-plan">
+          <summary>Choose your phases and length</summary>
+          <form id="dyPlan">
+            <fieldset>
+              <legend>Phases</legend>
+              <div id="dyPlanPhases" class="dy-plan-options"></div>
+            </fieldset>
+            <fieldset>
+              <legend>Length</legend>
+              <div class="dy-plan-options">
+                <label><input type="radio" name="minutes" value="10" /> 10 minutes</label>
+                <label><input type="radio" name="minutes" value="25" /> 25 minutes</label>
+                <label><input type="radio" name="minutes" value="45" /> 45 minutes</label>
+              </div>
+            </fieldset>
+            <p>Applies to today and every day after it. <span id="dyPlanNote" role="status"></span></p>
+          </form>
+        </details>
 
         <section class="dy-calendar-card">
           <header class="dy-cal-head">
@@ -2482,9 +2520,10 @@
           <footer class="dy-cal-foot">
             <p class="dy-cal-detail" id="dyCalDetail">Pick a day to see what you did.</p>
             <span class="dy-cal-legend">
-              <i class="dy-key dy-key--full"></i> all five
-              <i class="dy-key dy-key--part"></i> partial
+              <i class="dy-key dy-key--full"></i> all
+              <i class="dy-key dy-key--part"></i> some
               <i class="dy-key dy-key--none"></i> nothing
+              <i class="dy-key dy-key--free"></i> free day
             </span>
           </footer>
         </section>
@@ -2527,7 +2566,10 @@
                 Review a few of your games and your own openings will build
                 themselves from them.
               </p>
-              <button type="button" class="dy-primary" id="dyRepEmptyCta">Go to Game Review</button>
+              <p class="dy-empty-actions">
+                <a class="dy-primary" href="/profile">Import my games</a>
+                <button type="button" class="dy-ghost" id="dyRepEmptyBuild">Build one by hand</button>
+              </p>
             </div>
 
             <div id="dyRepContent">

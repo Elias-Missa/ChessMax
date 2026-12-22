@@ -42,7 +42,7 @@ from typing import Any, Mapping, Sequence
 
 import chess
 
-from core.opening_signals import MoveSignals, row_games
+from core.opening_signals import MoveSignals, row_games, row_score
 
 _CONSTANTS_PATH = Path(__file__).resolve().parent / "constants" / "opening_book.json"
 
@@ -92,6 +92,7 @@ class Candidate:
     # Masters corpus
     master_games: int = 0
     master_share: float = 0.0
+    master_score: float | None = None
 
     # Peer corpus (the user's own rating band)
     peer_games: int = 0
@@ -121,6 +122,7 @@ class Candidate:
             "san": self.san,
             "master_games": self.master_games,
             "master_share": round(self.master_share, 4),
+            "master_score": None if self.master_score is None else round(self.master_score, 4),
             "peer_games": self.peer_games,
             "peer_score": None if self.peer_score is None else round(self.peer_score, 4),
             "peer_wins": self.peer_wins,
@@ -248,6 +250,7 @@ def build_candidates(
                 san=board.san(move),
                 master_games=m_games,
                 master_share=(m_games / master_total) if master_total else 0.0,
+                master_score=row_score(m_row, for_white=for_white),
                 peer_games=p_games,
                 peer_score=shrunk_score(
                     p_wins, p_draws, p_losses, prior_games=constants.peer_prior_games
@@ -260,7 +263,8 @@ def build_candidates(
                 eval_cp=eval_cp,
                 loss_cp=loss_cp,
                 signals=(signals or {}).get(uci, MoveSignals()),
-                low_sample=max(m_games, p_games) < constants.min_candidate_games,
+                low_sample=bool(master_total or peer_total)
+                and max(m_games, p_games) < constants.min_candidate_games,
                 in_repertoire=uci in set(repertoire_ucis),
             )
         )
@@ -289,6 +293,7 @@ def rank_candidates(
     best_loss = min(losses, default=None)
     unlisted = engine_quality(max(losses, default=None), scale_cp=constants.engine_loss_scale_cp)
 
+    counted = any(c.master_games or c.peer_games for c in candidates)
     for c in candidates:
         quality = engine_quality(c.loss_cp, scale_cp=constants.engine_loss_scale_cp)
         score = (
@@ -302,8 +307,10 @@ def rank_candidates(
         # engine's best is a find, not an obscurity. `best_loss == 0` identifies
         # the engine's own top line among the candidates we scored.
         share = max(c.master_share, c.peer_share)
+        # Without opening statistics nothing is known to be rare.
         c.obscure = bool(
-            share < constants.obscure_min_share
+            counted
+            and share < constants.obscure_min_share
             and not c.in_repertoire
             and not (
                 c.loss_cp is not None

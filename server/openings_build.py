@@ -38,6 +38,7 @@ import sqlite3
 from typing import Any, Callable, Mapping, Sequence
 
 import chess
+import chess.pgn
 
 from core.opening_book import (
     OpeningBookConstants,
@@ -46,7 +47,7 @@ from core.opening_book import (
 )
 from core.opening_signals import row_games, signals_for_position
 from core.repertoire import BLACK, WHITE, canonical_fen, position_key
-from pipeline.lichess_explorer import rating_band
+from pipeline.lichess_explorer import LICHESS, MASTERS, rating_band
 from server import opening_cache
 
 COLORS: tuple[str, ...] = (WHITE, BLACK)
@@ -98,7 +99,7 @@ def gather_evidence(
     constants = constants or OpeningBookConstants.load()
     board = chess.Board(fen)
 
-    explorer = opening_cache.lookup_both(
+    explorer = opening_cache.begin(  # answers while the engine thinks
         connection,
         fen,
         ratings=list(rating_band(user_rating(connection, user_id))),
@@ -128,13 +129,17 @@ def gather_evidence(
         except Exception:  # noqa: BLE001 — same contract as the engine above
             maia_top, maia_source = None, "unavailable"
 
+    answers = explorer()
+    masters, masters_source = answers[MASTERS]
+    peers, peers_source = answers[LICHESS]
     return {
-        "masters": explorer["masters"],
-        "peers": explorer["peers"],
+        "masters": masters,
+        "peers": peers,
         "engine_top": engine_top,
         "maia_top": maia_top,
         "sources": {
-            **explorer["sources"],
+            "masters": masters_source,
+            "peers": peers_source,
             "engine": engine_source,
             "maia": maia_source,
             "maia_rating": constants.maia_rating,
@@ -547,6 +552,43 @@ def build_lines(
         walk(str(root["fen"]), [], frozenset())
     lines.sort(key=lambda line: (-line["plies"], line["key"]))
     return lines
+
+
+def book_pgn(tree: Mapping[str, Any]) -> str:
+    """The book as PGN: one game per starting position, choices as variations.
+
+    What :mod:`server.opening_import` reads back, and what every study tool
+    accepts. A position reached a second time is not written out again.
+    """
+
+    by_key: dict[str, list[Mapping[str, Any]]] = {}
+    for edge in tree["edges"]:
+        by_key.setdefault(position_key(edge["fen"]), []).append(edge)
+
+    def add(node: chess.pgn.GameNode, seen: set[str]) -> None:
+        key = position_key(node.board().fen())
+        if key in seen:
+            if key in by_key:
+                node.comment = " ".join(filter(None, (node.comment, "Transposes to a line above.")))
+            return
+        seen.add(key)
+        for edge in by_key.get(key, []):
+            child = node.add_variation(
+                chess.Move.from_uci(edge["uci"]), comment=str(edge["note"] or "")
+            )
+            add(child, seen)
+
+    games = []
+    for root in build_graph(tree["nodes"], tree["edges"])["nodes"]:
+        if root["parent"] is not None:
+            continue
+        game = chess.pgn.Game()
+        game.headers["Event"] = f"My repertoire as {str(tree['color']).title()}"
+        if root["key"] != position_key(chess.STARTING_FEN):
+            game.setup(root["fen"])
+        add(game, set())
+        games.append(str(game))
+    return "\n\n".join(games) + "\n" if games else ""
 
 
 # --------------------------------------------------------------------------- #

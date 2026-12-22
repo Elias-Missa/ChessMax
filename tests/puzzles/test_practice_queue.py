@@ -270,3 +270,13 @@ def test_restart_closes_unfinished_jobs(connection) -> None:
     row = connection.execute("SELECT status, detail FROM insight_runs").fetchone()
     assert row["status"] == "error" and "restarted" in row["detail"]
     assert practice.summary(connection, 1)["total"] == 0
+
+
+def test_cards_export_for_anki(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    flag(client, title="A <b>title</b>\twith a tab", note="because")
+    header, card = (lines := client.get("/api/practice/export").text.splitlines())[:4], lines[4:]
+    assert header[0] == "#separator:tab" and len(card) == 1
+    key, front, back = card[0].split("\t")
+    assert key.startswith("chessmax-review-") and front.count("<td") == 64
+    assert "&lt;b&gt;title" in front and "because" in back and "<b>" in back

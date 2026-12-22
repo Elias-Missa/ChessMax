@@ -198,6 +198,12 @@ def _unknown_dates(connection: sqlite3.Connection) -> None:
     )
 
 
+def _daily_plan(connection: sqlite3.Connection) -> None:
+    add_columns(connection, "daily_sessions", (
+        ("plan", "TEXT"), ("phases_total", "INTEGER NOT NULL DEFAULT 5"),
+    ))
+
+
 #: A game reviewed quickly and then in full has two rows in ``reviews``. Anything
 #: that adds games up reads this view, which keeps the deeper one.
 BEST_REVIEWS_VIEW = """
@@ -227,6 +233,7 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (12, "saved study plans", _saved_study_plans),
     (13, "puzzle hints", _puzzle_hints),
     (14, "unknown game dates", _unknown_dates),
+    (15, "chosen daily phases", _daily_plan),
 )
 
 

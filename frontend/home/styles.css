@@ -1117,6 +1117,24 @@
   will-change: transform;
 }
 
+/* ── The playable puzzle ────────────────────────────────────────────── */
+
+.hm-try { align-items: center; display: grid; gap: 2rem; grid-template-columns: minmax(0, 26rem) minmax(0, 1fr); }
+.hm-try-board { aspect-ratio: 1; border-radius: 10px; position: relative; width: 100%; }
+.hm-try-status { color: var(--accent); font-weight: 600; min-height: 3em; }
+#hmTryMore.hidden { display: none; }
+.hm-try-form { align-items: center; display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.hm-try-form input {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  padding: 0.5rem 0.7rem;
+  width: 6rem;
+}
+@media (max-width: 760px) { .hm-try { grid-template-columns: minmax(0, 1fr); } }
+
 /* ── Section headings ───────────────────────────────────────────────── */
 
 .hm-section { margin-top: clamp(3.5rem, 9vh, 6rem); }

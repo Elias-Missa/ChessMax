@@ -29,6 +29,20 @@ def load_settings(user: sqlite3.Row) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def save_settings(
+    connection: sqlite3.Connection, user: sqlite3.Row, changes: dict[str, Any]
+) -> sqlite3.Row:
+    """Merge ``changes`` into the stored settings and return the fresh user row."""
+
+    merged = {**load_settings(user), **changes}
+    text = json.dumps({k: v for k, v in merged.items() if v is not None})
+    if len(text) > MAX_SETTINGS_BYTES:
+        raise HTTPException(status_code=422, detail="Too many settings.")
+    connection.execute("UPDATE users SET settings = ? WHERE id = ?", (text, user["id"]))
+    connection.commit()
+    return connection.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+
+
 def _payload(user: sqlite3.Row) -> dict[str, Any]:
     return {
         "timezone": user["timezone"],
@@ -60,11 +74,7 @@ def build_profile_router() -> APIRouter:
                 "UPDATE users SET timezone = ? WHERE id = ?", (body.timezone, user["id"])
             )
         if body.settings is not None:
-            merged = {**load_settings(user), **body.settings}
-            text = json.dumps({k: v for k, v in merged.items() if v is not None})
-            if len(text) > MAX_SETTINGS_BYTES:
-                raise HTTPException(status_code=422, detail="Too many settings.")
-            connection.execute("UPDATE users SET settings = ? WHERE id = ?", (text, user["id"]))
+            save_settings(connection, user, body.settings)
         connection.commit()
         return _payload(
             connection.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
@@ -73,4 +83,4 @@ def build_profile_router() -> APIRouter:
     return router
 
 
-__all__ = ["build_profile_router", "load_settings"]
+__all__ = ["build_profile_router", "load_settings", "save_settings"]

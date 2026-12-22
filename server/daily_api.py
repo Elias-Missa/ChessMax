@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from server import daily
 from server.deps import current_user, get_connection
+from server.profile_api import load_settings, save_settings
 
 
 class DayRequest(BaseModel):
@@ -34,6 +35,11 @@ class FinishRequest(HeartbeatRequest):
     status: Literal["done", "skipped"] = "done"
 
 
+class PlanRequest(DayRequest):
+    phases: list[str] = Field(min_length=1, max_length=20)
+    minutes: int = daily.DEFAULT_LENGTH
+
+
 def build_daily_router(app: FastAPI) -> APIRouter:  # noqa: ARG001 — parity
     router = APIRouter(prefix="/api/daily")
 
@@ -41,13 +47,16 @@ def build_daily_router(app: FastAPI) -> APIRouter:  # noqa: ARG001 — parity
         connection: sqlite3.Connection, user: sqlite3.Row, day: str | None
     ) -> tuple[sqlite3.Row, str]:
         resolved = daily.normalize_day(day)
-        return daily.get_or_create_session(connection, int(user["id"]), resolved), resolved
+        plan = load_settings(user).get("daily")
+        return daily.get_or_create_session(connection, int(user["id"]), resolved, plan), resolved
 
     def _state(
         connection: sqlite3.Connection, user: sqlite3.Row, session: sqlite3.Row, day: str
     ) -> dict[str, Any]:
         payload = daily.session_payload(connection, session)
         payload["streak"] = daily.streaks(connection, int(user["id"]), day)
+        payload["minutes"] = daily.clean_plan(load_settings(user).get("daily"))[1]
+        payload["all_phases"] = [{"key": p.key, "title": p.title} for p in daily.PHASES]
         return payload
 
     @router.get("/today")
@@ -57,6 +66,20 @@ def build_daily_router(app: FastAPI) -> APIRouter:  # noqa: ARG001 — parity
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, Any]:
         session, resolved = _session(connection, user, day)
+        return _state(connection, user, session, resolved)
+
+    @router.put("/plan")
+    def put_plan(
+        request: PlanRequest,
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> dict[str, Any]:
+        """Choose the phases and the length, for today and from now on."""
+
+        keys, minutes = daily.clean_plan(request.model_dump(include={"phases", "minutes"}))
+        user = save_settings(connection, user, {"daily": {"phases": keys, "minutes": minutes}})
+        session, resolved = _session(connection, user, request.day)
+        daily.set_plan(connection, int(session["id"]), keys, minutes)
         return _state(connection, user, session, resolved)
 
     @router.post("/phase/{phase}/start")
@@ -103,13 +126,16 @@ def build_daily_router(app: FastAPI) -> APIRouter:  # noqa: ARG001 — parity
     ) -> dict[str, Any]:
         _require_phase(phase)
         session, resolved = _session(connection, user, request.day)
-        daily.finish_phase(
-            connection,
-            int(session["id"]),
-            phase,
-            status=request.status,
-            seconds=request.seconds,
-        )
+        try:
+            daily.finish_phase(
+                connection,
+                int(session["id"]),
+                phase,
+                status=request.status,
+                seconds=request.seconds,
+            )
+        except daily.TooSoon as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         return _state(connection, user, session, resolved)
 
     @router.post("/phase/{phase}/reopen")
