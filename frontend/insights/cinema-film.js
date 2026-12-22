@@ -437,6 +437,10 @@
   const panel = (id, chapter, html, opts) =>
     ({ id, chapter, html, width: 1, hasBoard: !!(opts && opts.hasBoard) });
 
+  /** A finding the report stands behind. Headlines may only claim these. */
+  const known = (id, kind) => ((pro().findings || []).find((x) =>
+    x.id === id && x.level !== "early" && (!kind || x.kind === kind)) || null);
+
   // 1 ── Title: a dense montage, not a name card.
   function pTitle(h, p, m, f) {
     const meta = F.meta || {};
@@ -450,14 +454,13 @@
     const rating = h.rating || {};
     const elo = h.elo_left_on_board || {};
     const leak = (p.leaks || [])[0];
-    const mq = p.move_quality || {};
 
     // Everything a player wants before they read a sentence, streaming in.
     const stats = [
       ["Record", `${rec.wins || 0}–${rec.draws || 0}–${rec.losses || 0}`, "win / draw / loss"],
       ["Score", isNum(rec.score_pct) ? `${Math.round(rec.score_pct * 100)}%` : "—", "of the points available"],
       ["Accuracy", isNum(acc.mean) ? `${acc.mean.toFixed(1)}%` : "—", acc.consistency ? String(acc.consistency) : "across every move"],
-      ["Performance", h.performance_rating ?? "—", "what this run was worth"],
+      ["Performance", h.performance_rating ?? "—", "the rating these results match"],
       ["Rating", isNum(rating.delta) ? `${rating.delta > 0 ? "+" : ""}${rating.delta}` : "—",
         isNum(rating.start) ? `${rating.start} → ${rating.end}` : "unrated window"],
       ["Blunders", err.blunders ?? "—", isNum(err.blunders_per_100) ? `${err.blunders_per_100.toFixed(1)} per 100 moves` : ""],
@@ -471,11 +474,11 @@
           <span>${esc(handle)}</span><span>${esc(handle)}</span><span>${esc(handle)}</span>
         </div>
         <div class="tt-main" data-par="0.05">
-          <p class="pnl-kicker" data-fx="kicker">${esc(src)} · last ${esc(meta.window_days || 30)} days · ${esc(meta.time_class || "blitz")}</p>
+          <p class="pnl-kicker" data-fx="kicker">${esc(src)} · last ${esc(meta.window_days || 30)} days · ${esc(meta.time_class === "all" ? "every time control" : meta.time_class || "")}</p>
           <h2 class="pnl-title tt-name" data-fx="title">${esc(handle)}</h2>
           <p class="pnl-sub" data-fx="sub">
             <b>${games}</b> games · <b>${(h.volume && h.volume.user_moves || 0).toLocaleString()}</b> of your moves
-            through the engine${mq.total_moves ? "" : ""}. Scroll — or let it run.
+            checked by the engine. Scroll, or let it run.
           </p>
         </div>
         <div class="tt-grid" data-par="-0.04">
@@ -486,7 +489,7 @@
               ${s ? `<span class="s">${esc(s)}</span>` : ""}
             </div>`).join("")}
         </div>
-        ${leak ? `<p class="tt-leak" data-fx="chip"><em>Biggest leak</em> ${esc(leak.title)} — costing about ${Number(leak.impact_win_pct_per_game).toFixed(1)} win% every game.</p>` : ""}
+        ${leak ? `<p class="tt-leak" data-fx="chip"><em>Biggest weak spot</em> ${esc(leak.title)}, costing about ${Number(leak.impact_win_pct_per_game).toFixed(1)} win% every game.</p>` : ""}
       </div>`);
   }
 
@@ -509,12 +512,12 @@
           <i class="l" data-fx="seg" style="flex-grow:${Math.max(l, 0.02)}">${r.losses || ""}</i>
         </div>
         <div class="tiles">
-          ${tile("Performance rating", h.performance_rating, "what this run was worth")}
+          ${tile("Performance rating", h.performance_rating, "the rating these results match")}
           ${tile("Expected score",
             isNum(exp.expected) && exp.n ? `${Math.round((exp.expected / exp.n) * 100)}%` : "—",
             exp.n ? `predicted by the rating gaps over ${exp.n} games` : "needs rated opponents")}
           ${tile("Vs expectation", isNum(exp.delta) ? exp.delta : "—",
-            exp.note ? String(exp.note) : "points against the model",
+            exp.note ? String(exp.note) : "points against what the ratings predict",
             isNum(exp.delta) ? (exp.delta >= 0 ? "is-good" : "is-bad") : "")}
         </div>
       </div>`);
@@ -564,8 +567,7 @@
     const blk = side("black");
     if (!wht || !blk || wht.n < 3 || blk.n < 3) return null;
     const gap = (wht.score - blk.score) * 100;
-    const big = Math.abs(gap) >= 12;
-    const strong = gap >= 0 ? "White" : "Black";
+    const weak = known("color:white", "leak") || known("color:black", "leak");
     const top = Math.max(wht.score, blk.score, 0.01);
     const col = (s, label, cls) => `
       <div class="col ${cls}">
@@ -576,12 +578,9 @@
       </div>`;
     return panel("colour", "White and Black", `
       <div class="pnl-inner">
-        ${head("Colour", big
-          ? `You are a different player as <em>${esc(strong)}</em>`
-          : "Both colours look the same",
-          big
-            ? `${Math.round(Math.abs(gap))} points of score separate your two colours — a repertoire problem on one side, not variance.`
-            : `${Math.round(Math.abs(gap))} points separate them. Whatever is costing you games, it is not the colour you get.`)}
+        ${head("Colour", weak ? `<em>${esc(weak.title)}</em>` : "White and Black, side by side",
+          weak ? esc(weak.detail)
+            : `${Math.round(Math.abs(gap))} points apart. With this many games, that can easily be chance.`)}
         <div class="cols">${col(wht, "White", "col--white")}${col(blk, "Black", "col--black")}</div>
         <p class="pnl-note">Score % — a win is 1, a draw is a half.</p>
       </div>`);
@@ -614,7 +613,7 @@
           ? `<em data-num="${mq.mean_accuracy}" data-suffix="%">0%</em> accuracy over ${mq.total_moves.toLocaleString()} moves`
           : `${mq.total_moves.toLocaleString()} moves measured`,
           isNum(err.moves_per_blunder)
-            ? `One blunder every ${Math.round(err.moves_per_blunder)} moves. The average hides where the loss actually happens.`
+            ? `One blunder every ${Math.round(err.moves_per_blunder)} moves.`
             : "")}
         <div class="pnl-split">
           <div class="gauges gauges--solo">
@@ -641,14 +640,15 @@
   function pPhases(p) {
     const phases = ((p.move_quality || {}).by_phase || []).filter((x) => x.moves > 0);
     if (phases.length < 2) return null;
-    const weakest = (p.move_quality || {}).weakest_phase;
+    const weak = phases.map((x) => known(`phase:${x.phase}`, "leak")).find(Boolean);
+    const weakest = weak ? weak.id.split(":")[1] : null;
     const maxLoss = Math.max(...phases.map((x) => x.delta_w_per_move), 0.01);
     return panel("phases", "Where it leaks", `
       <div class="pnl-inner">
         ${head("Phase by phase", weakest
           ? `Your <span class="bad">${esc(weakest)}</span> is where it goes`
           : "Phase by phase",
-          "Accuracy on the left, win% given away per move on the right. The phase that leaks is rarely the one that feels hardest.")}
+          "Accuracy on the left, win% given away per move below.")}
         <div class="gauges">
           ${phases.map((ph) => gaugeHtml(ph.accuracy, titleCase(ph.phase),
             `${ph.moves} moves · ${ph.delta_w_per_move.toFixed(1)} win%/move`,
@@ -684,8 +684,8 @@
     const gapPct = Math.round((wins[breakAt] - losses[breakAt]) * 100);
     return panel("spine", "Shape of a game", `
       <div class="pnl-inner">
-        ${head("Averaged over every game", `Your losses turn in the <em>${esc(phaseName)}</em>`,
-          `Two average games: the ones you won, the ones you lost. By this point they are already ${gapPct} win% apart, and they never converge again.`)}
+        ${head("Averaged over every game", `Wins and losses part in the <em>${esc(phaseName)}</em>`,
+          `Your average win and your average loss. By this point they are ${gapPct} win% apart.`)}
         ${chartHtml([
           { points: toPts(wins), area: true, areaColor: "rgba(68,214,44,.2)" },
           { points: toPts(losses), cls: "plot--cool" },
@@ -711,7 +711,7 @@
     return panel("shapes", "How you lose", `
       <div class="pnl-inner">
         ${head("How the losses look", `Most often: <span class="bad">${esc(top.label)}</span>`,
-          esc(top.caption || "Your losses are not one thing — but they are not evenly spread either."))}
+          esc(top.caption || ""))}
         <div class="rows">
           ${shapes.slice(0, 5).map((s, i) => rowHtml(
             esc(s.label), esc(s.caption || ""),
@@ -773,7 +773,7 @@
               markers: markIdx !== null ? [{ x: markIdx, y: curve[markIdx], label: "here", bad: true }] : [],
               axisLabels: [{ x: 0, label: "move 1" }, { x: curve.length - 1, label: "final move" }],
             }) : ""}
-            <p class="pnl-note">Your winning chances across that whole game. One of ${moments.length || 1} flagged — the rest are waiting at the end.</p>
+            <p class="pnl-note">Your winning chances across that whole game. The other positions are at the end.</p>
             <div class="ctaline">
               <button type="button" class="cine-btn cine-btn--go" data-fx="cta" data-act="review"
                       data-game="${esc(moment.game_id || "")}" data-ply="${esc(moment.ply || "")}">Open this game</button>
@@ -789,17 +789,18 @@
     const rows = (op.rows || []).filter((r) => r.n >= (op.min_games || 3) && isNum(r.score_pct));
     if (rows.length < 2) return null;
     const sorted = rows.slice().sort((a, b) => b.score_pct - a.score_pct);
-    const best = sorted[0];
-    const worst = sorted[sorted.length - 1];
+    const about = (kind) => sorted.map((r) => known(`opening:${r.color}:${r.opening}`, kind)).find(Boolean);
+    const good = about("strength");
+    const bad = about("leak");
     const show = [...sorted.slice(0, 3), ...sorted.slice(-3)].filter((r, i, arr) => arr.indexOf(r) === i).slice(0, 6);
     return panel("openings", "Openings", `
       <div class="pnl-inner">
-        ${head("The repertoire", `<em>${esc(shortOpening(best.opening, 22))}</em> works.<br><span class="bad">${esc(shortOpening(worst.opening, 22))}</span> does not.`,
-          `${Math.round(best.score_pct * 100)}% from ${best.n} games as ${best.color} against ${Math.round(worst.score_pct * 100)}% from ${worst.n} as ${worst.color}. Minimum ${op.min_games || 3} games.`)}
+        ${head("Your openings", good || bad ? esc((good || bad).title) : "What you play, and how it goes",
+          good || bad ? esc((bad || good).detail) : "No opening stands out from the rest of your games yet.")}
         <div class="rows">
           ${show.map((r) => rowHtml(
             `${esc(shortOpening(r.opening))} <span class="dim">as ${esc(r.color)}</span>`,
-            `${r.n} games${isNum(r.mean_accuracy) ? ` · ${Math.round(r.mean_accuracy)}% accuracy` : ""}${isNum(r.mean_deviation_ply) ? ` · out of book on move ${Math.ceil(r.mean_deviation_ply / 2)}` : ""}`,
+            `${r.n} games${isNum(r.mean_accuracy) ? ` · ${Math.round(r.mean_accuracy)}% accuracy` : ""}${isNum(r.mean_deviation_ply) ? ` · leaves theory on move ${Math.ceil(r.mean_deviation_ply / 2)}` : ""}`,
             `${Math.round(r.score_pct * 100)}%`, r.score_pct,
             r.score_pct >= 0.55 ? "is-good" : r.score_pct <= 0.4 ? "is-bad" : "",
           )).join("")}
@@ -813,23 +814,20 @@
     const buckets = (cm.buckets || []).filter((b) => b.moves > 0 && isNum(b.accuracy));
     if (buckets.length < 2) return null;
     const gap = cm.criticality_gap;
-    const bad = isNum(gap) && gap >= 8;
+    const f = known("critical");
+    const bad = !!f && f.kind === "leak";
     const colourFor = (k) => (k === "critical" && bad ? "var(--cine-bad)" : k === "tense" ? "var(--cine-warn)" : "var(--cine-accent)");
     return panel("critical", "Under pressure", `
       <div class="pnl-inner">
-        ${head("The moves that decide games", bad
-          ? `Your accuracy drops <span class="bad" data-num="${Math.round(gap)}">0</span> points when it matters`
-          : "You hold your level when the position sharpens",
-          bad
-            ? "Quiet moves are easy for everyone. These are the positions where several moves genuinely differ — and they are where your average is being spent."
-            : `The gap between your quiet moves and your sharpest ones is ${isNum(gap) ? Math.round(Math.abs(gap)) : "small"} points. That is a real strength.`)}
+        ${head("The moves that decide games", f ? esc(f.title) : "Quiet, tense and sharp positions",
+          f ? esc(f.detail)
+            : isNum(gap) ? `You are ${Math.round(Math.abs(gap))} accuracy points ${gap >= 0 ? "less" : "more"} accurate when it gets sharp. Most players are less accurate there.` : "")}
         <div class="gauges">
           ${buckets.map((b) => gaugeHtml(b.accuracy, titleCase(b.key),
             `${b.moves} moves${isNum(b.mean_time) ? ` · ${Math.round(b.mean_time)}s each` : ""}`,
             colourFor(b.key), { floor: 50 })).join("")}
         </div>
-        ${cm.time_note ? `<p class="pnl-note" data-fx="chip">${esc(cm.time_note)}</p>`
-          : isNum(cm.critical_conversion) ? `<p class="pnl-note" data-fx="chip">You handle ${Math.round(cm.critical_conversion * 100)}% of critical moments without a real loss.</p>` : ""}
+        ${isNum(cm.critical_conversion) ? `<p class="pnl-note" data-fx="chip">You came through ${Math.round(cm.critical_conversion * 100)}% of the sharp moments without a real loss.</p>` : ""}
       </div>`);
   }
 
@@ -841,8 +839,8 @@
     const worst = buckets.reduce((a, b) => (b.blunder_rate > a.blunder_rate ? b : a), buckets[0]);
     return panel("blunderclock", "When it happens", `
       <div class="pnl-inner">
-        ${head("The blunder clock", `It happens around <em>${esc(worst.label.replace("Moves ", "move "))}</em>`,
-          `Blunder rate per move, by how deep into the game you are. ${Math.round(worst.blunder_rate * 1000) / 10}% of your moves in that window are blunders — the highest of any stretch.`)}
+        ${head("The blunder clock", `Most often on <em>${esc(worst.label.replace("Moves ", "moves "))}</em>`,
+          `Blunder rate per move, by how deep into the game you are. ${Math.round(worst.blunder_rate * 1000) / 10}% of your moves in that window are blunders, the most of any stretch.`)}
         ${barsHtml(buckets.map((b) => ({
           value: b.blunder_rate,
           display: `${(b.blunder_rate * 100).toFixed(1)}%`,
@@ -850,15 +848,15 @@
           sub: `${b.moves} moves · ${b.blunders} blunders`,
           cls: b === worst ? "is-bad" : "",
         })))}
-        <p class="pnl-note">Every bar is a rate, not a count — a stretch you rarely reach cannot hide behind a small total.</p>
+        <p class="pnl-note">Blunders for every hundred moves you played in that stretch.</p>
       </div>`);
   }
 
   // 14 ── Missed tactics
   function pTactics(m, nr) {
-    const rows = ((m.missed_tactics || {}).rows || []).filter((r) => r.n > 0);
+    const rows = ((m.missed_tactics || {}).tags || []).filter((r) => r.n > 0);
     const narrRows = ((nr.why_you_lose || {}).tactics || []).filter((t) => t.n > 0);
-    const src = narrRows.length ? narrRows : rows.map((r) => ({ id: r.tag, label: titleCase(r.tag), n: r.n }));
+    const src = narrRows.length ? narrRows : rows.map((r) => ({ id: r.tag, label: r.label || titleCase(r.tag), n: r.n }));
     if (!src.length) return null;
     const total = src.reduce((a, t) => a + Number(t.n || 0), 0);
     const top = src[0];
@@ -866,7 +864,7 @@
     return panel("tactics", "Missed tactics", `
       <div class="pnl-inner pnl-centre">
         ${head("What you walked past", `<span class="bad" data-num="${total}">0</span> tactics you could have played`,
-          `The pattern you miss most is the <em>${esc(String(top.label || "").toLowerCase())}</em>. These are not engine-only lines — they are patterns a player at your level finds.`)}
+          `Most of them: <em>${esc(String(top.label || "").toLowerCase())}</em>.`)}
         <div class="tags">
           ${src.slice(0, 10).map((t, i) => `
             <span class="tag ${i === 0 ? "is-hot" : ""}" data-fx="tag"
@@ -885,28 +883,24 @@
     const crit = buckets.find((b) => b.key === "critical");
     const quiet = buckets.find((b) => b.key === "quiet");
     const haveTimes = crit && quiet && isNum(crit.mean_time) && isNum(quiet.mean_time);
-    const scrMoves = Number(scr.scramble_moves || scr.moves || 0);
+    const last = (scr.buckets || []).find((b) => b.key === "scramble") || {};
+    const scrMoves = Number(last.moves || 0);
+    const alloc = known("time_allocation");
     if (!haveTimes && !scrMoves) return null;
-    const inverted = haveTimes && crit.mean_time < quiet.mean_time;
+    const inverted = !!alloc && alloc.kind === "leak";
     const items = [];
     if (haveTimes) {
-      items.push({ value: crit.mean_time, display: `${crit.mean_time.toFixed(1)}s`, label: "Critical", sub: `${crit.moves} moves`, cls: inverted ? "is-bad" : "" });
+      items.push({ value: crit.mean_time, display: `${crit.mean_time.toFixed(1)}s`, label: "Sharp", sub: `${crit.moves} moves`, cls: inverted ? "is-bad" : "" });
       const tense = buckets.find((b) => b.key === "tense");
       if (tense && isNum(tense.mean_time)) items.push({ value: tense.mean_time, display: `${tense.mean_time.toFixed(1)}s`, label: "Tense", sub: `${tense.moves} moves`, cls: "is-warn" });
       items.push({ value: quiet.mean_time, display: `${quiet.mean_time.toFixed(1)}s`, label: "Quiet", sub: `${quiet.moves} moves`, cls: "is-good" });
     }
     return panel("clock", "The clock", `
       <div class="pnl-inner">
-        ${head("Where your time goes", inverted
-          ? "You spend your time on the <span class=\"bad\">wrong moves</span>"
-          : "Your clock follows the position",
-          inverted
-            ? `You give critical positions ${crit.mean_time.toFixed(1)}s and quiet ones ${quiet.mean_time.toFixed(1)}s. The budget is inverted: the moves that decide the game get less thought than the moves that do not.`
-            : haveTimes
-              ? `${crit.mean_time.toFixed(1)}s on critical moves against ${quiet.mean_time.toFixed(1)}s on quiet ones — you are already spending where it counts.`
-              : "Time spent per move, split by how sharp the position was.")}
+        ${head("Where your time goes", alloc ? esc(alloc.title) : "Seconds a move, by kind of position",
+          alloc ? esc(alloc.detail) : "Sharp positions are where thinking pays most.")}
         ${items.length ? barsHtml(items) : ""}
-        ${scrMoves ? `<p class="pnl-note" data-fx="chip">${scrMoves} of your moves were played under 20 seconds on the clock${isNum(scr.delta_w_per_move) ? `, giving away ${scr.delta_w_per_move.toFixed(1)} win% each` : ""}.</p>` : ""}
+        ${scrMoves ? `<p class="pnl-note" data-fx="chip">${scrMoves} of your moves were played with under 10 seconds left${isNum(last.delta_w_per_move) ? `, giving away ${last.delta_w_per_move.toFixed(1)} win% each` : ""}.</p>` : ""}
       </div>`);
   }
 
@@ -924,6 +918,7 @@
         ...b,
         n: g.length,
         score: g.reduce((a, x) => a + Number(x.points), 0) / g.length,
+        expected: g.reduce((a, x) => a + Number(x.expected_points || 0), 0) / g.length,
         accuracy: (() => {
           const a = g.filter((x) => isNum(x.accuracy));
           return a.length ? a.reduce((s, x) => s + Number(x.accuracy), 0) / a.length : null;
@@ -931,23 +926,15 @@
       };
     }).filter(Boolean);
     if (rows.length < 2) return null;
-    const vsStrong = rows.find((r) => r.key === "higher");
-    const vsWeak = rows.find((r) => r.key === "lower");
-    const slips = vsWeak && vsWeak.score < 0.72;
     return panel("opponents", "Opponents", `
       <div class="pnl-inner">
-        ${head("Who you beat", slips
-          ? `You drop points to players <span class="bad">below you</span>`
-          : vsStrong && vsStrong.score >= 0.45 ? `You hold your own against <em>stronger</em> players` : "By opponent strength",
-          slips
-            ? `${Math.round(vsWeak.score * 100)}% against opponents 100+ points weaker is where free rating disappears — those games should be near-automatic.`
-            : "Score against three bands of opponent. The band you underperform is more useful than the average.")}
+        ${head("Who you beat", "By opponent strength", "Your score, next to what the ratings predict.")}
         ${barsHtml(rows.map((r) => ({
           value: r.score,
           display: `${Math.round(r.score * 100)}%`,
           label: r.label,
-          sub: `${r.n} games${isNum(r.accuracy) ? ` · ${Math.round(r.accuracy)}% acc` : ""}`,
-          cls: r.score >= 0.6 ? "is-good" : r.score <= 0.4 ? "is-bad" : "",
+          sub: `${r.n} games · ${Math.round(r.expected * 100)}% predicted`,
+          cls: "",
         })), { min: 1 })}
         <p class="pnl-note">${esc(bands.map((b) => `${b.label}: ${b.sub}`).join(" · "))}</p>
       </div>`);
@@ -958,15 +945,11 @@
     const eg = p.endgame || {};
     const entry = (eg.entry || []).filter((e) => e.n > 0 && isNum(e.score_pct));
     if (!eg.reached || entry.length < 2) return null;
-    const worse = entry.find((e) => e.key === "losing");
     return panel("endgame", "Endgames", `
       <div class="pnl-inner">
-        ${head("How endgames go", worse && worse.score_pct <= 0.2
-          ? `You arrive in <span class="bad">worse endgames</span> and stay there`
-          : `<em data-num="${Math.round((eg.reach_rate || 0) * 100)}" data-suffix="%">0%</em> of your games reach one`,
-          worse && worse.score_pct <= 0.2
-            ? `${worse.n} of your endgames started from a worse position and scored ${Math.round(worse.score_pct * 100)}%. The ending is not the leak — the approach to it is.`
-            : `${eg.reached} endgames over ${eg.moves} moves, giving away ${(eg.delta_w_per_move || 0).toFixed(1)} win% per move.`)}
+        ${head("How endgames go",
+          `<em data-num="${Math.round((eg.reach_rate || 0) * 100)}" data-suffix="%">0%</em> of your games reach one`,
+          `${eg.reached} endgames over ${eg.moves} of your moves, giving away ${(eg.delta_w_per_move || 0).toFixed(1)} win% a move.`)}
         ${barsHtml(entry.map((e) => ({
           value: Math.max(e.score_pct, 0.01),
           display: `${Math.round(e.score_pct * 100)}%`,
@@ -985,18 +968,17 @@
     const come = rs.comeback || {};
     const missed = rs.missed_wins || {};
     if (!conv.n && !come.n) return null;
-    const leaky = isNum(conv.score_pct) && conv.score_pct < 0.85;
+    const conversion = known("conversion");
+    const leaky = !!conversion && conversion.kind === "leak";
     return panel("resilience", "Converting", `
       <div class="pnl-inner">
-        ${head("Winning, and staying that way", leaky
-          ? `You convert <span class="bad" data-num="${Math.round((conv.score_pct || 0) * 100)}" data-suffix="%">0%</span> of winning positions`
-          : "You finish what you start",
-          leaky
-            ? `${conv.n} games where you were clearly winning; ${(conv.points_dropped || 0).toFixed(1)} whole points went back across them. That is the cheapest rating on this page.`
-            : `${conv.n} winning positions and ${Math.round((conv.score_pct || 0) * 100)}% of the points collected. Keep doing it.`)}
+        ${head("Winning, and staying that way",
+          `You scored <em data-num="${Math.round((conv.score_pct || 0) * 100)}" data-suffix="%">0%</em> from winning positions`,
+          conversion ? esc(conversion.detail)
+            : `${conv.n} games where you were clearly winning; ${(conv.points_dropped || 0).toFixed(1)} points went back across them.`)}
         <div class="tiles">
           ${tile("Converted", isNum(conv.score_pct) ? Math.round(conv.score_pct * 100) : "—",
-            `from ${conv.n || 0} winning positions`, leaky ? "is-bad" : "is-good")}
+            `from ${conv.n || 0} winning positions`, leaky ? "is-bad" : "")}
           ${tile("Points dropped", conv.points_dropped, "from games already won", "is-bad")}
           ${tile("Rescued", isNum(come.score_pct) ? Math.round(come.score_pct * 100) : "—",
             `from ${come.n || 0} losing positions`, "is-good")}
@@ -1013,7 +995,7 @@
     return panel("habits", "The habits", `
       <div class="pnl-inner">
         ${head("The habits underneath", "Same mistakes, different games",
-          "None of these is a single bad night. Each showed up often enough to be a pattern.")}
+          "Each of these stands out from the rest of your play.")}
         <div class="rows">
           ${habits.map((h, i) => rowHtml(esc(h.title || ""), esc(h.caption || ""),
             isNum(h.n) ? `${h.n}` : "—", isNum(h.n) ? Number(h.n) / max : 0.35, i === 0 ? "is-warn" : "")).join("")}
@@ -1030,7 +1012,7 @@
     return panel("strengths", "What works", `
       <div class="pnl-inner">
         ${head("Keep doing this", "You are already good at <em>these</em>",
-          "A report that only lists faults teaches you to play scared. These held up across the whole window.")}
+          "These stand out from the rest of your play.")}
         <div class="rows">
           ${rows.map((s) => rowHtml(esc(s.title), esc(s.detail || ""), "✓", 0.62, "is-good")).join("")}
         </div>
@@ -1048,10 +1030,10 @@
       <div class="pnl-inner">
         ${head("What it is costing you", hasElo
           ? `<em data-num="${elo.points}">0</em> rating points, left on the board`
-          : "Your three biggest leaks",
+          : "Your biggest weak spots",
           hasElo
-            ? `Recover only the moves a player at your level would realistically have found, and this window scores like a ${Math.round(elo.points)}-point stronger player. Nothing here assumes engine vision.`
-            : "Ranked by cost per game. They overlap, so they are ranked, never summed.")}
+            ? "Roughly what these games would have been worth without the big mistakes."
+            : "Win% a game. The same move can count in more than one.")}
         <div class="rows">
           ${leaks.map((l, i) => rowHtml(
             `<span class="dim">${i + 1}.</span> ${esc(l.title)}`, esc(l.detail || ""),
@@ -1073,7 +1055,7 @@
           ? `<em data-num="${practice.length}">0</em> positions from your own games`
           : "Now go and fix it",
           practice.length
-            ? "Each is a move you played, a move you could have found, and the difference between them. Loaded and waiting."
+            ? "In each one, a much better move was there."
             : "The full report, every table behind these numbers, and your practice set are one click away.")}
         ${fixes.length ? `<div class="rows rows--wide">
           ${fixes.map((fx, i) => rowHtml(`<span class="dim">${i + 1}.</span> ${esc(fx.title)}`,

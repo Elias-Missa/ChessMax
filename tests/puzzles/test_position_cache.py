@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 import chess
-import pytest
 
 from server import db
 from server.position_cache import CachingEngine, get_features, put_features

@@ -28,13 +28,11 @@
 
   const FIG = { K: "♔", Q: "♕", R: "♖", B: "♗", N: "♘" };
 
-  // "Train this" used to be three identical buttons. Name the destination so
-  // the reader can tell which of the fixes actually sends them somewhere new.
+  // Name where the button goes, so the reader can tell the fixes apart.
   const PRACTICE_LABEL = {
-    mistakes: "Your Mistakes",
-    forced: "Forced Lines",
-    defense: "Defense Gym",
-    guess: "Guess the Eval",
+    mistakes: "Your Mistakes", forced: "Forced Lines", defense: "Defense Gym",
+    guess: "Guess the Eval", evalhold: "Eval Hold", puzzles: "Puzzles",
+    endgame: "the Endgame Arena", convert: "the Endgame Arena", openings: "your openings",
   };
 
   let metrics = null;
@@ -43,13 +41,7 @@
   let grounds = [];
   let boardObserver = null;
 
-  function escapeHtml(s) {
-    return String(s ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
+  const { escapeHtml } = window.ChessMax;
 
   function fig(san) {
     return escapeHtml(String(san || "")).replace(/[KQRBN]/g, (c) => FIG[c] || c);
@@ -244,7 +236,7 @@
   const FOOT = {
     verdict: { step: "Step 1 of 3 · Verdict", next: "why", nextLabel: "See why you lose" },
     why: { step: "Step 2 of 3 · Why you lose", next: "how", nextLabel: "How to fix it" },
-    how: { step: "Step 3 of 3 · How to fix it", next: "deep", nextLabel: "Deep dive: the numbers" },
+    how: { step: "Step 3 of 3 · How to fix it", next: "deep", nextLabel: "All the numbers" },
   };
 
   function renderFoot(tab) {
@@ -297,9 +289,8 @@
 
     const elo = v.elo_left;
     const eloLine = Number.isFinite(Number(elo))
-      ? `<p class="pm-elo-left" title="What the same games would have scored had the flagged moves gone the ` +
-        `other way, converted to rating.">` +
-        `<strong>+${Math.round(Number(elo))}</strong> rating points still sitting on the board.</p>`
+      ? `<p class="pm-elo-left">` +
+        `<strong>+${Math.round(Number(elo))}</strong> rating points: roughly what these games would have been worth without the big mistakes.</p>`
       : "";
 
     verdictEl.innerHTML =
@@ -321,7 +312,7 @@
     whyEl.innerHTML =
       `<div class="pm-wide">` +
         `<p class="pm-kicker">Why you lose</p>` +
-        `<h2 class="pm-diagnosis" style="margin-top:0">The pattern, stage by stage.</h2>` +
+        `<h2 class="pm-diagnosis" style="margin-top:0">How your losses happen</h2>` +
         funnelHtml(w.funnel) +
         trajHtml(w.shapes, metrics) +
         openingsHtml(w.openings) +
@@ -337,25 +328,21 @@
     const stages = Array.isArray(funnel) ? funnel.filter((s) => s && s.n != null && s.label) : [];
     if (!stages.length) return "";
     const top = Math.max(...stages.map((s) => Number(s.n) || 0), 1);
-    let prevPct = 100;
-    const rows = stages.map((s, i) => {
-      const raw = Math.round(100 * (Number(s.n) || 0) / top);
-      const width = i === 0 ? 100 : Math.max(24, Math.min(raw, prevPct - 10));
-      prevPct = width;
+    // Drawn to scale: the last bar against the first is the whole point.
+    const rows = stages.map((s) => {
+      const width = 100 * (Number(s.n) || 0) / top;
       return (
-        `<div class="pm-funnel-row" style="--pm-w:${width}%">` +
-          `<div class="pm-funnel-stage" title="${escapeHtml(s.label)}">` +
-            `<b>${escapeHtml(String(s.n))}</b>` +
-            `<span>${escapeHtml(s.label)}</span>` +
-          `</div>` +
+        `<div class="pm-funnel-row" style="--pm-w:${width.toFixed(1)}%">` +
+          `<p class="pm-funnel-label"><b>${escapeHtml(String(s.n))}</b> <span>${escapeHtml(s.label)}</span></p>` +
+          `<div class="pm-funnel-stage" aria-hidden="true"></div>` +
         `</div>` +
         (s.caption ? `<p class="pm-funnel-cap">${escapeHtml(s.caption)}</p>` : "")
       );
     }).join("");
     return (
       `<section class="pm-section">` +
-        `<h2>The funnel</h2>` +
-        `<p class="pm-lede">Each stage is a narrower claim. The last one is the pattern.</p>` +
+        `<h2>From games to losses</h2>` +
+        `<p class="pm-lede">From every game down to the way you lose most often.</p>` +
         `<div class="pm-funnel">${rows}</div>` +
       `</section>`
     );
@@ -379,7 +366,7 @@
     return (
       `<section class="pm-section">` +
         `<h2>How the games died</h2>` +
-        `<p class="pm-lede">Every loss as a winning-chance curve. A slow slide looks nothing like a single blunder.</p>` +
+        `<p class="pm-lede">Every loss as a winning-chance curve. </p>` +
         (svg || "") +
         (shapeRows ? `<div class="pm-shapes" style="margin-top:22px">${shapeRows}</div>` : "") +
       `</section>`
@@ -488,7 +475,7 @@
     return (
       `<section class="pm-section">` +
         `<h2>Openings</h2>` +
-        `<p class="pm-lede">Loss rate, not score. The hot cell is the repertoire problem.</p>` +
+        `<p class="pm-lede">How often you lost in each. With few games, one result changes a lot.</p>` +
         `<div class="pm-open-grid">${col(white, "As White")}${col(black, "As Black")}</div>` +
       `</section>`
     );
@@ -508,7 +495,7 @@
     return (
       `<section class="pm-section">` +
         `<h2>Missed tactics</h2>` +
-        `<p class="pm-lede">Not a histogram. The motif, then a position from your games.</p>` +
+        `<p class="pm-lede">Each pattern with a position from your games.</p>` +
         items +
       `</section>`
     );
@@ -522,7 +509,7 @@
     return (
       `<section class="pm-section">` +
         `<h2>Habits</h2>` +
-        `<p class="pm-lede">The repeating behaviour behind the tactics.</p>` +
+        `<p class="pm-lede">What stands out from the rest of your play.</p>` +
         `<div class="pm-habits">${rows}</div>` +
       `</section>`
     );
@@ -573,7 +560,7 @@
     return (
       `<section class="pm-section">` +
         `<h2>${escapeHtml(title)}</h2>` +
-        `<p class="pm-lede">From your games. Played move versus the one that held.</p>` +
+        `<p class="pm-lede">From your games. Your move in red, the better one in green.</p>` +
         `<div class="pm-moments">${list.map(momentFigure).join("")}</div>` +
       `</section>`
     );
@@ -655,7 +642,7 @@
     howEl.innerHTML =
       `<div class="pm-wide">` +
         `<p class="pm-kicker">How to fix it</p>` +
-        `<p class="pm-diagnosis" style="margin-top:0">Three things. This week.</p>` +
+        `<p class="pm-diagnosis" style="margin-top:0">What to work on</p>` +
         fixBlocks +
         keepBlock +
       `</div>`;

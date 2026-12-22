@@ -107,7 +107,7 @@ def _window(connection: sqlite3.Connection) -> None:
              "classification": "good", "vol": 45, "clock": 90},
             {"ply": 31, "san": "Qxf7", "dw": dw, "wp": 0.22, "phase": "middlegame",
              "classification": "blunder", "vol": 70, "clock": clock,
-             "tags": tags or ["fork"], "san": "Qxf7"},
+             "tags": tags or ["fork"]},
         ]
 
     # Wins as White in the London.

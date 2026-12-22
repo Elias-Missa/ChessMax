@@ -4,11 +4,14 @@
  * wires the hand-offs. It never decides what to study, how long for, or what a
  * block is worth — if a number looks wrong, it is wrong in Python.
  *
- * Two things it does own:
+ * Three things it does own:
  *
  * - **The budget controls.** Hours-per-week and weeks re-fetch the plan from
  *   `/api/insights/:id/study-plan`, which is pure arithmetic over the stored
  *   metrics. No re-analysis, so the controls can be live.
+ * - **Following a plan.** Starting one saves it as it is (`/api/study-plan`), so
+ *   a newer report cannot change it under the player. Sessions are ticked by
+ *   hand; answers given in the trainers are counted by the server.
  * - **The empty state.** A run too thin for a plan says so, in the server's
  *   words, rather than rendering an empty page.
  */
@@ -17,6 +20,8 @@
 
   const overlay = document.getElementById("studyplan");
   if (!overlay) return;
+
+  const { api } = window.ChessMax;
 
   const HOURS = [2, 5, 8, 12];
   const WEEKS = [2, 4, 8, 12];
@@ -29,6 +34,10 @@
   let plan = null;
   let budget = { hours_per_week: 5, weeks: 4 };
   let pending = 0;
+  let active = null;       // the plan being followed, from /api/study-plan
+  let showActive = false;  // that one on screen, rather than this report's
+  let week = 1;            // which week's sessions are on screen
+  let notice = "";
 
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) || "null");
@@ -104,6 +113,7 @@
     }
     // Fetch the plan for the stored budget if it is not the default one.
     if (budget.hours_per_week !== 5 || budget.weeks !== 4) refetch();
+    loadActive(true);
   }
 
   function close({ silent } = {}) {
@@ -130,18 +140,57 @@
     if (!id) return;
     const token = ++pending;
     try {
-      const resp = await fetch(
+      const body = await api(
         `/api/insights/${encodeURIComponent(id)}/study-plan`
         + `?hours_per_week=${budget.hours_per_week}&weeks=${budget.weeks}`,
-        { credentials: "same-origin" },
       );
-      if (!resp.ok) return;
-      const body = await resp.json();
       // Newest wins: a slow answer must not overwrite a newer selection.
       if (token !== pending || !body.study_plan) return;
       plan = body.study_plan;
-      render();
-    } catch (_) { /* keep the plan already on screen */ }
+      if (!showActive) render();
+    } catch (error) {
+      say(error.message);
+    }
+  }
+
+  // ── Following a plan ────────────────────────────────────────────────────
+
+  function say(text) {
+    notice = text;
+    render();
+  }
+
+  function take(body, { switchTo = false } = {}) {
+    active = body.active;
+    if (!active) showActive = false;
+    else if (switchTo) { showActive = true; week = active.week; }
+    render();
+  }
+
+  async function loadActive(switchTo) {
+    try { take(await api("/api/study-plan"), { switchTo }); } catch (_) { /* the report's own plan still works */ }
+  }
+
+  async function follow() {
+    if (active && !window.confirm("You are already following a plan. Replace it with this one? Its ticks will be lost.")) return;
+    try {
+      take(await api("/api/study-plan", {
+        method: "POST", body: { run_id: runId(), ...budget },
+      }), { switchTo: true });
+      const scroll = overlay.querySelector(".sp-scroll");
+      if (scroll) scroll.scrollTop = 0;
+    } catch (error) { say(error.message); }
+  }
+
+  async function stopFollowing() {
+    if (!window.confirm("Stop this plan? Your ticks will be lost.")) return;
+    try { take(await api("/api/study-plan", { method: "DELETE" })); } catch (error) { say(error.message); }
+  }
+
+  async function tick(session, done) {
+    try {
+      take(await api("/api/study-plan/session", { method: "POST", body: { week, session, done } }));
+    } catch (error) { say(error.message); }
   }
 
   function setBudget(patch) {
@@ -153,17 +202,33 @@
 
   // ── Render ──────────────────────────────────────────────────────────────
 
+  /** The plan on screen: the one being followed, or the one this report suggests. */
+  const shown = () => (showActive && active ? active.plan : plan);
+
   function render() {
-    overlay.innerHTML = chromeHtml() + `<div class="sp-scroll">${bodyHtml()}</div>`;
+    const old = overlay.querySelector(".sp-scroll");
+    const top = old ? old.scrollTop : 0;
+    const open = [...overlay.querySelectorAll(".sp-block")].map((d) => [d.dataset.block, d.open]);
+    const focused = overlay.contains(document.activeElement) && document.activeElement.dataset.focus;
+    overlay.innerHTML = chromeHtml()
+      + `<div class="sp-scroll">${notice ? `<p class="sp-notice" role="alert">${escapeHtml(notice)}</p>` : ""}${bodyHtml()}</div>`;
+    notice = "";
+    // Ticking a session redraws the page; it must not lose the player's place.
+    open.forEach(([id, was]) => {
+      const block = overlay.querySelector(`.sp-block[data-block="${id}"]`);
+      if (block) block.open = was;
+    });
+    overlay.querySelector(".sp-scroll").scrollTop = top;
+    if (focused) { const el = overlay.querySelector(`[data-focus="${focused}"]`); if (el) el.focus(); }
     bind();
   }
 
   function chromeHtml() {
     const handle = (meta && (meta.handle || meta.chesscom_handle)) || "Your games";
-    const bits = [handle, meta && meta.time_class, meta && meta.window_days
-      ? `${meta.window_days}d` : ""].filter(Boolean).join(" · ");
+    const bits = [handle, meta && (meta.time_class === "all" ? "every time control" : meta.time_class), meta && meta.window_days
+      ? `last ${meta.window_days} days` : ""].filter(Boolean).join(" · ");
     const seg = (name, values, current, suffix) => values.map((v) =>
-      `<button type="button" data-${name}="${v}" class="${v === current ? "is-on" : ""}">`
+      `<button type="button" data-${name}="${v}" data-focus="${name}-${v}" aria-pressed="${v === current}" class="${v === current ? "is-on" : ""}">`
       + `${v}${suffix}</button>`).join("");
     return `
       <header class="sp-top">
@@ -173,93 +238,127 @@
                   stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
-        <div class="sp-title"><b>Your study plan</b><span>${escapeHtml(bits)}</span></div>
+        <div class="sp-title"><b>${showActive ? "The plan you are following" : "Your study plan"}</b><span>${escapeHtml(bits)}</span></div>
         <div class="sp-controls">
-          <div class="sp-ctl">
-            <label>Per week</label>
+          ${showActive ? "" : `<div class="sp-ctl" role="group" aria-label="Hours a week">
+            <span>Per week</span>
             <div class="sp-seg">${seg("hours", HOURS, budget.hours_per_week, "h")}</div>
           </div>
-          <div class="sp-ctl">
-            <label>For</label>
+          <div class="sp-ctl" role="group" aria-label="How many weeks">
+            <span>For</span>
             <div class="sp-seg">${seg("weeks", WEEKS, budget.weeks, "w")}</div>
-          </div>
+          </div>`}
           <button type="button" class="sp-print" data-sp="print">Print</button>
         </div>
       </header>`;
   }
 
   function bodyHtml() {
+    const plan = shown();
     if (!plan) {
       return `<div class="sp-empty"><h2>No plan yet</h2>
-        <p>Generate a report first — the plan is built from the games in it.</p></div>`;
+        <p>Make a report first. The plan is built from the games in it.</p></div>`;
     }
     if (!plan.available) {
       return `<div class="sp-empty"><h2>Not enough to plan from</h2>
-        <p>${escapeHtml(plan.reason || "This run is too small to say anything specific.")}</p></div>`;
+        <p>${escapeHtml(plan.reason || "There are too few games to say anything specific.")}</p></div>`;
     }
     const study = plan.blocks || [];
     const habits = plan.habits || [];
     return `<div class="sp-wrap">
-      ${heroHtml()}
+      ${showActive ? progressHtml() : heroHtml()}
       <section>
         <div class="sp-head"><h2>What to work on</h2>
           <span>${study.length} block${study.length === 1 ? "" : "s"} ·
-          ${hrs(plan.hours_per_week)} a week · ranked by what it is costing you</span></div>
+          ${hrs(plan.hours_per_week)} a week · what costs you most comes first</span></div>
         <div class="sp-blocks">${study.map((b) => blockHtml(b)).join("")}</div>
       </section>
       ${habits.length ? `<section>
         <div class="sp-head"><h2>Rules to play by</h2>
-          <span>No study time — these are habits, applied while you play</span></div>
+          <span>No study time. Keep them in mind while you play</span></div>
         <div class="sp-blocks">${habits.map((b) => blockHtml(b)).join("")}</div>
       </section>` : ""}
+      ${showActive ? "" : watchingHtml()}
       <div class="sp-cols">${scheduleHtml()}${arcHtml()}</div>
     </div>`;
   }
 
+  /** "0 to 64": the honest answer, since no plan is worth one exact number. */
+  function gainText(p) {
+    if (!isNum(p.rating_gain_high) || p.rating_gain_high <= 0) return null;
+    return p.rating_gain_low > 0 && p.rating_gain_low !== p.rating_gain_high
+      ? `${p.rating_gain_low} to ${p.rating_gain_high}` : `up to ${p.rating_gain_high}`;
+  }
+
   function heroHtml() {
     const p = plan.projection || {};
-    const gain = isNum(p.rating_gain) ? p.rating_gain : null;
-    const from = isNum(p.current_rating) ? Math.round(p.current_rating) : null;
-    const to = isNum(p.projected_rating) ? p.projected_rating : null;
-    const conf = { high: "Strong sample", medium: "Fair sample", low: "Small sample" }[p.confidence];
-
-    const arrow = gain === null || from === null ? "" : `
-      <div class="sp-arrow">
-        <div class="sp-rating"><b>${from}</b><span>Now</span></div>
-        <div class="sp-gain">
-          <b>+${gain}</b>
-          <svg viewBox="0 0 40 12" width="40" height="12" aria-hidden="true">
-            <path d="M0 6h32M27 1l6 5-6 5" fill="none" stroke="currentColor"
-                  stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </div>
-        <div class="sp-rating is-target"><b>${to}</b><span>Target</span></div>
-      </div>`;
-
+    const gain = gainText(p);
     const chips = [
-      isNum(plan.total_hours) ? `<span class="sp-chip"><b>${hrs(plan.total_hours)}</b> total</span>` : "",
-      `<span class="sp-chip"><b>${plan.weeks}</b> weeks</span>`,
+      isNum(plan.total_hours) ? `<span class="sp-chip"><b>${hrs(plan.total_hours)}</b> in all</span>` : "",
       isNum(plan.games) ? `<span class="sp-chip">from <b>${plan.games}</b> games</span>` : "",
-      conf ? `<span class="sp-chip">${escapeHtml(conf)}</span>` : "",
-      isNum(p.ceiling) && p.limited_by === "pace"
-        ? `<span class="sp-chip"><b>${p.ceiling}</b> on the table long-term</span>` : "",
+      isNum(p.current_rating) ? `<span class="sp-chip">rated <b>${Math.round(p.current_rating)}</b> now</span>` : "",
     ].filter(Boolean).join("");
-
-    const headline = gain === null
-      ? "Here is what to work on"
-      : `Worth about <b style="color:var(--sp-green-hi)">${gain} rating points</b>`;
-
     return `<section class="sp-hero">
       <div>
-        <p class="eyebrow">${plan.weeks}-week plan · ${hrs(plan.hours_per_week)} a week</p>
-        <h1>${headline}</h1>
-        <p>Every block below is built from your own games — the openings you lose in,
-           the patterns you miss, the moves where the clock beats you. Nothing here is
-           generic advice.</p>
+        <p class="eyebrow">${plan.weeks} weeks · ${hrs(plan.hours_per_week)} a week</p>
+        <h1>${gain ? `Worth <b class="sp-worth">${gain}</b> rating points` : "Here is what to work on"}</h1>
+        <p>Every block comes from your own games. ${escapeHtml(p.note || "")}</p>
         <div class="sp-meta">${chips}</div>
       </div>
-      ${arrow}
-      ${p.note ? `<p class="sp-note">${escapeHtml(p.note)} ${escapeHtml(plan.model || "")}</p>` : ""}
+      <div class="sp-start">
+        <p>Follow it and you can tick off each session. Your next report shows whether you reached the targets.</p>
+        <button type="button" class="sp-follow" data-sp="follow" data-focus="follow">Follow this plan</button>
+        ${active ? `<button type="button" class="sp-link" data-sp="mine">Back to the plan you are following</button>` : ""}
+      </div>
+      <p class="sp-note">${escapeHtml(plan.model || "")}</p>
+    </section>`;
+  }
+
+  const STATUS = {
+    waiting: ["Waiting for your next report", ""], reached: ["Target reached", "is-good"],
+    closer: ["Getting closer", "is-warm"], not_yet: ["Not yet", ""],
+  };
+
+  function progressHtml() {
+    const done = active.sessions_done.length;
+    const total = active.sessions_total;
+    const share = total ? Math.round(100 * done / total) : 0;
+    const since = new Date(`${active.started_at.replace(" ", "T")}Z`).toLocaleDateString(undefined, { day: "numeric", month: "long" });
+    return `<section class="sp-hero">
+      <div>
+        <p class="eyebrow">Started ${escapeHtml(since)}</p>
+        <h1>${active.over ? "The weeks are up" : `Week ${active.week} of ${active.plan.weeks}`}</h1>
+        <div class="sp-progress" role="img" aria-label="${done} of ${total} sessions done"><i style="width:${share}%"></i></div>
+        <p>${done} of ${total} sessions done.${active.over ? " Make a new report to see what changed, then start the next plan from it." : ""}</p>
+      </div>
+      <div class="sp-start">
+        <p>${active.compared_with
+          ? "The targets below are checked against your newest report."
+          : "Make a new report with the same settings in a week or two, and the targets below are checked against it."}</p>
+        <button type="button" class="sp-link" data-sp="report">See what the open report suggests</button>
+        <button type="button" class="sp-link" data-sp="stop">Stop this plan</button>
+      </div>
+    </section>`;
+  }
+
+  function targetHtml(b) {
+    if (!b.measure) return "";
+    const state = showActive && active.blocks.find((x) => x.id === b.id);
+    if (!state) return `<p class="sp-measure"><b>Target:</b> ${escapeHtml(b.measure)}</p>`;
+    const [label, tone] = STATUS[state.target.status] || STATUS.waiting;
+    return `<p class="sp-measure"><b>Target:</b> ${escapeHtml(b.measure)}
+      <span class="sp-status ${tone}">${label}${isNum(state.target.now) ? `, now ${one(state.target.now, state.target.unit)}` : ""}</span>
+      ${isNum(state.drills_done) ? `<span class="sp-count">${state.drills_done} drills answered since you started</span>` : ""}</p>`;
+  }
+
+  /** What the report is not sure of yet: no study time, but worth knowing. */
+  function watchingHtml() {
+    const rows = plan.watching || [];
+    if (!rows.length) return "";
+    return `<section class="sp-card">
+      <div class="sp-head"><h2>Not sure yet</h2><span>Left out of the plan until more games settle it</span></div>
+      <ul class="sp-watch">${rows.map((w) => `<li><b>${escapeHtml(w.title)}</b>
+        <span>${escapeHtml(w.detail)}</span></li>`).join("")}</ul>
     </section>`;
   }
 
@@ -267,13 +366,13 @@
     const isHabit = b.kind !== "study";
     const tags = [
       isNum(b.rating_gain) && b.rating_gain > 0
-        ? `<span class="sp-tag is-gain">+${b.rating_gain}</span>` : "",
+        ? `<span class="sp-tag is-gain" title="What this block may add to your rating">up to +${b.rating_gain}</span>` : "",
       isHabit
         ? `<span class="sp-tag">No study time</span>`
         : `<span class="sp-tag is-time">${hrs(b.hours_per_week)}/wk</span>`,
     ].filter(Boolean).join("");
 
-    return `<details class="sp-block" data-kind="${escapeHtml(b.kind)}" ${b.priority <= 2 ? "open" : ""}>
+    return `<details class="sp-block" data-block="${escapeHtml(b.id)}" data-kind="${escapeHtml(b.kind)}" ${b.priority <= 2 ? "open" : ""}>
       <summary>
         <span class="sp-rank">${isHabit ? "!" : b.priority}</span>
         <span class="sp-sum">
@@ -286,8 +385,7 @@
         <p class="sp-why">${escapeHtml(b.why)}</p>
         ${evidenceHtml(b)}
         <div class="sp-drills">${(b.drills || []).map(drillHtml).join("")}</div>
-        ${b.measure ? `<p class="sp-measure"><b>How you will know it worked:</b>
-          ${escapeHtml(b.measure)}</p>` : ""}
+        ${targetHtml(b)}
       </div>
     </details>`;
   }
@@ -300,58 +398,26 @@
       + `<i>${escapeHtml(label)}</i><b>${escapeHtml(value)}</b></span>`;
   }
 
-  /**
-   * Each block's evidence has its own shape, so this is a switch rather than a
-   * generic walker: the point of these chips is that the number is labelled
-   * with what it actually means.
-   */
+  /** A measured value in its own unit: scores are shares, the rest are counts. */
+  function one(v, unit) {
+    if (!isNum(v)) return null;
+    if (unit === "score") return pctOf(v);
+    return Math.abs(v) >= 100 ? String(Math.round(v)) : v.toFixed(1);
+  }
+
   function evidenceHtml(b) {
     const e = b.evidence || {};
     let out = "";
-    if (b.id === "openings") {
-      out = (e.lines || []).map((l) => ev(
-        `${l.opening} · ${l.color}`,
-        `${pctOf(l.score_pct)} over ${l.games}`,
-        l.score_pct < 0.4 ? "bad" : null,
-      )).join("") + ev("Out of book by move", e.leave_book_move);
-    } else if (b.id === "middlegame") {
-      out = (e.structures || []).map((s) => ev(
-        s.label, `${pctOf(s.score_pct)} over ${s.games}`,
-        s.score_pct < 0.4 ? "bad" : s.score_pct > 0.6 ? "good" : null,
-      )).join("");
-      if (e.drift) out += ev(`${e.drift.opening} · middlegame`, `${pctOf(e.drift.score_pct)} scored`, "bad");
-    } else if (b.id === "tactics") {
-      out = (e.motifs || []).map((m) => ev(m.label, `missed ${m.n}×`, "bad")).join("")
-        + ev("Positions ready to drill", e.practice_positions);
-    } else if (b.id === "mistakes") {
+    if (b.id === "mistakes") {
       out = ev("Positions", e.positions)
-        + ev("One every", isNum(e.blunders_per_100) && e.blunders_per_100 > 0
-          ? `${Math.round(100 / e.blunders_per_100)} moves` : null, "bad");
-    } else if (b.id === "endgames") {
-      out = (e.by_type || []).map((t) => ev(
-        t.label, `${pctOf(t.score_pct)} over ${t.games}`,
-        t.score_pct < 0.4 ? "bad" : null,
-      )).join("")
-        + (e.entry || []).filter((r) => r.n).map((r) => ev(r.label, pctOf(r.score_pct))).join("")
-        + ev("Reached in", pctOf(e.reach_rate));
-    } else if (b.id === "calculation") {
-      out = ev("Accuracy drop when sharp", isNum(e.gap) ? `${Math.round(e.gap)} pts` : null, "bad")
-        + ev("Handled cleanly", pctOf(e.handled_rate))
-        + ev("Moves like that", e.critical_moves);
-    } else if (b.id === "blunders") {
-      out = ev("Per 100 moves", isNum(e.per_100) ? e.per_100.toFixed(1) : null, "bad")
-        + ev("Worst stretch", e.worst_window ? `moves ${e.worst_window}` : null)
-        + ev("Clean games", pctOf(e.clean_game_rate));
-    } else if (b.id === "clock") {
-      out = ev("On sharp moves", isNum(e.time_high) ? `${Math.round(e.time_high)}s` : null, e.inverted ? "bad" : null)
-        + ev("On quiet moves", isNum(e.time_low) ? `${Math.round(e.time_low)}s` : null)
-        + (e.scramble ? ev("Under 10s", `${e.scramble.moves} moves`) : "");
-    } else if (b.id === "mental") {
-      const a = e.after_loss || {};
-      const lengths = e.by_session_length || {};
-      out = ev("After a loss", isNum(a.win_rate) ? `${pctOf(a.win_rate)} over ${a.n}` : null, "bad")
-        + Object.values(lengths).filter((l) => l && l.n).map((l) =>
-          ev(l.label, pctOf(l.win_rate))).join("");
+        + ev("Wrong more than once", e.repeated || null, "bad")
+        + ev("Blunders per 100 moves", one(e.blunders_per_100));
+    } else if (b.id === "losses") {
+      out = (e.by_phase || []).map((p) => ev(`Began in the ${p.phase}`, `${p.n} of ${e.found}`)).join("");
+    } else {
+      // Yours next to what the rest of your play predicts, always as a pair.
+      out = (e.findings || []).map((f) =>
+        ev(f.title, `${one(f.value, f.unit)}, ${one(f.baseline, f.unit)} expected (${f.n} ${f.n_unit})`, "bad")).join("");
     }
     return out ? `<div class="sp-evidence">${out}</div>` : "";
   }
@@ -377,42 +443,47 @@
   }
 
   function titleFor(blockId) {
+    const plan = shown();
     const all = (plan.blocks || []).concat(plan.habits || []);
     const found = all.find((b) => b.id === blockId);
     return found ? found.title : blockId;
   }
 
   function scheduleHtml() {
-    const sessions = plan.schedule || [];
+    const sessions = shown().schedule || [];
     if (!sessions.length) return "";
-    const longest = Math.max(...sessions.map((s) => s.minutes || 0), 1);
+    const done = new Set(showActive ? active.sessions_done.filter((s) => s.week === week).map((s) => s.session) : []);
+    const picker = showActive ? `<label class="sp-week-pick">Week
+      <select data-focus="week">${Array.from({ length: active.plan.weeks }, (_, i) =>
+        `<option value="${i + 1}"${i + 1 === week ? " selected" : ""}>${i + 1}</option>`).join("")}</select></label>` : "";
     return `<section class="sp-card">
-      <div class="sp-head"><h2>A week of it</h2>
-        <span>${sessions.length} sessions · ${hrs(plan.hours_per_week)}</span></div>
-      <div class="sp-sessions">${sessions.map((s) => `
-        <div class="sp-session">
-          <div class="sp-session-head"><b>${escapeHtml(s.label)}</b><span>${mins(s.minutes)}</span></div>
-          <div class="sp-bar">${(s.items || []).map((i) =>
-            `<i style="flex:${i.minutes}"></i>`).join("")}
-            <i style="flex:${Math.max(0, longest - s.minutes)};background:transparent"></i>
-          </div>
-          <ul>${(s.items || []).map((i) =>
-            `<li>${escapeHtml(titleFor(i.block))}<span>${mins(i.minutes)}</span></li>`).join("")}</ul>
-        </div>`).join("")}</div>
+      <div class="sp-head"><h2>${showActive ? "Your sessions" : "A week of it"}</h2>
+        <span>${sessions.length} sessions · ${hrs(shown().hours_per_week)}</span>${picker}</div>
+      <div class="sp-sessions">${sessions.map((s, i) => {
+        const head = `<b>${escapeHtml(s.label)}</b><span>${mins(s.minutes)}</span>`;
+        return `<div class="sp-session${done.has(i + 1) ? " is-done" : ""}">
+          ${showActive
+            ? `<label class="sp-session-head"><input type="checkbox" data-tick="${i + 1}" data-focus="tick-${i + 1}"${done.has(i + 1) ? " checked" : ""}>${head}</label>`
+            : `<div class="sp-session-head">${head}</div>`}
+          <ul>${(s.items || []).map((x) =>
+            `<li>${escapeHtml(titleFor(x.block))}<span>${mins(x.minutes)}</span></li>`).join("")}</ul>
+        </div>`;
+      }).join("")}</div>
     </section>`;
   }
 
   function arcHtml() {
+    const plan = shown();
     const weeks = plan.arc || [];
     if (!weeks.length) return "";
     return `<section class="sp-card">
       <div class="sp-head"><h2>The ${plan.weeks} weeks</h2>
-        <span>What leads, and what you check at the end of it</span></div>
+        <span>What each week is mostly about</span></div>
       <div class="sp-weeks">${weeks.map((w) => `
         <div class="sp-week">
           <span class="sp-week-no">W${w.week}</span>
           <span class="sp-week-txt">
-            <b>${escapeHtml(w.focus)}</b>
+            <b>${escapeHtml(w.title || w.focus)}</b>
             <span>${escapeHtml(w.checkpoint)}</span>
           </span>
         </div>`).join("")}</div>
@@ -423,8 +494,10 @@
 
   function bind() {
     overlay.querySelectorAll("[data-sp]").forEach((btn) => {
-      const what = btn.dataset.sp;
-      btn.onclick = () => (what === "close" ? close() : window.print());
+      btn.onclick = {
+        close: () => close(), print: () => window.print(), follow, stop: stopFollowing,
+        mine: () => { showActive = true; render(); }, report: () => { showActive = false; render(); },
+      }[btn.dataset.sp];
     });
     overlay.querySelectorAll("[data-hours]").forEach((btn) => {
       btn.onclick = () => setBudget({ hours_per_week: Number(btn.dataset.hours) });
@@ -432,6 +505,11 @@
     overlay.querySelectorAll("[data-weeks]").forEach((btn) => {
       btn.onclick = () => setBudget({ weeks: Number(btn.dataset.weeks) });
     });
+    overlay.querySelectorAll("[data-tick]").forEach((box) => {
+      box.onchange = () => tick(Number(box.dataset.tick), box.checked);
+    });
+    const pick = overlay.querySelector(".sp-week-pick select");
+    if (pick) pick.onchange = () => { week = Number(pick.value); render(); };
     overlay.querySelectorAll("button[data-drill]").forEach((btn) => {
       btn.onclick = () => {
         const { drill, game, ply, route } = btn.dataset;

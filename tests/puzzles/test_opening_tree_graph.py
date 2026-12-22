@@ -6,7 +6,6 @@ needs Stockfish, Maia or the network.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +13,7 @@ import chess
 import pytest
 from fastapi.testclient import TestClient
 
-from server import db, opening_cache, opening_tree_stats, openings_build
+from server import db, opening_cache, opening_tree_stats
 from server.main import create_app
 
 START_KEY = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"

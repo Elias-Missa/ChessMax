@@ -9,7 +9,7 @@ from __future__ import annotations
 import chess
 import pytest
 
-from core.human_eval import HumanEval, HumanEvalConstants, human_eval
+from core.human_eval import HumanEvalConstants, human_eval
 
 START = chess.Board().fen()
 CONSTANTS = HumanEvalConstants()

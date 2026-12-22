@@ -4,11 +4,10 @@
  * Signature pieces are custom SVG. Boards are the luxury material.
  */
 
-.pm-overlay,
-.pm-sheet {
+.pm-overlay {
   --pm-fg: #eef1f3;
   --pm-dim: #98a0aa;
-  --pm-mute: #5d6877;
+  --pm-mute: #8b95a3;
   --pm-green: #44d62c;
   --pm-green-hi: #57e83f;
   --pm-red: #e0443a;
@@ -516,67 +515,24 @@
   max-width: 720px;
 }
 
-/* The narrowing is the point, but the last stage carries the payoff line —
- * it must never be the one that gets ellipsised away. */
-.pm-funnel-row {
-  display: block;
-  width: var(--pm-w, 100%);
-  max-width: 100%;
-  min-width: min(100%, 340px);
-}
+/* Bars are to scale, so the label sits above its bar and never needs the room. */
+.pm-funnel-row { width: 100%; }
 
 .pm-funnel-stage {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  text-align: left;
-  padding: 12px 18px;
-  border: 1px solid var(--pm-line);
-  border-radius: 10px;
-  background: var(--pm-panel);
-  color: inherit;
-  font: inherit;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  box-sizing: border-box;
-  flex: none;
+  width: var(--pm-w, 100%);
+  min-width: 3px;
+  height: 14px;
+  border-radius: 4px;
+  background: #e0443a;
 }
+.pm-funnel-row:first-child .pm-funnel-stage { background: rgba(255, 255, 255, 0.28); }
 
-.pm-funnel-stage b {
-  font-size: 1.55rem;
-  font-weight: 900;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.03em;
-}
-
-.pm-funnel-stage span {
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: var(--pm-dim);
-  min-width: 0;
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-
-.pm-funnel-chip {
-  appearance: none;
-  flex: none;
-  align-self: center;
-  padding: 6px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--pm-line);
-  background: transparent;
-  color: var(--pm-mute);
-  font: inherit;
-  font-size: 0.75rem;
-  font-weight: 700;
-  white-space: nowrap;
-}
+.pm-funnel-label { margin: 0 0 6px; }
+.pm-funnel-label b { font-size: 1.4rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pm-funnel-label span { font-weight: 600; color: var(--pm-dim); }
 
 .pm-funnel-cap {
-  margin: 4px 0 0 18px;
+  margin: 0 0 14px;
   font-size: 0.85rem;
   color: var(--pm-dim);
   max-width: 42em;
@@ -966,3 +922,6 @@
   .pm-foot { gap: 8px; }
   .pm-foot .pm-cta { flex: 1 1 auto; text-align: center; }
 }
+
+/* The last step of the story leads there too, and the tabs need the room. */
+@media (max-width: 600px) { .pm-deep { display: none; } }

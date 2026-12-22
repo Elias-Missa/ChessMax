@@ -10,7 +10,6 @@ import pytest
 
 from server import mistakes
 from server.mistakes import (
-    MistakePuzzle,
     detect_mistakes,
     outcome_category,
     parse_clk_seconds,

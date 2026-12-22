@@ -8,7 +8,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import chess
 from fastapi.testclient import TestClient
 
 from server import db
@@ -19,7 +18,6 @@ from server.mistakes_run import generate_mistakes
 from tests.puzzles.test_mistakes_detect import (
     FENS,
     MISTAKE_PLY,
-    MOVES,
     neutral_white_nodes,
     scripted_analysis,
 )

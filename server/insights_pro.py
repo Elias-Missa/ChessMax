@@ -433,6 +433,7 @@ def build_game_facts(
             "session_index": None,
             "after_loss": None,
             "user_color": color,
+            "time_class": row["time_class"],
             "opponent": opp_name,
             "opponent_rating": opp_rating,
             "user_rating": user_rating,

@@ -1831,37 +1831,35 @@
       <!-- ── Launcher ─────────────────────────────────────────────────────── -->
       <section class="insights-wrap">
         <header class="insights-hero">
-          <div class="insights-hero-copy">
-            <p class="insights-kicker">Performance intelligence</p>
-            <h1 class="insights-title">Insights</h1>
-            <p class="insights-sub">
-              Every metric a coach would compute, plus the ones only this engine can:
-              realistic <strong>fixable loss</strong>, <strong>critical-moment</strong>
-              performance, and the rating you are leaving on the board.
-            </p>
-          </div>
-          <div class="insights-hero-stats" aria-live="polite">
-            <div class="insights-hero-stat">
-              <span class="label">Games</span>
-              <span class="value" id="insights-stat-games">—</span>
-              <span class="hint">analyzed in this window</span>
-            </div>
-            <div class="insights-hero-stat" title="Winning chances given away on moves a player at your level would realistically have found — summed across every analyzed game.">
-              <span class="label">Fixable loss</span>
-              <span class="value is-accent" id="insights-stat-fixable">—</span>
-              <span class="hint" id="insights-stat-fixable-hint">win% you could have kept</span>
-            </div>
-            <div class="insights-hero-stat">
-              <span class="label">Practice set</span>
-              <span class="value" id="insights-stat-practice">—</span>
-              <span class="hint">positions queued to drill</span>
-            </div>
-          </div>
+          <h1 class="insights-title">Insights</h1>
+          <p class="insights-sub">What your recent games say about how you play, how sure that is, and what to do next.</p>
         </header>
+
+        <!-- One summary and the first thing to do; the other ways in are links. -->
+        <section id="insights-ready" class="insights-ready hidden" aria-live="polite">
+          <div class="insights-ready-main">
+            <p class="insights-ready-sub" id="insights-ready-sub">—</p>
+            <h2 id="insights-ready-title">Your report</h2>
+            <p class="insights-ready-leak" id="insights-ready-leak"></p>
+            <div class="insights-ready-stats" id="insights-ready-stats"></div>
+          </div>
+          <div class="insights-ready-cta">
+            <p class="eyebrow">Do this first</p>
+            <h3 id="insights-first-title">—</h3>
+            <p id="insights-first-why"></p>
+            <button type="button" id="insights-first" class="insights-open-btn">Start</button>
+          </div>
+          <nav class="insights-ready-alt" aria-label="Open the report">
+            <button type="button" id="insights-open" class="insights-deep-btn">Why you lose</button>
+            <button type="button" id="insights-plan" class="insights-deep-btn">Study plan</button>
+            <button type="button" id="insights-open-deep" class="insights-deep-btn">All the numbers</button>
+            <button type="button" id="insights-play" class="insights-deep-btn">▶ Play as a film</button>
+          </nav>
+        </section>
 
         <form id="insights-form" class="insights-form" novalidate>
           <div class="insights-field">
-            <label for="insights-source">Source</label>
+            <label for="insights-source">Site</label>
             <select id="insights-source">
               <option value="chesscom" selected>Chess.com</option>
               <option value="lichess">Lichess</option>
@@ -1869,67 +1867,55 @@
           </div>
           <div class="insights-field">
             <label for="insights-username">Username</label>
-            <input id="insights-username" type="text" placeholder="your handle" spellcheck="false" autocomplete="off" required />
+            <input id="insights-username" type="text" placeholder="your username" spellcheck="false" autocomplete="off" autocapitalize="none" required />
           </div>
           <div class="insights-field">
-            <label for="insights-window">Window</label>
+            <label for="insights-window">Games from</label>
             <select id="insights-window">
               <option value="7">Last 7 days</option>
               <option value="30" selected>Last 30 days</option>
+              <option value="90">Last 3 months</option>
+              <option value="365">Last year</option>
             </select>
           </div>
           <div class="insights-field">
             <label for="insights-time-class">Time control</label>
             <select id="insights-time-class">
+              <option value="all">All of them</option>
               <option value="blitz" selected>Blitz</option>
               <option value="bullet">Bullet</option>
               <option value="rapid">Rapid</option>
               <option value="daily">Daily</option>
             </select>
           </div>
-          <button id="insights-generate" type="submit" class="insights-primary"
-                  title="Run a new snapshot using the settings above">Generate</button>
+          <button id="insights-generate" type="submit" class="insights-primary">New report</button>
           <button id="insights-refresh" type="button" class="insights-ghost" disabled
-                  title="Re-run the report you have open, analyzing only games not already cached">Refresh</button>
+                  title="Make the open report again with your newest games">Update this report</button>
         </form>
 
         <div class="insights-status-row">
-          <p id="insights-status" class="insights-status">Pick a source and handle, then generate.</p>
+          <p id="insights-status" class="insights-status" role="status"></p>
           <div class="insights-progress" id="insights-progress" aria-hidden="true"><i id="insights-progress-bar"></i></div>
-          <p id="insights-cap-note" class="insights-hint hidden">Showing the most recent 300 games in this window.</p>
+          <p id="insights-cap-note" class="insights-hint hidden">Only the most recent 300 games of this period are used.</p>
         </div>
 
-        <!-- Ready card: the gateway into the full-screen dashboard -->
-        <section id="insights-ready" class="insights-ready hidden">
-          <div class="insights-ready-main">
-            <p class="eyebrow">Report ready</p>
-            <h2 id="insights-ready-title">Your report</h2>
-            <p class="insights-ready-sub" id="insights-ready-sub">—</p>
-            <div class="insights-ready-stats" id="insights-ready-stats"></div>
-            <p class="insights-ready-leak" id="insights-ready-leak"></p>
+        <section id="insights-history" class="insights-panel hidden">
+          <div class="insights-panel-head">
+            <h2>From report to report</h2>
+            <select id="insights-history-metric" aria-label="What to show">
+              <option value="score_pct">Score</option>
+              <option value="accuracy">Accuracy</option>
+              <option value="blunders_per_100">Blunders per 100 moves</option>
+              <option value="rating">Rating</option>
+            </select>
           </div>
-          <div class="insights-ready-cta">
-            <button type="button" id="insights-play" class="insights-open-btn insights-play-btn">
-              <svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18">
-                <path d="M7 4.5l13 7.5-13 7.5z" fill="currentColor"/>
-              </svg>
-              <span>Play your report</span>
-            </button>
-            <div class="insights-ready-alt">
-              <button type="button" id="insights-open" class="insights-deep-btn">
-                <span>Why you lose</span>
-              </button>
-              <button type="button" id="insights-plan" class="insights-deep-btn">Study plan</button>
-              <button type="button" id="insights-open-deep" class="insights-deep-btn">Deep dive</button>
-            </div>
-            <p class="insights-ready-hint">Plays itself · <kbd>scroll</kbd> to take over · <kbd>Esc</kbd> to explore</p>
-          </div>
+          <div class="chart-container"><canvas id="chart-history" role="img" aria-label="Your reports over time"></canvas></div>
         </section>
 
         <section class="insights-panel insights-runs">
           <div class="insights-panel-head">
-            <h2>Prior runs</h2>
-            <span class="count" id="insights-run-count">0</span>
+            <h2>Your reports</h2>
+            <span class="count" id="insights-run-count"></span>
           </div>
           <ul id="insights-run-list" class="insights-run-list"></ul>
         </section>
@@ -1950,32 +1936,20 @@
             </div>
           </div>
 
-          <div class="dash-filters" id="dash-filters">
-            <div class="dash-filter-group" data-filter="color">
-              <span class="dash-filter-label">Colour</span>
-              <button type="button" class="dash-chip active" data-filter-color="all">All</button>
-              <button type="button" class="dash-chip" data-filter-color="white">White</button>
-              <button type="button" class="dash-chip" data-filter-color="black">Black</button>
-            </div>
-            <div class="dash-filter-group" data-filter="outcome">
-              <span class="dash-filter-label">Result</span>
-              <button type="button" class="dash-chip active" data-filter-outcome="all">All</button>
-              <button type="button" class="dash-chip" data-filter-outcome="win">Wins</button>
-              <button type="button" class="dash-chip" data-filter-outcome="draw">Draws</button>
-              <button type="button" class="dash-chip" data-filter-outcome="loss">Losses</button>
-            </div>
-            <div class="dash-filter-group" data-filter="band">
-              <span class="dash-filter-label">Opponent</span>
-              <button type="button" class="dash-chip active" data-filter-band="all">All</button>
-              <button type="button" class="dash-chip" data-filter-band="lower">Lower</button>
-              <button type="button" class="dash-chip" data-filter-band="similar">Similar</button>
-              <button type="button" class="dash-chip" data-filter-band="higher">Higher</button>
-            </div>
+          <div class="dash-filters" id="dash-filters" role="group" aria-label="Which games to count">
+            <label class="dash-filter"><span>Colour</span><select data-filter="color"><option value="all">Both</option><option value="white">White</option><option value="black">Black</option></select></label>
+            <label class="dash-filter"><span>Result</span><select data-filter="outcome"><option value="all">Any</option><option value="win">Wins</option><option value="draw">Draws</option><option value="loss">Losses</option></select></label>
+            <label class="dash-filter"><span>Opponent</span><select data-filter="band"><option value="all">Any</option><option value="lower">Lower rated</option><option value="similar">About equal</option><option value="higher">Higher rated</option></select></label>
+            <label class="dash-filter"><span>Opening</span><select data-filter="opening"><option value="all">Any</option></select></label>
+            <label class="dash-filter"><span>Time control</span><select data-filter="time"><option value="all">Any</option></select></label>
+            <label class="dash-filter"><span>Played</span><select data-filter="days"><option value="all">Whole period</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 3 months</option></select></label>
+            <button type="button" id="dash-filter-clear" class="dash-chip hidden">Clear filters</button>
           </div>
 
           <div class="dash-actions">
             <span class="dash-filter-count" id="dash-filter-count"></span>
-            <button type="button" id="dash-practice" class="insights-primary" disabled>Practice mistakes →</button>
+            <button type="button" id="dash-filter-toggle" class="dash-chip" aria-expanded="false" aria-controls="dash-filters">Filters</button>
+            <button type="button" id="dash-practice" class="insights-primary" disabled>Practise your mistakes</button>
           </div>
         </header>
 
@@ -2012,8 +1986,8 @@
                 <article class="dash-card dash-card--span2" id="card-leaks">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Ranked by win% lost per game</p>
-                      <h3>Your biggest leaks</h3>
+                      <p class="eyebrow">What costs you most</p>
+                      <h3>Your weak spots</h3>
                     </div>
                     <span class="dash-badge" title="Computed over every analyzed game in the run">All games</span>
                   </div>
@@ -2031,7 +2005,7 @@
                 <article class="dash-card" id="card-elo">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Realistic headroom</p>
+                      <p class="eyebrow">If the big mistakes had not happened</p>
                       <h3>Rating left on the board</h3>
                     </div>
                   </div>
@@ -2049,7 +2023,7 @@
                 <article class="dash-card" id="card-trend">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Versus your previous run</p>
+                      <p class="eyebrow">Compared with your last report</p>
                       <h3>Progress</h3>
                     </div>
                   </div>
@@ -2092,7 +2066,7 @@
                 <article class="dash-card">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Eval trajectory shape</p>
+                      <p class="eyebrow">Lost games by shape</p>
                       <h3>How your games slip</h3>
                     </div>
                     <span class="dash-badge">All games</span>
@@ -2109,6 +2083,26 @@
                   </div>
                   <div class="chart-container"><canvas id="chart-blunder-timing"></canvas></div>
                 </article>
+                <article class="dash-card dash-card--span2">
+                  <div class="dash-card-head">
+                    <div>
+                      <p class="eyebrow">Lost games</p>
+                      <h3>Where the losses began</h3>
+                    </div>
+                    <span class="dash-badge">All games</span>
+                  </div>
+                  <div id="body-first-slips"></div>
+                </article>
+                <article class="dash-card">
+                  <div class="dash-card-head">
+                    <div>
+                      <p class="eyebrow">Against how your opponents move theirs</p>
+                      <h3>By piece</h3>
+                    </div>
+                    <span class="dash-badge">All games</span>
+                  </div>
+                  <div id="body-pieces"></div>
+                </article>
               </div>
             </section>
 
@@ -2119,8 +2113,8 @@
                 <article class="dash-card dash-card--span2">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Volatility-bucketed performance</p>
-                      <h3>Do you rise to the moment?</h3>
+                      <p class="eyebrow">Quiet, tense and sharp positions</p>
+                      <h3>How you handle sharp positions</h3>
                     </div>
                     <span class="dash-badge">All games</span>
                   </div>
@@ -2129,8 +2123,8 @@
                 <article class="dash-card">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Findability-weighted</p>
-                      <h3>Fixable loss</h3>
+                      <p class="eyebrow">Moves you could have found</p>
+                      <h3>What was avoidable</h3>
                     </div>
                   </div>
                   <div id="body-fixable-loss"></div>
@@ -2138,8 +2132,8 @@
                 <article class="dash-card">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Maia human policy</p>
-                      <h3>How human are your misses?</h3>
+                      <p class="eyebrow">Against players of your rating</p>
+                      <h3>Were the right moves findable?</h3>
                     </div>
                   </div>
                   <div id="body-maia-intuition"></div>
@@ -2147,8 +2141,8 @@
                 <article class="dash-card">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Positions you steer into</p>
-                      <h3>Volatility steering</h3>
+                      <p class="eyebrow">What your moves do to the position</p>
+                      <h3>Calm or sharp?</h3>
                     </div>
                     <span class="dash-badge">All games</span>
                   </div>
@@ -2157,7 +2151,7 @@
                 <article class="dash-card dash-card--span2">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Pattern × findability</p>
+                      <p class="eyebrow">By pattern</p>
                       <h3>Missed tactics</h3>
                     </div>
                     <span class="dash-badge">All games</span>
@@ -2167,12 +2161,22 @@
                 <article class="dash-card">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Mean volatility per game</p>
-                      <h3>Sharpness profile</h3>
+                      <p class="eyebrow">Win rate by kind of game</p>
+                      <h3>Calm games and sharp games</h3>
                     </div>
                     <span class="dash-badge">All games</span>
                   </div>
                   <div id="body-vol-profile"></div>
+                </article>
+                <article class="dash-card dash-card--span2">
+                  <div class="dash-card-head">
+                    <div>
+                      <p class="eyebrow">After an opponent’s mistake</p>
+                      <h3>Chances you were given</h3>
+                    </div>
+                    <span class="dash-badge">All games</span>
+                  </div>
+                  <div id="body-missed-chances"></div>
                 </article>
               </div>
             </section>
@@ -2193,8 +2197,8 @@
                 <article class="dash-card dash-card--span3">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Score, accuracy and post-book quality</p>
-                      <h3>Opening repertoire</h3>
+                      <p class="eyebrow">Score, accuracy and mistakes</p>
+                      <h3>Every opening you played</h3>
                     </div>
                     <div class="dash-seg" id="opening-color-seg">
                       <button type="button" class="dash-seg-btn active" data-opening-color="all">Both</button>
@@ -2207,8 +2211,8 @@
                 <article class="dash-card">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Where prep runs out</p>
-                      <h3>Repertoire depth</h3>
+                      <p class="eyebrow">How long you follow known moves</p>
+                      <h3>Leaving theory</h3>
                     </div>
                   </div>
                   <div id="body-repertoire-depth"></div>
@@ -2235,8 +2239,8 @@
                 <article class="dash-card dash-card--span2">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Winning positions kept, losing ones rescued</p>
-                      <h3>Conversion &amp; resilience</h3>
+                      <p class="eyebrow">Winning positions kept, losing ones saved</p>
+                      <h3>Winning and losing positions</h3>
                     </div>
                     <span class="dash-badge">All games</span>
                   </div>
@@ -2252,6 +2256,16 @@
                   </div>
                   <div id="body-missed-wins"></div>
                 </article>
+                <article class="dash-card dash-card--span3">
+                  <div class="dash-card-head">
+                    <div>
+                      <p class="eyebrow">Your saved repertoire</p>
+                      <h3>Leaving your own book</h3>
+                    </div>
+                    <span class="dash-badge">All games</span>
+                  </div>
+                  <div id="body-book"></div>
+                </article>
               </div>
             </section>
 
@@ -2262,7 +2276,7 @@
                   <div class="dash-card-head">
                     <div>
                       <p class="eyebrow">Win% lost per move as the clock drains</p>
-                      <h3>Scramble decay</h3>
+                      <h3>Low on time</h3>
                     </div>
                     <span class="dash-badge">All games</span>
                   </div>
@@ -2310,12 +2324,22 @@
                 <article class="dash-card dash-card--span3">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Split by rating gap, cross-tabbed with phase</p>
-                      <h3>Opponent-relative performance</h3>
+                      <p class="eyebrow">By rating difference and phase</p>
+                      <h3>Stronger and weaker opponents</h3>
                     </div>
                     <span class="dash-badge">All games</span>
                   </div>
                   <div id="body-opponent-bands"></div>
+                </article>
+                <article class="dash-card dash-card--span3">
+                  <div class="dash-card-head">
+                    <div>
+                      <p class="eyebrow">Your time against the position</p>
+                      <h3>Where the clock goes</h3>
+                    </div>
+                    <span class="dash-badge">All games</span>
+                  </div>
+                  <div id="body-time-use"></div>
                 </article>
               </div>
             </section>
@@ -2325,7 +2349,7 @@
               <div class="dash-card dash-card--flush">
                 <div class="dash-card-head">
                   <div>
-                    <p class="eyebrow">Every analyzed game in this snapshot</p>
+                    <p class="eyebrow">Every game in this report</p>
                     <h3 id="games-title">Games</h3>
                   </div>
                   <input type="search" id="dash-games-search" class="dash-search" placeholder="Filter by opponent, opening or ECO…" />
@@ -2340,9 +2364,9 @@
                         <th data-sort="opening_name">Opening</th>
                         <th data-sort="outcome">Result</th>
                         <th data-sort="accuracy" class="num">Acc.</th>
-                        <th data-sort="total_delta_w" class="num">Δw</th>
+                        <th data-sort="total_delta_w" class="num">Win% lost</th>
                         <th data-sort="blunders" class="num">Blunders</th>
-                        <th>Eval curve</th>
+                        <th>How it went</th>
                         <th>Worst move</th>
                         <th></th>
                       </tr>
@@ -2359,8 +2383,8 @@
               <div class="dash-card dash-card--flush">
                 <div class="dash-card-head">
                   <div>
-                    <p class="eyebrow">Costly and humanly findable — click any card to inspect</p>
-                    <h3>Learnable misses</h3>
+                    <p class="eyebrow">Your costliest mistakes; open one to see the position</p>
+                    <h3>Practice set</h3>
                   </div>
                   <button type="button" id="dash-practice-all" class="insights-primary">Train this set →</button>
                 </div>
@@ -2384,7 +2408,7 @@
             <button type="button" class="pm-tab" data-pm="why">Why you lose</button>
             <button type="button" class="pm-tab" data-pm="how">How to fix it</button>
           </nav>
-          <button type="button" class="pm-deep" data-pm="deep">Deep dive</button>
+          <button type="button" class="pm-deep" data-pm="deep">All the numbers</button>
           <div class="pm-identity" id="pm-identity"></div>
         </header>
         <nav class="pm-secnav hidden" id="pm-secnav" aria-label="Sections on this page"></nav>
@@ -2404,7 +2428,7 @@
         <div class="insights-modal-card">
           <header class="insights-modal-head">
             <div>
-              <span class="insights-modal-eyebrow" id="modal-eyebrow">Flagged miss</span>
+              <span class="insights-modal-eyebrow" id="modal-eyebrow">From your games</span>
               <h3 id="modal-title">Position breakdown</h3>
             </div>
             <button type="button" id="modal-close" class="modal-close-btn" aria-label="Close">&times;</button>
@@ -2417,14 +2441,14 @@
               <div class="modal-meta-card">
                 <div class="meta-row"><span>Move played</span><strong id="modal-move-played">—</strong></div>
                 <div class="meta-row"><span>Best move</span><strong id="modal-move-best" class="accent-green">—</strong></div>
-                <div class="meta-row"><span>Win% lost (Δw)</span><strong id="modal-delta-w">—</strong></div>
-                <div class="meta-row"><span>Findability</span><strong id="modal-findability">—</strong></div>
-                <div class="meta-row"><span>Volatility</span><strong id="modal-volatility">—</strong></div>
+                <div class="meta-row"><span>Win% lost</span><strong id="modal-delta-w">—</strong></div>
+                <div class="meta-row"><span>How findable</span><strong id="modal-findability">—</strong></div>
+                <div class="meta-row"><span>How sharp</span><strong id="modal-volatility">—</strong></div>
               </div>
               <p class="modal-caption" id="modal-caption"></p>
               <div class="modal-actions">
-                <button type="button" id="modal-btn-practice" class="insights-primary">Practice in trainer</button>
-                <button type="button" id="modal-btn-review" class="insights-ghost">Open game review</button>
+                <button type="button" id="modal-btn-practice" class="insights-primary">Practise your mistakes</button>
+                <button type="button" id="modal-btn-review" class="insights-ghost">Open the game</button>
               </div>
             </div>
           </div>

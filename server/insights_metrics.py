@@ -33,7 +33,7 @@ from server.insights_pro import (
 
 #: Raise this whenever a stored report would come out differently. A run made by
 #: an older version is measured again, from its stored reviews, when it is opened.
-METRICS_VERSION = 2
+METRICS_VERSION = 3
 
 PRACTICE_DELTA_W = MISTAKE_MIN
 PRACTICE_FINDABILITY_MIN = 60
@@ -157,9 +157,9 @@ def compute_tier1_metrics(
         return sum(xs) / len(xs) if xs else None
 
     buckets = {
-        "low": {"label": "Low V (<35)", "wins": 0, "n": 0},
-        "mid": {"label": "Mid V (35–60)", "wins": 0, "n": 0},
-        "high": {"label": "High V (>60)", "wins": 0, "n": 0},
+        "low": {"label": "Calm", "wins": 0, "n": 0},
+        "mid": {"label": "In between", "wins": 0, "n": 0},
+        "high": {"label": "Sharp", "wins": 0, "n": 0},
     }
     for row in game_rows:
         mv = float(row["mean_vol"] or 0)
