@@ -110,33 +110,23 @@
 
   const sourceLabel = (s) => (s === "lichess" ? "Lichess" : "Chess.com");
 
-  function practiceHref(kind) {
-    if (kind === "forced") return "/training/forced";
-    if (kind === "defense") return "/training/defense";
-    if (kind === "guess") return "/training/guess-eval";
-    return "/training/mistakes";
-  }
+  const PRACTICE = {
+    openings: "/daily/repertoire", mistakes: "/training/mistakes",
+    endgame: "/training/endgame", convert: "/training/endgame?bucket=winning",
+    forced: "/training/forced", puzzles: "/puzzles", evalhold: "/training/eval-hold",
+    defense: "/training/defense", guess: "/training/guess-eval",
+  };
 
   function goPractice(kind) {
     closeDashboard();
-    const path = practiceHref(kind);
-    if (window.__shellNavigate) window.__shellNavigate(path);
-    else if (window.__shellSwitchTab) window.__shellSwitchTab("train");
+    void window.__shellNavigate(PRACTICE[kind] || "/training/practice");
   }
 
-  /**
-   * Open a game in Game Review. `ply` (1-based, as stored in `review_moves`)
-   * lands the review on the exact move instead of the start of the game — a
-   * flagged miss is useless if the user has to hunt for it.
-   */
+  /** Open a game in Game Review, at a move when one is known (1 is the first). */
   function goReview(gameId, ply) {
     if (!gameId) return;
     closeDashboard();
-    if (window.__shellNavigate) window.__shellNavigate("/game-review");
-    // The vol app owns game loading; it reports its own miss into the status line.
-    if (window.__volOpenGameById) {
-      window.__volOpenGameById(gameId, isNum(ply) ? { ply: Number(ply) } : undefined);
-    }
+    void window.ChessMax.openReview(gameId, isNum(ply) ? ply : undefined);
   }
 
   // ── Launcher status ─────────────────────────────────────────────────────

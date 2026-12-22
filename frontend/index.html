@@ -1068,30 +1068,35 @@
           <li><span aria-hidden="true">◧</span><div><b>Volatility</b>How much the position punished a wrong move, not just the eval.</div></li>
         </ul>
       </div>
-      <div class="review-landing-form" id="reviewLandingForm">
-        <!-- #pgnDrawer is moved in here while empty, and back to the right
-             panel once a game is loaded. One set of controls, one set of
-             listeners. -->
+      <form class="review-landing-form" id="reviewForm">
+        <label for="pgnInput">The game, as PGN</label>
+        <textarea id="pgnInput" class="pgn-input" rows="8" spellcheck="false"
+          placeholder="Paste a game copied from Chess.com, Lichess or any chess program."></textarea>
+        <label class="file-pick btn-block">
+          <input id="pgnFile" type="file" accept=".pgn,text/plain" />
+          <span>Or open a file</span>
+        </label>
+        <fieldset class="review-side">
+          <legend>You played</legend>
+          <label><input type="radio" name="reviewColor" value="" checked /> Find out from the names</label>
+          <label><input type="radio" name="reviewColor" value="white" /> White</label>
+          <label><input type="radio" name="reviewColor" value="black" /> Black</label>
+        </fieldset>
+        <button type="submit" class="btn btn-primary btn-block">Review this game</button>
+        <p id="reviewFormStatus" class="status" role="status"></p>
         <p class="review-landing-alt">
-          Already reviewed a game?
-          <button type="button" class="review-landing-link" data-vol-tab="library">Open your library</button>
+          <button type="button" id="reviewSample" class="review-landing-link">See an example review</button>
+          <a class="review-landing-link" href="/game-review/library">Open your library</a>
         </p>
-      </div>
+      </form>
     </section>
 
     <!-- ── Board + side panel row ────────────────────────────────────────── -->
     <div class="board-row">
 
-      <!-- Engine lines (left side panel, game tab only) -->
-      <aside class="game-left-panel hidden" data-for="game">
-        <div class="micro-label">Engine lines</div>
-        <ol id="topLinesListGame" class="top-lines-list"></ol>
-      </aside>
-
       <div class="board-wrap">
 
-        <!-- Black player row -->
-        <div class="player-strip">
+        <div class="player-strip" id="stripBlack">
           <span class="piece-dot dark"></span>
           <span class="player-label" id="reviewBlackStripName">Black</span>
         </div>
@@ -1142,10 +1147,18 @@
 
         </div>
 
-        <!-- White player row -->
-        <div class="player-strip">
+        <div class="player-strip" id="stripWhite">
           <span class="piece-dot light"></span>
           <span class="player-label" id="reviewWhiteStripName">White</span>
+        </div>
+
+        <div class="review-navigation hidden" data-for="game" role="group" aria-label="Moves">
+          <button id="reviewFirst" type="button" aria-label="First move">⏮</button>
+          <button id="reviewPrevious" type="button" aria-label="Previous move">◀</button>
+          <span id="reviewMoveCounter">— / —</span>
+          <button id="reviewNext" type="button" aria-label="Next move">▶</button>
+          <button id="reviewLast" type="button" aria-label="Last move">⏭</button>
+          <button id="reviewFlip" type="button" class="review-nav-flip">Flip</button>
         </div>
       </div>
 
@@ -1206,13 +1219,6 @@
           <span class="toggle-label">Auto-analyze on edit</span>
         </label>
 
-        <label class="toggle">
-          <!-- Shared state with #soundsToggle via JS -->
-          <input id="soundsToggleEditor" type="checkbox" checked />
-          <span class="toggle-track"><span class="toggle-knob"></span></span>
-          <span class="toggle-label">Sound effects</span>
-        </label>
-
         <div class="panel-divider"></div>
 
         <section id="volExplain" class="vol-explain" aria-live="polite" aria-label="Volatility explanation">
@@ -1242,270 +1248,146 @@
         </div>
       </aside>
 
-      <!-- ── Game right panel (Chess.com-inspired) ───────────────────── -->
-      <aside class="game-right-panel hidden" data-for="game">
-
-        <!-- 0. Collapsible PGN drawer -->
-        <div class="pgn-drawer" id="pgnDrawer">
-          <button class="pgn-drawer-toggle" id="pgnDrawerToggle" type="button">
-            <span class="pgn-drawer-summary" id="pgnDrawerSummary">Load a PGN to begin</span>
-            <span class="pgn-drawer-chevron">▾</span>
-          </button>
-          <div class="pgn-drawer-body" id="pgnDrawerBody">
-            <label class="file-pick btn-block">
-              <input id="pgnFile" type="file" accept=".pgn,text/plain" />
-              <span>Open file</span>
-            </label>
-            <textarea id="pgnInput" class="pgn-input" rows="4" spellcheck="false"
-              placeholder="Paste a PGN here, or use Open file above…"></textarea>
-            <div class="btn-grid btn-grid-2">
-              <button id="btnLoadPgn" class="btn">Load PGN</button>
-              <button id="btnAnalyzePgn" class="btn btn-primary">Analyze</button>
-            </div>
-            <button id="btnStopPgn" class="btn btn-stop btn-block" disabled>Stop</button>
-            <div class="pgn-drawer-toggles">
-              <label class="toggle">
-                <input id="deepToggleGame" type="checkbox" />
-                <span class="toggle-track"><span class="toggle-knob"></span></span>
-                <span class="toggle-label">Deep analysis</span>
-              </label>
-              <label class="toggle">
-                <input id="arrowToggleGame" type="checkbox" checked />
-                <span class="toggle-track"><span class="toggle-knob"></span></span>
-                <span class="toggle-label">Show best-move arrow</span>
-              </label>
-              <label class="toggle">
-                <input id="soundsToggle" type="checkbox" checked />
-                <span class="toggle-track"><span class="toggle-knob"></span></span>
-                <span class="toggle-label">Sound effects</span>
-              </label>
-              <label class="drawer-select" for="findModeSelect">
-                <span class="drawer-select-label">Findability panel</span>
-                <select id="findModeSelect">
-                  <option value="always" selected>Always show</option>
-                  <option value="2">Only when the best move gains ≥ 2% win</option>
-                  <option value="5">Only when the best move gains ≥ 5% win</option>
-                  <option value="10">Only when the best move gains ≥ 10% win</option>
-                </select>
-              </label>
-              <!-- Contextual piece values on the board. Off by default and
-                   fetched per position on demand: it costs one engine search
-                   per piece, so it is not something to leave running while
-                   arrow-keying through a game. -->
-              <label class="drawer-check" for="pieceValuesToggle">
-                <input type="checkbox" id="pieceValuesToggle" />
-                <span>Show piece values</span>
-              </label>
-              <button id="btnFlipGame" class="btn btn-block">Flip board</button>
-            </div>
-          </div>
+      <!-- ── Review panel ───────────────────────────────────────────────── -->
+      <aside class="game-right-panel hidden" data-for="game" aria-label="Review">
+        <div class="review-status">
+          <span id="gameStatus" class="status" role="status"></span>
+          <button id="btnStopPgn" type="button" class="btn btn-stop hidden">Stop</button>
+          <progress id="reviewProgress" class="hidden" max="1" value="0" aria-label="Analysis progress"></progress>
         </div>
 
-        <!-- 1. Chess.com-style review summary -->
-        <section id="gameStats" class="review-summary hidden" aria-label="Game review summary">
-
-          <!-- Coach bubble -->
-          <!-- Steering advice + the level verdict. Empty and hidden until a
-               ply actually has something to say. -->
-          <div id="reviewNotes" class="review-notes hidden"></div>
-
-          <div id="reviewCoach" class="rs-coach">
-            <span class="rs-coach-avatar" aria-hidden="true">
-              <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
-                <circle cx="20" cy="14.5" r="7.5" fill="#f0d9b8"/>
-                <path d="M8 34c0-6.6 5.4-11 12-11s12 4.4 12 11" fill="#3a4b5c"/>
-                <path d="M12.6 11.5c1-4.6 4.2-6.6 7.4-6.6s6.4 2 7.4 6.6c-2.2-1.2-4.7-1.6-7.4-1.6s-5.2.4-7.4 1.6z" fill="#5a3d2b"/>
-                <rect x="14.5" y="12.8" width="4" height="1.7" rx="0.8" fill="#3a2a1c"/>
-                <rect x="21.5" y="12.8" width="4" height="1.7" rx="0.8" fill="#3a2a1c"/>
-              </svg>
-            </span>
-            <div class="rs-coach-bubble">
-              <p id="reviewCoachText">Analyze a game to receive coaching feedback.</p>
+        <section id="reviewMoveCard" class="review-move-card" aria-live="polite" aria-label="This move">
+          <div id="moveView">
+            <div class="review-move-title-row">
+              <strong id="reviewMoveSan"></strong>
+              <span id="reviewMoveBadge" class="review-move-badge"></span>
+            </div>
+            <p id="reviewMoveCoach" class="review-move-coach"></p>
+            <dl class="review-move-metrics">
+              <div><dt>Evaluation</dt><dd id="reviewMoveEval">—</dd></div>
+              <div><dt>Win chance</dt><dd id="reviewMoveWin">—</dd></div>
+              <div><dt>Accuracy</dt><dd id="reviewMoveAccuracy">—</dd></div>
+              <div><dt>Volatility</dt><dd id="reviewMoveVol">—</dd></div>
+            </dl>
+            <div id="reviewNotes" class="review-notes hidden"></div>
+            <p id="reviewBestMoveRow" class="review-best-move hidden">
+              <span>Best move</span> <strong id="reviewBestMove"></strong>
+            </p>
+            <div id="reviewFindability" class="review-find hidden"></div>
+            <div class="review-actions">
+              <button id="retryStart" type="button" class="btn btn-primary hidden">Try again</button>
+              <button id="saveCard" type="button" class="btn hidden">Save for practice</button>
+              <a id="playFromHere" class="btn" href="/training/playout">Play from here</a>
+            </div>
+            <p id="actionStatus" class="status" role="status"></p>
+          </div>
+          <div id="retryView" class="hidden">
+            <h3 id="retryTitle"></h3>
+            <p id="retryText"></p>
+            <form id="retryForm" class="review-retry-form">
+              <label for="retryMove">Move a piece, or type a move</label>
+              <input id="retryMove" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Nf3" />
+              <button class="btn" type="submit">Play it</button>
+            </form>
+            <div class="review-actions">
+              <button id="retryShow" type="button" class="btn">Show the answer</button>
+              <button id="retryNext" type="button" class="btn btn-primary hidden">Next mistake</button>
+              <button id="retryClose" type="button" class="btn">Back to the review</button>
             </div>
           </div>
+        </section>
 
-          <!-- Opening -->
-          <div id="reviewOpening" class="rs-opening hidden"></div>
+        <section id="moveListWrap" class="move-list-wrap" aria-label="Moves"><ol id="moveList"></ol></section>
 
-          <!-- Eval graph -->
-          <div id="chartWrap" class="rs-graph chart-wrap hidden">
-            <canvas id="chart"></canvas>
-            <div id="heatBand" class="heat-band hidden"></div>
+        <section id="gameStats" class="review-summary hidden" aria-label="The whole game">
+          <p id="reviewCoachText" class="review-coach"></p>
+          <p id="reviewOpening" class="rs-opening hidden"></p>
+          <div class="rs-graph"><canvas id="chart" role="img" aria-label="Win chance and volatility by move"></canvas></div>
+          <p class="rs-graph-key"><span class="key-white">White’s win chance</span> <span class="key-vol">Volatility</span></p>
+          <div class="rs-side" role="group" aria-label="Which side you played">
+            <span>You played</span>
+            <button type="button" class="seg-btn" data-side="white">White</button>
+            <button type="button" class="seg-btn" data-side="black">Black</button>
           </div>
-
-          <!-- Player names header -->
-          <div class="rs-row rs-names-row">
-            <span></span>
-            <span class="rs-player-name" id="reviewWhiteName">White</span>
-            <span class="rs-player-name" id="reviewBlackName">Black</span>
-          </div>
-
-          <!-- Players -->
-          <div class="rs-row rs-players-row">
-            <span class="rs-row-label">Players</span>
-            <div class="rs-player" data-side="white">
-              <span class="rs-avatar rs-avatar--white" aria-hidden="true">♟</span>
-            </div>
-            <div class="rs-player" data-side="black">
-              <span class="rs-avatar rs-avatar--black" aria-hidden="true">♟</span>
-            </div>
-          </div>
-
-          <!-- Accuracy -->
-          <div class="rs-row rs-accuracy-row">
-            <span class="rs-row-label">Accuracy</span>
-            <span class="rs-acc-box" id="statWhiteAcc">—</span>
-            <span class="rs-acc-box" id="statBlackAcc">—</span>
-          </div>
-
-          <div class="rs-divider"></div>
-
-          <!-- Classification breakdown (icon-per-row, count per side) -->
-          <div class="rs-class-table" id="reviewClassTable"></div>
-
-          <!-- Key moments (turning points; click to jump) -->
+          <table class="rs-table">
+            <thead><tr><td></td><th id="reviewWhiteName" scope="col">White</th><th id="reviewBlackName" scope="col">Black</th></tr></thead>
+            <tbody id="reviewClassTable"></tbody>
+          </table>
           <div id="reviewKeyMoments" class="rs-key-moments hidden"></div>
-
-          <div class="rs-avgvol">
-            <span>Average volatility</span>
-            <strong id="statAvgVol">—</strong>
-          </div>
-
-          <button type="button" id="btnStartReview" class="rs-start-btn">Start Review</button>
+          <button type="button" id="retryAll" class="btn btn-primary btn-block hidden"></button>
         </section>
 
-        <section id="reviewMoveCard" class="review-move-card hidden" aria-live="polite">
-          <div class="review-move-card-head">
-            <div>
-              <span class="review-kicker" id="reviewMoveNumber">Move —</span>
-              <div class="review-move-title-row">
-                <strong id="reviewMoveSan">—</strong>
-                <span id="reviewMoveBadge" class="review-move-badge"></span>
-              </div>
-            </div>
-            <div class="review-move-accuracy">
-              <span>Move accuracy</span>
-              <strong id="reviewMoveAccuracy">—</strong>
-            </div>
-          </div>
-          <div class="review-move-metrics">
-            <div><span>Evaluation</span><strong id="reviewMoveEval">—</strong></div>
-            <div><span>Win probability</span><strong id="reviewMoveWin">—</strong></div>
-            <div><span>Expected loss</span><strong id="reviewMoveLoss">—</strong></div>
-          </div>
-          <div id="reviewBestMoveRow" class="review-best-move hidden">
-            <span>Top engine move</span>
-            <strong id="reviewBestMove">—</strong>
-          </div>
-        </section>
+        <details class="review-more">
+          <summary>Engine lines</summary>
+          <ol id="topLinesListGame" class="top-lines-list"></ol>
+        </details>
 
-        <!-- 2. Move explainer card (Chess.com style) -->
-        <section id="volExplainGame" class="move-explainer-card" aria-live="polite" aria-label="Volatility explanation">
-          <div class="move-explainer-head">
-            <span id="volExplainBadgesGame" class="vol-explain-badges"></span>
-            <span id="volExplainSummaryGame" class="move-explainer-summary">
-              Load and analyze a game to see why each move's volatility is what it is.
-            </span>
+        <details class="review-more">
+          <summary>Display and export</summary>
+          <div class="review-options">
+            <label class="toggle">
+              <input id="arrowToggleGame" type="checkbox" checked />
+              <span class="toggle-track"><span class="toggle-knob"></span></span>
+              <span class="toggle-label">Show arrows on mistakes</span>
+            </label>
+            <label class="toggle">
+              <input id="pieceValuesToggle" type="checkbox" />
+              <span class="toggle-track"><span class="toggle-knob"></span></span>
+              <span class="toggle-label">Show what each piece is worth here</span>
+            </label>
+            <label class="drawer-select" for="findModeSelect">
+              <span class="drawer-select-label">“How hard to find”</span>
+              <select id="findModeSelect">
+                <option value="always">Always show</option>
+                <option value="2">When the best move gains 2% or more</option>
+                <option value="5">When the best move gains 5% or more</option>
+                <option value="10">When the best move gains 10% or more</option>
+              </select>
+            </label>
+            <a id="exportPgn" class="btn hidden" download>Download annotated PGN</a>
           </div>
-          <div id="volExplainStackGame" class="vol-explain-stack" hidden>
-            <div class="vol-explain-stack-bar" id="volExplainStackBarGame"></div>
-            <ul class="vol-explain-stack-legend" id="volExplainStackLegendGame"></ul>
-          </div>
-          <p id="volExplainHintGame" class="vol-explain-hint" hidden></p>
-        </section>
+          <p id="engineNote" class="review-engine-note"></p>
+        </details>
 
-        <!-- 3. Move list -->
-        <div id="moveListWrap" class="move-list-wrap hidden">
-          <div class="review-section-title">Moves</div>
-          <div id="moveList"></div>
-        </div>
-
-        <div id="reviewNavigation" class="review-navigation hidden" aria-label="Review navigation">
-          <button id="reviewFirst" type="button" title="First move">⏮</button>
-          <button id="reviewPrevious" type="button" title="Previous move">◀</button>
-          <span id="reviewMoveCounter">— / —</span>
-          <button id="reviewNext" type="button" title="Next move">▶</button>
-          <button id="reviewLast" type="button" title="Last move">⏭</button>
-          <button id="reviewFlip" type="button" class="review-nav-flip" title="Flip board">⇅ Flip</button>
-        </div>
-
-        <div class="panel-status">
-          <span id="gameStatus" class="status"></span>
-          <span id="plyStatus" class="status dim"></span>
-        </div>
+        <button type="button" id="reviewAnother" class="btn btn-block">Review another game</button>
       </aside>
 
     </div><!-- /.board-row -->
 
-    <!-- ── Library panel (saved local analyses) ──────────────────────────── -->
+    <!-- ── Library: every reviewed game ──────────────────────────────────── -->
     <section class="library-panel hidden" data-for="library">
-      <div class="library-drop" id="libraryDrop">
+      <header class="library-head">
         <div>
-          <h2>Saved Games Library</h2>
-          <p>Drop PGNs or ZIPs here, or choose files. Games are analyzed locally and saved to your account.</p>
+          <h1>Your games</h1>
+          <p id="libraryCount">Every game you or a sync has reviewed.</p>
         </div>
-        <label class="file-pick">
-          <input id="libraryFileInput" type="file" accept=".pgn,.zip,text/plain,application/zip" multiple />
-          <span>Import files</span>
-        </label>
-      </div>
+        <a class="btn" href="/profile">Connect Chess.com or Lichess</a>
+      </header>
 
-      <div class="library-paste">
-        <div class="library-paste-header">
-          <h3>Paste PGN</h3>
-          <p>Paste one or more games below. Headers like <code>[White]</code>, <code>[WhiteElo]</code>,
-            <code>[BlackElo]</code> are extracted automatically.
-          </p>
+      <details class="library-import">
+        <summary>Import PGN files or text</summary>
+        <div class="library-drop" id="libraryDrop">
+          <label class="file-pick">
+            <input id="libraryFileInput" type="file" accept=".pgn,.zip,text/plain,application/zip" multiple />
+            <span>Choose files</span>
+          </label>
+          <p>Or drop PGN or ZIP files here. One file can hold many games.</p>
         </div>
-        <textarea id="libraryPgnInput" class="library-pgn-input" rows="8" spellcheck="false"
-          placeholder="[Event &quot;Live Chess&quot;]&#10;[White &quot;Player1&quot;]&#10;[Black &quot;Player2&quot;]&#10;[WhiteElo &quot;1400&quot;]&#10;[BlackElo &quot;1350&quot;]&#10;[Result &quot;1-0&quot;]&#10;&#10;1. e4 e5 2. Nf3 Nc6 ..."></textarea>
-        <button id="btnLibraryPaste" class="btn btn-primary btn-block">Import pasted PGN</button>
-      </div>
-
-      <div id="libraryProgress" class="library-progress hidden"></div>
+        <label for="libraryPgnInput">Or paste one or more games</label>
+        <textarea id="libraryPgnInput" class="library-pgn-input" rows="6" spellcheck="false"></textarea>
+        <button id="btnLibraryPaste" type="button" class="btn btn-primary">Import pasted games</button>
+      </details>
+      <p id="libraryProgress" class="library-progress hidden" role="status"></p>
 
       <div class="library-filters">
-        <label>
-          <span class="micro-label">From</span>
-          <input id="libraryDateFrom" type="date" />
-        </label>
-        <label>
-          <span class="micro-label">To</span>
-          <input id="libraryDateTo" type="date" />
-        </label>
-        <label>
-          <span class="micro-label">Opponent</span>
-          <input id="libraryOpponent" type="search" placeholder="Name" />
-        </label>
-        <label>
-          <span class="micro-label" title="Only show games whose average volatility is at least this">Min avg volatility</span>
-          <input id="libraryMinV" type="number" min="0" max="100" step="1" placeholder="0" />
-        </label>
-        <label>
-          <span class="micro-label">Max avg V</span>
-          <input id="libraryMaxV" type="number" min="0" max="100" step="1" placeholder="100" />
-        </label>
-        <label>
-          <span class="micro-label">Class</span>
-          <select id="libraryClassKey">
-            <option value="">Any</option>
-            <option value="brilliant">Brilliant</option>
-            <option value="great">Great</option>
-            <option value="best">Best</option>
-            <option value="excellent">Excellent</option>
-            <option value="good">Good</option>
-            <option value="book">Book</option>
-            <option value="inaccuracy">Inaccuracy</option>
-            <option value="mistake">Mistake</option>
-            <option value="miss">Miss</option>
-            <option value="blunder">Blunder</option>
-            <option value="practical">Practical</option>
-            <option value="simplification">Simplification</option>
+        <label><span>Player or opening</span><input id="librarySearch" type="search" placeholder="Name" /></label>
+        <label><span>Sort by</span>
+          <select id="libraryOrder">
+            <option value="played">Date played</option>
+            <option value="reviewed">Date reviewed</option>
+            <option value="costliest">Most given away</option>
+            <option value="sharpest">Sharpest</option>
           </select>
-        </label>
-        <label>
-          <span class="micro-label">Min count</span>
-          <input id="libraryClassMin" type="number" min="1" step="1" placeholder="1" />
         </label>
       </div>
 
@@ -1513,27 +1395,18 @@
         <table class="library-table">
           <thead>
             <tr>
-              <th>Date analyzed</th>
-              <th>White</th>
-              <th>Elo</th>
-              <th>Black</th>
-              <th>Elo</th>
-              <th>Result</th>
-              <th>Plies</th>
-              <th>Avg V</th>
-              <th>Eval</th>
-              <th>White acc</th>
-              <th>Black acc</th>
-              <th>Blunders</th>
-              <th>Actions</th>
+              <th scope="col">Played</th><th scope="col">Opponent</th><th scope="col">Result</th>
+              <th scope="col">Opening</th><th scope="col">Accuracy</th><th scope="col">Blunders</th>
+              <th scope="col">Your win chance</th><th scope="col">Sharpness</th><th scope="col"><span class="cm-sr">Actions</span></th>
             </tr>
           </thead>
-          <tbody id="libraryTableBody">
-            <tr>
-              <td colspan="13" class="library-empty">No saved games yet.</td>
-            </tr>
-          </tbody>
+          <tbody id="libraryTableBody"></tbody>
         </table>
+      </div>
+      <div class="library-pages">
+        <button type="button" class="btn" id="libraryBack">Newer</button>
+        <span id="libraryPage"></span>
+        <button type="button" class="btn" id="libraryMore">Older</button>
       </div>
     </section>
 

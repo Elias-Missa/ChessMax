@@ -14,10 +14,16 @@ from datetime import datetime, timezone
 from typing import Any
 
 import chess
+import chess.engine
 import chess.pgn
 
 from chess_vol.analyze import PlyResult, analyze_pgn
-from chess_vol.game_review import attach_move_reviews, build_game_review_summary
+from chess_vol.game_review import (
+    attach_move_reviews,
+    build_game_review_summary,
+    coach_line,
+    move_accuracy,
+)
 from core.clocks import MoveTime, low_clock_seconds, move_times
 from core.evaluation import win_prob_cp
 from core.findability import FindabilityConstants
@@ -114,6 +120,27 @@ def opening_name(headers: Any, meta: dict[str, Any] | None = None) -> str | None
     return name or None
 
 
+def known_game(
+    connection: Any, user_id: int, *, game_id: str | None, pgn: str
+) -> Any | None:
+    """The caller's own copy of this game, so that a review never doubles it.
+
+    A synced game is stored under the site's id. Pasting the same game, or
+    asking for a deeper look at it, has only the text; the site's link in the
+    headers says that they are one game.
+    """
+
+    url = game_identity.game_url(pgn)
+    if game_id is None and url is None:
+        return None
+    return connection.execute(
+        "SELECT g.game_id, g.pgn FROM reviews r JOIN games g ON g.game_id = r.game_id "
+        "WHERE r.user_id = ? AND (g.game_id = ? OR instr(g.pgn, ?) > 0) "
+        "ORDER BY g.game_id = ? DESC LIMIT 1",
+        (user_id, game_id, f'"{url}"' if url else "\0", game_id),
+    ).fetchone()
+
+
 def upsert_game(
     connection: Any,
     *,
@@ -173,6 +200,14 @@ def _int_or_none(value: Any) -> int | None:
         return int(value) if value is not None and str(value).strip() != "" else None
     except (TypeError, ValueError):
         return None
+
+
+def rating_from_pgn(pgn: str, color: str) -> int | None:
+    """The player's rating as the PGN states it, when it is a believable one."""
+
+    headers = chess.pgn.read_headers(io.StringIO(pgn))
+    rating = _int_or_none(headers.get(f"{color.capitalize()}Elo")) if headers else None
+    return rating if rating is not None and 100 <= rating <= 3500 else None
 
 
 def find_review(
@@ -335,7 +370,8 @@ def analyze_and_store(
     book = grade_plies(plies, user_color)
     for ply, graded in zip(plies, book, strict=True):
         top_lines = [
-            {"uci": t.uci, "san": t.san, "eval_cp": t.eval_cp, "pv_san": list(t.pv_san)}
+            {"uci": t.uci, "san": t.san, "eval_cp": t.eval_cp, "mate": t.mate,
+             "pv_san": list(t.pv_san)}
             for t in (ply.volatility.top_lines or [])
         ]
         detail: dict[str, Any] = {
@@ -572,6 +608,7 @@ def _stored_ply(row: Any) -> Any | None:
             TopLine(
                 uci=str(line["uci"]), san=str(line.get("san") or line["uci"]),
                 pv_san=list(line.get("pv_san") or []), eval_cp=int(line["eval_cp"]),
+                mate=line.get("mate"),
             )
             for line in detail.get("top_lines") or []
         ]
@@ -587,6 +624,83 @@ def _stored_ply(row: Any) -> Any | None:
         )
     except (KeyError, TypeError, ValueError):
         return None
+
+
+def move_notes(rows: Sequence[Any]) -> list[dict[str, Any] | None]:
+    """What a live review says about each move, rebuilt for a stored one.
+
+    Accuracy, the chances before and after and the coach line all follow from
+    stored columns, so they are worked out on reading instead of being saved.
+    ``None`` for a move that was never graded.
+    """
+
+    plies = [_stored_ply(row) for row in rows]
+    out: list[dict[str, Any] | None] = []
+    for index, (row, ply) in enumerate(zip(rows, plies, strict=True)):
+        if ply is None or row["delta_w"] is None or not row["classification"]:
+            out.append(None)
+            continue
+        loss = float(row["delta_w"]) / 100.0
+        before = float(row["win_prob"])
+        after = max(0.0, before - loss)
+        next_ply = plies[index + 1] if index + 1 < len(plies) else None
+        out.append({
+            "accuracy": 100.0 if row["is_book"] else move_accuracy(loss),
+            "expected_points_before": before,
+            "expected_points_after": after,
+            "coach": coach_line(
+                ply, next_ply, str(row["classification"]), before, after,
+                json.loads(row["tactic_tags"] or "[]"),
+            ),
+        })
+    return out
+
+
+_MARKS = {
+    "brilliant": chess.pgn.NAG_BRILLIANT_MOVE, "great": chess.pgn.NAG_GOOD_MOVE,
+    "inaccuracy": chess.pgn.NAG_DUBIOUS_MOVE, "mistake": chess.pgn.NAG_MISTAKE,
+    "miss": chess.pgn.NAG_MISTAKE, "blunder": chess.pgn.NAG_BLUNDER,
+}
+
+
+def annotated_pgn(connection: Any, review_id: str, *, user_id: int) -> str | None:
+    """A review as PGN that other programs can open. ``None`` when there is none."""
+
+    review = connection.execute(
+        "SELECT g.pgn FROM reviews r JOIN games g ON g.game_id = r.game_id "
+        "WHERE r.review_id = ? AND r.user_id = ? AND r.status = 'complete'",
+        (review_id, user_id),
+    ).fetchone()
+    game = chess.pgn.read_game(io.StringIO(review["pgn"])) if review else None
+    if game is None:
+        return None
+    rows = connection.execute(
+        "SELECT * FROM review_moves WHERE review_id = ? ORDER BY ply", (review_id,)
+    ).fetchall()
+    for node, row, note in zip(list(game.mainline()), rows, move_notes(rows), strict=False):
+        if note is None:
+            continue
+        detail = json.loads(row["detail"])
+        if row["classification"] in _MARKS:
+            node.nags = {_MARKS[row["classification"]]}
+            node.comment = note["coach"]
+            best = (detail.get("top_lines") or [{}])[0]
+            _add_variation(node.parent, best.get("pv_san") or [])
+        if detail.get("eval_after_cp") is not None:
+            score = chess.engine.Cp(int(detail["eval_after_cp"]))
+            node.set_eval(chess.engine.PovScore(score, chess.WHITE))
+    return str(game) + "\n"
+
+
+def _add_variation(node: Any, sans: Sequence[str]) -> None:
+    board = node.board()
+    for san in sans:
+        try:
+            move = board.parse_san(san)
+        except ValueError:
+            return
+        node = node.add_variation(move)
+        board.push(move)
 
 
 def _stored_final_eval(row: Any) -> int | None:
@@ -722,7 +836,12 @@ _LIST_FIELDS = """r.review_id, r.game_id, r.user_color, r.user_rating, r.depth_t
     r.fixable_loss, r.total_loss, r.loss_type, r.created_at, g.white_name, g.black_name,
     g.white_rating, g.black_rating, g.result, g.played_at, g.time_class, g.source, g.opening_name"""
 
-LIST_ORDER = {"played": "COALESCE(g.played_at, r.created_at)", "reviewed": "r.created_at"}
+LIST_ORDER = {
+    "played": "COALESCE(g.played_at, r.created_at)",
+    "reviewed": "r.created_at",
+    "sharpest": "(SELECT AVG(volatility) FROM review_moves m WHERE m.review_id = r.review_id)",
+    "costliest": "r.total_loss",
+}
 
 
 def list_reviews(
@@ -733,6 +852,7 @@ def list_reviews(
     offset: int = 0,
     search: str = "",
     order: str = "reviewed",
+    game_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """One page of finished reviews, and how many there are in all."""
 
@@ -742,8 +862,13 @@ def list_reviews(
         WHERE r.user_id = ? AND r.status = 'complete'
           AND (g.white_name LIKE ? OR g.black_name LIKE ? OR g.opening_name LIKE ?
                OR (? = '%%' AND g.opening_name IS NULL))
+          AND (? IS NULL OR r.game_id = ?)
+          -- The quick pass is only a stand-in until the full one is there.
+          AND (r.depth_tier = 'full' OR NOT EXISTS (
+              SELECT 1 FROM reviews f WHERE f.user_id = r.user_id AND f.game_id = r.game_id
+                AND f.depth_tier = 'full' AND f.status = 'complete'))
     """
-    params = (user_id, words, words, words, words)
+    params = (user_id, words, words, words, words, game_id, game_id)
     total = connection.execute(f"SELECT COUNT(*) {source}", params).fetchone()[0]
     rows = connection.execute(
         f"SELECT {_LIST_FIELDS} {source} "
@@ -785,12 +910,17 @@ def list_reviews(
 
 
 def delete_review(connection: Any, review_id: str, *, user_id: int) -> bool:
-    """Remove one of the player's reviews. The shared game row stays."""
+    """Remove the player's reviews of that game, quick and full. The game row stays."""
 
+    ids = [
+        row[0] for row in connection.execute(
+            "SELECT review_id FROM reviews WHERE user_id = ? AND game_id = "
+            "(SELECT game_id FROM reviews WHERE review_id = ? AND user_id = ?)",
+            (user_id, review_id, user_id),
+        )
+    ]
     with connection:
-        gone = connection.execute(
-            "DELETE FROM reviews WHERE review_id = ? AND user_id = ?", (review_id, user_id)
-        ).rowcount
-        if gone:
-            connection.execute("DELETE FROM review_moves WHERE review_id = ?", (review_id,))
-    return bool(gone)
+        for one in ids:
+            connection.execute("DELETE FROM review_moves WHERE review_id = ?", (one,))
+            connection.execute("DELETE FROM reviews WHERE review_id = ?", (one,))
+    return bool(ids)

@@ -188,6 +188,16 @@ def _puzzle_hints(connection: sqlite3.Connection) -> None:
     add_columns(connection, "puzzle_progress", (("hinted", "INTEGER NOT NULL DEFAULT 0"),))
 
 
+def _unknown_dates(connection: sqlite3.Connection) -> None:
+    """PGNs write an unknown date as ``????.??.??``, which sorted above every real one."""
+
+    connection.execute("UPDATE games SET played_at = NULL WHERE played_at LIKE '%?%'")
+    connection.execute(
+        "UPDATE games SET played_at = REPLACE(played_at, '.', '-') "
+        "WHERE played_at LIKE '____.__.__'"
+    )
+
+
 #: A game reviewed quickly and then in full has two rows in ``reviews``. Anything
 #: that adds games up reads this view, which keeps the deeper one.
 BEST_REVIEWS_VIEW = """
@@ -216,6 +226,7 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (11, "numbers kept from every report", _insights_over_time),
     (12, "saved study plans", _saved_study_plans),
     (13, "puzzle hints", _puzzle_hints),
+    (14, "unknown game dates", _unknown_dates),
 )
 
 

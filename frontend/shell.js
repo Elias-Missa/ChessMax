@@ -25,10 +25,10 @@ const APPS = {
     root: "vol-root", open: true,
     scripts: [
       BOARD[0], "/static/vendor/lichess/chessboard-adapter.js", BOARD[1], CHART,
-      `${VENDOR}/idb.js`, `${VENDOR}/jszip.min.js`,
-      "/static/vol/library.js", "/static/vol/review-ui.js", "/static/vol/app.js",
+      `${VENDOR}/idb.js`, `${VENDOR}/jszip.min.js`, "/static/vol/review-ui.js",
     ],
-    show: (route) => window.__volSetTab(route.tab),
+    modules: ["/static/vol/app.js"],
+    show: (route, query) => window.__volShow(route.tab, query),
   },
   insights: {
     root: "insights-root",
@@ -235,7 +235,6 @@ function follow(tab) {
   if (window.location.pathname !== route.path) history.pushState({}, "", route.path);
 }
 window.__onPuzzlesTabChange = follow;
-window.__onVolTabChange = follow;
 
 // ── What sections use from each other ────────────────────────────────────
 
@@ -243,10 +242,9 @@ window.__shellNavigate = navigate;
 window.__shellReady = ready;
 
 /** Open a stored game in Game Review, at a move when one is given. */
-window.ChessMax.openReview = async (gameId, ply) => {
-  await navigate("/game-review");
-  return window.__volOpenGameById(gameId, ply ? { ply: Number(ply) } : undefined);
-};
+window.ChessMax.openReview = (gameId, ply) => navigate(
+  `/game-review?game=${encodeURIComponent(gameId)}${ply ? `&ply=${Number(ply)}` : ""}`,
+);
 /** Review a PGN that is not stored yet. */
 window.ChessMax.reviewPgn = async (pgn, color) => {
   await navigate("/game-review");

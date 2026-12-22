@@ -10,7 +10,7 @@ import sqlite3
 import threading
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from core.findability import FindabilityConstants, band_for
@@ -20,13 +20,17 @@ from server.deps import current_user, get_connection
 from server.findability_features import ensure_fresh_findability, score_from_payload
 from server.reviews import (
     analyze_and_store,
+    annotated_pgn,
     create_pending_review,
     delete_review,
     ensure_graded,
     find_review,
     get_review,
+    known_game,
     list_reviews,
     mark_review_error,
+    move_notes,
+    rating_from_pgn,
     regrade_review,
     upsert_game,
 )
@@ -94,6 +98,8 @@ class ReviewStartRequest(BaseModel):
     user_rating: int | None = Field(default=None, ge=100, le=3500)
     depth_tier: Literal["shallow", "full"] = "full"
     game_url: str | None = None
+    #: A game already in the caller's library, to analyse again or deeper.
+    game_id: str | None = Field(default=None, max_length=200)
     meta: dict[str, Any] | None = None
 
 
@@ -188,27 +194,32 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
         meta = dict(body.meta or {})
         if body.game_url:
             meta.setdefault("url", body.game_url)
-        game_id = game_identity.resolve_game_id(
-            source=body.source,
-            pgn=body.pgn,
-            meta=meta,
-            url=body.game_url,
-        )
         connection = db.connect(app.state.db_path)
         try:
-            upsert_game(
-                connection,
-                game_id=game_id,
-                source=body.source,
-                pgn=body.pgn,
-                meta=meta,
-            )
-            existing = find_review(
-                connection,
-                user_id=int(user["id"]),
-                game_id=game_id,
-                depth_tier=body.depth_tier,
-            )
+            known = known_game(connection, int(user["id"]), game_id=body.game_id, pgn=body.pgn)
+            if known is not None:
+                game_id, body.pgn = known["game_id"], known["pgn"]
+            else:
+                game_id = game_identity.resolve_game_id(
+                    source=body.source, pgn=body.pgn, meta=meta, url=body.game_url
+                )
+            # The PGN usually says how strong the player was; a review without a
+            # rating cannot say how likely *they* were to find a move.
+            if body.user_rating is None:
+                body.user_rating = rating_from_pgn(body.pgn, body.user_color)
+            if known is None:
+                upsert_game(
+                    connection, game_id=game_id, source=body.source, pgn=body.pgn, meta=meta
+                )
+            existing = None
+            # A finished full review answers a request for a quick one too.
+            for tier in dict.fromkeys(("full", body.depth_tier)):
+                found = find_review(
+                    connection, user_id=int(user["id"]), game_id=game_id, depth_tier=tier
+                )
+                if tier == body.depth_tier or (found and found["status"] == "complete"):
+                    existing = found
+                    break
             if existing is not None and existing["status"] == "complete":
                 # The same game seen from the other side: the engine work
                 # stands, only whose mistakes they are changes.
@@ -221,7 +232,7 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
                     "cached": True,
                     "status": "complete",
                     "game_id": game_id,
-                    "depth_tier": body.depth_tier,
+                    "depth_tier": existing["depth_tier"],
                 }
 
             review_id = create_pending_review(
@@ -296,7 +307,7 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
         moves = connection.execute(
             "SELECT ply, san, is_user_move, phase, classification, win_prob, delta_w, "
             "volatility, findability, findability_personal, r_find, time_spent, "
-            "clock_remaining, detail FROM review_moves WHERE review_id = ? ORDER BY ply",
+            "clock_remaining, is_book, tactic_tags, detail FROM review_moves WHERE review_id = ? ORDER BY ply",
             (review_id,),
         ).fetchall()
         # The three findability columns are the *score*; the band, the C_A curve
@@ -310,8 +321,8 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
         except (TypeError, ValueError):
             row_rating = None
         move_list = []
-        for m in moves:
-            d = dict(m)
+        for m, note in zip(moves, move_notes(moves), strict=True):
+            d = {**dict(m), "note": note}
             if d.get("detail"):
                 try:
                     d["detail"] = json.loads(d["detail"])
@@ -347,17 +358,34 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
             })
         return payload
 
+    @router.get("/review/{review_id}/pgn")
+    def export_review(
+        review_id: str,
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> Response:
+        """The game as a PGN with evaluations, marks and the coach's comments."""
+
+        text = annotated_pgn(connection, review_id, user_id=int(user["id"]))
+        if text is None:
+            raise HTTPException(status_code=404, detail="Review not found")
+        return Response(text, media_type="application/x-chess-pgn", headers={
+            "Content-Disposition": 'attachment; filename="chessmax-review.pgn"',
+        })
+
     @router.get("/reviews")
     def list_reviews_route(
         limit: int = Query(default=20, ge=1, le=200),
         offset: int = Query(default=0, ge=0),
         q: str = Query(default="", max_length=80),
-        order: Literal["played", "reviewed"] = "reviewed",
+        order: Literal["played", "reviewed", "sharpest", "costliest"] = "reviewed",
+        game_id: str | None = Query(default=None, max_length=200),
         connection: sqlite3.Connection = Depends(get_connection),
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, object]:
         items, total = list_reviews(
-            connection, int(user["id"]), limit=limit, offset=offset, search=q, order=order
+            connection, int(user["id"]), limit=limit, offset=offset, search=q, order=order,
+            game_id=game_id,
         )
         return {"reviews": items, "total": total}
 

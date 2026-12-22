@@ -146,9 +146,7 @@ el("eg-again").addEventListener("click", () => start({ bucket: s.game ? s.game.b
 el("eg-analyse").addEventListener("click", async () => {
   try {
     const { pgn } = await api(`/api/endgame/${s.game.session_id}/pgn`);
-    window.__shellNavigate("/game-review");
-    await window.__shellReady("vol");
-    window.__volAnalyzePgn(pgn);
+    await window.ChessMax.reviewPgn(pgn, s.game.user_color);
   } catch (error) {
     say(error.message);
   }

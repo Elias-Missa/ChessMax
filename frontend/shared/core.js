@@ -190,6 +190,7 @@
   /** After sign-in: take the account's settings and tell it our time zone. */
   async function syncProfile() {
     const profile = await api("/api/profile");
+    window.ChessMax.profile = profile;
     prefs = { ...prefs, ...profile.settings };
     applyPrefs();
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;

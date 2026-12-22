@@ -61,3 +61,10 @@
   padding: 0.75rem 1.25rem;
 }
 .boot-error.hidden { display: none; }
+
+/* Coordinates sit in the corners of the edge squares, where no piece reaches. */
+:root .cg-wrap coords { font: 600 12px/1 sans-serif; opacity: 0.85; }
+:root .cg-wrap coords.files { left: 0; bottom: 1px; height: auto; text-align: right; text-transform: none; }
+:root .cg-wrap coords.files coord { padding-right: 3px; }
+:root .cg-wrap coords.ranks { left: 3px; top: 1px; width: auto; }
+:root .cg-wrap coords.ranks coord { transform: none; }

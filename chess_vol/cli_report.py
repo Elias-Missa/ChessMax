@@ -27,6 +27,7 @@ class TopLineJson(TypedDict):
     san: str
     pv_san: list[str]
     eval_cp: int
+    mate: int | None
 
 
 class ComponentJson(TypedDict):
@@ -192,6 +193,7 @@ def _top_line_to_json(line: TopLine) -> TopLineJson:
         san=line.san,
         pv_san=list(line.pv_san),
         eval_cp=line.eval_cp,
+        mate=line.mate,
     )
 
 

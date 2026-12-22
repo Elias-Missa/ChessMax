@@ -152,8 +152,7 @@ el("playout-end-button").addEventListener("click", async () => {
 el("playout-review-button").addEventListener("click", () => {
   const chess = new Chess(s.initialFen);
   for (const uci of s.moves) play(chess, uci);
-  window.__shellNavigate("/game-review");
-  window.__shellReady("vol").then(() => window.__volAnalyzePgn(chess.pgn()));
+  void window.ChessMax.reviewPgn(chess.pgn(), s.color);
 });
 el("playout-form").addEventListener("submit", async (event) => {
   event.preventDefault();

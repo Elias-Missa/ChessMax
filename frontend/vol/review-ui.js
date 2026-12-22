@@ -22,27 +22,6 @@
     return CLASSIFICATION_STYLES[kind] || null;
   }
 
-  /** Arrow tint for the engine suggestion while reviewing a classified move. */
-  function arrowColorForClassification(kind) {
-    switch (kind) {
-      case "brilliant":
-      case "best":
-      case "excellent":
-        return "rgba(129, 182, 76, 0.85)";
-      case "great":
-      case "good":
-      case "book":
-        return "rgba(92, 139, 176, 0.85)";
-      case "inaccuracy":
-      case "mistake":
-      case "miss":
-      case "blunder":
-        return "rgba(202, 52, 49, 0.85)";
-      default:
-        return null;
-    }
-  }
-
   function squareToOverlayPosition(square, orientation) {
     if (!square || square.length < 2) return null;
     const file = square.charCodeAt(0) - 97;
@@ -91,51 +70,6 @@
     if (!overlayEl) return;
     overlayEl.innerHTML = "";
     overlayEl.classList.add("hidden");
-  }
-
-  const PILL_ORDER = [
-    "brilliant",
-    "great",
-    "best",
-    "excellent",
-    "good",
-    "book",
-    "inaccuracy",
-    "mistake",
-    "miss",
-    "blunder",
-  ];
-
-  function renderClassificationPills(container, counts) {
-    if (!container) return;
-    container.innerHTML = "";
-    const data = counts || {};
-    let any = false;
-    for (const kind of PILL_ORDER) {
-      const n = data[kind] || 0;
-      if (!n) continue;
-      any = true;
-      const style = getClassificationStyle(kind);
-      const pill = document.createElement("span");
-      pill.className = "review-class-pill";
-      pill.dataset.kind = kind;
-      if (style) pill.style.setProperty("--pill-color", style.backgroundColor);
-      const img = renderBadgeIcon(kind, "review-badge-icon review-badge-icon--pill");
-      if (img) pill.appendChild(img);
-      const count = document.createElement("strong");
-      count.textContent = String(n);
-      pill.appendChild(count);
-      const label = document.createElement("span");
-      label.textContent = style ? style.label : kind;
-      pill.appendChild(label);
-      container.appendChild(pill);
-    }
-    if (!any) {
-      const empty = document.createElement("span");
-      empty.className = "review-class-empty";
-      empty.textContent = "—";
-      container.appendChild(empty);
-    }
   }
 
   const FIND_BAND_COLORS = {
@@ -317,13 +251,10 @@
 
   window.ChessReviewUI = {
     CLASSIFICATION_STYLES,
-    FIND_BAND_COLORS,
-    arrowColorForClassification,
     clearBoardOverlay,
     getClassificationStyle,
     renderBadgeIcon,
     renderBoardOverlay,
-    renderClassificationPills,
     renderFindability,
     squareToOverlayPosition,
   };

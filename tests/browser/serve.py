@@ -56,6 +56,7 @@ def main() -> None:
         seed_demo_positions(connection, POSITIONS)
         connection.close()
         app.state.fetch_json = chesscom
+        app.state.fetch_text = lambda *_args, **_kwargs: ""  # a Lichess account without games
         uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 

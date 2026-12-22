@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import math
 import statistics
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 
@@ -12,6 +13,7 @@ import chess
 import chess.pgn
 
 from chess_vol.config import MATE_BASE
+from core.coach import explain
 from core.grading import label_for_loss
 from core.openings import is_book as in_book
 from core.openings import opening_at
@@ -274,27 +276,23 @@ def _is_brilliant(
     return balance_before - balance_after >= generosity
 
 
-def _coach(label: ReviewLabel, best_san: str | None, loss: float) -> str:
-    if label == "book":
-        return "This follows established opening theory."
-    if label == "brilliant":
-        return "A sound sacrifice that preserves the advantage."
-    if label == "great":
-        return "You found the only move that changes the course of the game."
-    if label == "best":
-        return "Best move. You matched the engine's first choice."
-    if label == "excellent":
-        return "Excellent move; it keeps virtually all of the position's value."
-    if label == "good":
-        return "A solid move with only a small concession."
-    suggestion = f" {best_san} was stronger." if best_san else ""
-    if label == "inaccuracy":
-        return f"This gave up {loss * 100:.1f} expected points.{suggestion}"
-    if label == "mistake":
-        return f"This materially changed the position.{suggestion}"
-    if label == "miss":
-        return f"You missed the chance to punish the previous error.{suggestion}"
-    return f"This lost a large share of the position's winning chances.{suggestion}"
+def coach_line(
+    ply: PlyResult,
+    next_ply: PlyResult | None,
+    label: str,
+    before: float,
+    after: float,
+    tags: Sequence[str] = (),
+) -> str:
+    """The sentence shown under a move, from lines both searches already hold."""
+
+    lines = ply.volatility.top_lines
+    replies = next_ply.volatility.top_lines if next_ply is not None else []
+    return explain(
+        ply.fen_before, ply.move_uci, label, before=before, after=after,
+        best_line=lines[0].pv_san if lines else (),
+        reply_line=replies[0].pv_san if replies else (), tags=tags,
+    )
 
 
 def _parse_elo(value: object, default: int = 1500) -> int:
@@ -363,7 +361,7 @@ def attach_move_reviews(
             best_move_san=best.san if best else None,
             best_line_san=tuple(best.pv_san) if best else (),
             eval_after_cp_white=eval_after_white,
-            coach=_coach(label, best.san if best else None, loss),
+            coach=coach_line(prev, next_ply, label, before, after),
         )
 
     for idx in range(1, len(results)):
@@ -379,7 +377,10 @@ def attach_move_reviews(
                 classification="miss",
                 symbol=REVIEW_SYMBOLS["miss"],
                 color=REVIEW_COLORS["miss"],
-                coach=_coach("miss", current.best_move_san, current.expected_points_loss),
+                coach=coach_line(
+                    results[idx], results[idx + 1] if idx + 1 < len(results) else None,
+                    "miss", current.expected_points_before, current.expected_points_after,
+                ),
             )
 
 
@@ -420,17 +421,18 @@ def build_game_review_summary(results: list[PlyResult], pgn: str) -> dict[str, o
 
     white_accuracy = _side_accuracy(sides["white"])
     black_accuracy = _side_accuracy(sides["black"])
-    all_reviews = sides["white"] + sides["black"]
-    worst = max(all_reviews, key=lambda item: item.expected_points_loss, default=None)
+    worst = max(
+        (r for r in results if r.review is not None),
+        key=lambda r: r.review.expected_points_loss, default=None,
+    )
     if worst is None:
         coach = "Analyze a game to receive coach feedback."
-    elif worst.classification in {"blunder", "mistake", "miss"}:
-        coach = (
-            f"The key lesson is tactical awareness: the largest swing cost "
-            f"{worst.expected_points_loss * 100:.1f} expected points. {worst.coach}"
-        )
+    elif worst.review.classification in {"blunder", "mistake", "miss"}:
+        board = chess.Board(worst.fen_before)
+        dots = "." if board.turn == chess.WHITE else "..."
+        coach = f"The game turned on {board.fullmove_number}{dots}{worst.san}. {worst.review.coach}"
     else:
-        coach = "A well-played game. Most moves preserved the position's expected value."
+        coach = "A well-played game with no large mistakes."
     return {
         "players": names,
         "ratings": ratings,

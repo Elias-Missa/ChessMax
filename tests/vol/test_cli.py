@@ -440,8 +440,8 @@ class TestCliReport:
         assert data["analyses"] == 13
         assert data["alt_evals_cp"] == [80, 40, 20, -10, -50]
         assert data["top_lines"] == [
-            {"uci": "e2e4", "san": "e4", "pv_san": ["e4", "e5", "Nf3"], "eval_cp": 120},
-            {"uci": "d2d4", "san": "d4", "pv_san": ["d4", "d5"], "eval_cp": 80},
+            {"uci": "e2e4", "san": "e4", "pv_san": ["e4", "e5", "Nf3"], "eval_cp": 120, "mate": None},
+            {"uci": "d2d4", "san": "d4", "pv_san": ["d4", "d5"], "eval_cp": 80, "mate": None},
         ]
 
         # None-score case

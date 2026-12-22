@@ -31,6 +31,12 @@ class FlagRequest(BaseModel):
     missed: bool = False
 
 
+class CheckRequest(BaseModel):
+    fen: str = Field(min_length=8, max_length=120)
+    move: str = Field(min_length=4, max_length=5)
+    best: str = Field(min_length=4, max_length=5)
+
+
 def build_practice_router(app: FastAPI) -> APIRouter:
     router = APIRouter(prefix="/api")
 
@@ -130,6 +136,21 @@ def build_practice_router(app: FastAPI) -> APIRouter:
             practice.record(connection, int(user["id"]), card_id, remembered=False)
         connection.commit()
         return {"card_id": card_id}
+
+    @router.post("/practice/check")
+    def post_check(
+        body: CheckRequest,
+        user: sqlite3.Row = Depends(current_user),  # noqa: ARG001 — login required
+    ) -> dict[str, Any]:
+        """Grade one try at a position without creating a card."""
+
+        try:
+            if body.move == body.best:
+                return {"solved": True, "best": True}
+            close = practice.near_best(body.fen, body.move, app.state.analyze_fn)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"solved": bool(close), "best": False, "checked": close is not None}
 
     # -- filtered puzzles ---------------------------------------------------
 
