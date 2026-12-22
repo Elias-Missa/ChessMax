@@ -238,7 +238,7 @@ body[data-tab="editor"] #vol-root {
 .review-landing-kicker {
   margin: 0 0 10px;
   color: var(--green);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -315,7 +315,7 @@ body[data-tab="editor"] #vol-root {
 .review-landing .pgn-drawer-chevron { display: none; }
 
 .review-landing .pgn-drawer-summary {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -392,7 +392,7 @@ body[data-tab="editor"] #vol-root {
 }
 
 .panel-title {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -593,7 +593,7 @@ body[data-tab="editor"] #vol-root {
 
 /* ── FEN input ──────────────────────────────────────────────── */
 .micro-label {
-  font-size: 11px;
+  font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   font-weight: 700;
@@ -643,7 +643,7 @@ body[data-tab="editor"] #vol-root {
   background: transparent;
   border: none;
   padding: 5px 14px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
   color: var(--fg-3);
@@ -840,7 +840,7 @@ body[data-tab="editor"] #vol-root {
  * measured 26.7px, so the label spilled past its own column and read as a
  * clipped fragment beside the board. Fit it to the rail. */
 .bar-tag {
-  font-size: 8.5px;
+  font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.01em;
@@ -853,7 +853,7 @@ body[data-tab="editor"] #vol-root {
 
 .bar-readout {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--fg-2);
   text-align: center;
@@ -1016,7 +1016,7 @@ body[data-tab="editor"] #vol-root {
   border: 1px solid rgba(168, 85, 247, 0.45);
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.6);
   color: var(--fg-2);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.35;
 }
 
@@ -1107,7 +1107,7 @@ body[data-tab="editor"] #vol-root {
 
 .pgn-drawer .pgn-input {
   min-height: 60px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .pgn-drawer-toggles {
@@ -1131,7 +1131,7 @@ body[data-tab="editor"] #vol-root {
 
 .drawer-select-label {
   color: var(--fg-3);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1176,7 +1176,7 @@ body[data-tab="editor"] #vol-root {
 .review-player-header small {
   grid-column: 2;
   color: var(--fg-3);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .review-player-black {
@@ -1205,7 +1205,7 @@ body[data-tab="editor"] #vol-root {
 
 .review-versus {
   color: var(--fg-3);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 800;
   text-transform: uppercase;
 }
@@ -1292,7 +1292,7 @@ body[data-tab="editor"] #vol-root {
 .review-coach p {
   margin: 2px 0 0;
   color: var(--fg-2);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -1343,7 +1343,7 @@ body[data-tab="editor"] #vol-root {
 }
 
 .stat-label {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -1461,7 +1461,7 @@ body[data-tab="editor"] #vol-root {
 .move-num {
   padding: 4px 8px 4px 10px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-3);
   text-align: right;
   user-select: none;
@@ -1512,7 +1512,7 @@ body[data-tab="editor"] #vol-root {
   display: inline-block;
   margin-left: 5px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--fg-3);
   min-width: 22px;
   vertical-align: middle;
@@ -1535,7 +1535,7 @@ body[data-tab="editor"] #vol-root {
   display: inline-block;
   margin-left: 4px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 800;
   vertical-align: middle;
 }
@@ -1703,7 +1703,7 @@ body[data-tab="editor"] #vol-root {
 }
 
 .library-table th {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1756,7 +1756,7 @@ body[data-tab="editor"] #vol-root {
 
 .library-paste-header code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   background: var(--surface-2);
   padding: 1px 4px;
   border-radius: 3px;
@@ -1772,7 +1772,7 @@ body[data-tab="editor"] #vol-root {
   border-radius: var(--r-sm);
   color: var(--fg);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.55;
   resize: vertical;
   min-height: 100px;
@@ -1796,7 +1796,7 @@ body[data-tab="editor"] #vol-root {
 
 .library-actions .btn {
   padding: 5px 8px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 @media (max-width: 900px) {
@@ -1845,7 +1845,7 @@ body[data-tab="editor"] #vol-root {
   padding: 8px 10px;
   color: var(--fg-4);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   text-align: center;
 }
 
@@ -1912,24 +1912,13 @@ body[data-tab="editor"] #vol-root {
   gap: 24px;
   padding: 22px 24px 30px;
   margin-top: 12px;
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.06em;
   color: var(--fg-3);
   max-width: 1040px;
   margin-left: auto;
   margin-right: auto;
   border-top: 1px solid var(--border);
-}
-
-/* ── Boot error ─────────────────────────────────────────────── */
-.boot-error {
-  padding: 14px 20px;
-  background: #a82e2e;
-  color: white;
-  font-size: 13px;
-  font-weight: 700;
-  text-align: center;
-  border-bottom: 1px solid rgba(0, 0, 0, .25);
 }
 
 /* ── Chessground host (chessboard-adapter) ──────────────────── */
@@ -1959,7 +1948,7 @@ body[data-tab="editor"] #vol-root {
 /* Coordinate labels — match the existing terminal-y aesthetic. */
 .cg-wrap coords {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.03em;
 }
@@ -2107,7 +2096,7 @@ body[data-tab="game"] .cb-spare-row {
 }
 
 .demo-card h3 {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: .07em;
   text-transform: uppercase;
@@ -2206,7 +2195,7 @@ body[data-tab="game"] .cb-spare-row {
 }
 
 .demo-clock-tag {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: .07em;
@@ -2239,7 +2228,7 @@ body[data-tab="game"] .cb-spare-row {
 }
 
 .famous-meta-label {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: .07em;
@@ -2292,7 +2281,7 @@ body[data-tab="game"] .cb-spare-row {
 }
 
 .famous-status {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-3);
   min-height: 1.1em;
 }
@@ -2449,7 +2438,7 @@ button.vol-bar:hover .vol-info-dot {
   background: rgba(0, 0, 0, 0.55);
   color: rgba(255, 255, 255, 0.85);
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 14px;
   text-align: center;
@@ -2479,7 +2468,7 @@ button.vol-bar:hover .vol-info-dot {
 
 .vol-explain-badge {
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 9.5px;
+  font-size: 12px;
   letter-spacing: 0.04em;
   padding: 2px 6px;
   border-radius: 999px;
@@ -2592,7 +2581,7 @@ button.vol-bar:hover .vol-info-dot {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-2, #c8c8c8);
 }
 
@@ -2629,13 +2618,13 @@ button.vol-bar:hover .vol-info-dot {
 .vol-explain-legend-value {
   margin-left: auto;
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--fg-3, #9a9a9a);
 }
 
 .vol-explain-hint {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.4;
   color: var(--fg-3, #9a9a9a);
   font-style: italic;
@@ -3039,7 +3028,7 @@ body[data-tab="game"] #vol-root .move-list-wrap {
 
 .rs-opening-label {
   color: #98a0aa;
-  font-size: 11px;
+  font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
@@ -3057,7 +3046,7 @@ body[data-tab="game"] #vol-root .move-list-wrap {
 
 .rs-key-moments-title {
   color: #98a0aa;
-  font-size: 11px;
+  font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   margin-bottom: 6px;
@@ -3147,7 +3136,7 @@ body[data-tab="game"] #vol-root .move-list-wrap {
   display: block;
   margin-bottom: 2px;
   color: var(--fg-3);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -3173,7 +3162,7 @@ body[data-tab="game"] #vol-root .move-list-wrap {
   padding: 3px 8px;
   border-radius: 5px;
   color: #fff;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
   text-transform: capitalize;
 }
@@ -3185,7 +3174,7 @@ body[data-tab="game"] #vol-root .move-list-wrap {
 .review-move-accuracy span {
   display: block;
   color: var(--fg-3);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .review-move-accuracy strong {
@@ -3217,7 +3206,7 @@ body[data-tab="game"] #vol-root .move-list-wrap {
 .review-best-move span {
   display: block;
   color: var(--fg-3);
-  font-size: 9px;
+  font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
@@ -3318,7 +3307,7 @@ body[data-tab="game"] #vol-root .move-cell.active {
   text-align: center;
   color: var(--fg-2);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 body[data-tab="game"] #vol-root #gameClassCard {
@@ -3338,7 +3327,7 @@ body[data-tab="game"] #vol-root #gameClassCard::before {
 
 body[data-tab="game"] #vol-root #gameClassCard .stat-note {
   color: #aeb0b7;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.4;
 }
 
@@ -3463,7 +3452,7 @@ body[data-tab="game"] #vol-root .panel-status {
 
 .move-class-extra {
   margin-left: 2px;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .review-move-badge {
@@ -3492,19 +3481,19 @@ body[data-tab="game"] #vol-root .panel-status {
   background: color-mix(in srgb, var(--pill-color, #666) 18%, #15161a);
   border: 1px solid color-mix(in srgb, var(--pill-color, #666) 45%, transparent);
   color: #e8e9ec;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.2;
 }
 
 .review-class-pill strong {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: #fff;
 }
 
 .review-class-empty {
   color: var(--fg-3);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 /* Findability panel (Game Review 2.0 §3) — injected into the move card. */
@@ -3539,7 +3528,7 @@ body[data-tab="game"] #vol-root .panel-status {
 
 .review-find-bestmove-label {
   color: var(--fg-2);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -3570,7 +3559,7 @@ body[data-tab="game"] #vol-root .panel-status {
 /* One line of scope so the meter below is never read as "your move". */
 .review-find-scope {
   margin: 0;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.35;
   color: var(--fg-3);
 }
@@ -3584,7 +3573,7 @@ body[data-tab="game"] #vol-root .panel-status {
 
 .review-find-title {
   color: var(--fg-3);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -3620,7 +3609,7 @@ body[data-tab="game"] #vol-root .panel-status {
   display: flex;
   align-items: center;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
@@ -3649,13 +3638,13 @@ body[data-tab="game"] #vol-root .panel-status {
   display: flex;
   justify-content: space-between;
   color: var(--fg-3);
-  font-size: 9.5px;
+  font-size: 12px;
   letter-spacing: 0.02em;
 }
 
 .review-find-desc,
 .review-find-alt {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--fg-3);
   line-height: 1.35;
 }
@@ -3721,7 +3710,7 @@ body[data-tab="game"] #vol-root .panel-status {
 
 .why-badge {
   align-self: flex-start;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.12em;
   color: #0f1a0a;
@@ -3796,7 +3785,7 @@ body[data-tab="game"] #vol-root .panel-status {
 
 .band-tag {
   display: inline-block;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 800;
   padding: 2px 7px;
   border-radius: 4px;
@@ -3855,7 +3844,7 @@ body[data-tab="game"] #vol-root .panel-status {
 .elo-slider-scale {
   display: flex;
   justify-content: space-between;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--fg-3);
 }
 
@@ -3883,7 +3872,7 @@ body[data-tab="game"] #vol-root .panel-status {
 }
 
 .findability-desc {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--fg-3);
   margin: 0;
 }
@@ -3934,7 +3923,7 @@ body[data-tab="game"] #vol-root .panel-status {
 }
 
 .puzzles-comp-tag {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -3981,7 +3970,7 @@ body[data-tab="game"] #vol-root .panel-status {
 }
 
 .notell-badge {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--fg-3);
   text-transform: uppercase;
@@ -4117,7 +4106,7 @@ body[data-tab="game"] #vol-root .panel-status {
 }
 
 .pv-status {
-  font-size: 11px;
+  font-size: 12px;
   opacity: 0.7;
   padding: 2px 0;
 }

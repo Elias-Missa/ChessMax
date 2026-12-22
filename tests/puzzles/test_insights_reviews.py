@@ -478,7 +478,7 @@ def test_resolve_game_id_shared() -> None:
     assert a == b
 
 
-def test_reviews_list_includes_pgn_and_get_has_moves(tmp_path) -> None:
+def test_reviews_list_is_light_searchable_and_reviews_can_be_deleted(tmp_path) -> None:
     from tests.puzzles.test_mistakes_api import make_client
     import time
 
@@ -516,11 +516,20 @@ def test_reviews_list_includes_pgn_and_get_has_moves(tmp_path) -> None:
     body = got.json()
     assert body["pgn"]
     assert body["moves"]
-    listed = client.get("/api/reviews")
-    assert listed.status_code == 200
-    reviews = listed.json()["reviews"]
-    assert any(r["review_id"] == rid for r in reviews)
-    assert any(r.get("pgn") for r in reviews)
+    listed = client.get("/api/reviews").json()
+    [row] = listed["reviews"]
+    assert listed["total"] == 1 and row["review_id"] == rid
+    assert row["ply_count"] == 1 and row["avg_v"] == 20 and row["sparkline"] == [0.55]
+    # A page of games must not carry every PGN and every per-move detail.
+    assert "pgn" not in row and "detail_json" not in row
+
+    name = row["white_name"][:3]
+    assert client.get("/api/reviews", params={"q": name, "order": "played"}).json()["total"] == 1
+    assert client.get("/api/reviews", params={"q": "nobody"}).json() == {"reviews": [], "total": 0}
+
+    assert client.delete(f"/api/review/{rid}").status_code == 200
+    assert client.delete(f"/api/review/{rid}").status_code == 404
+    assert client.get("/api/reviews").json()["total"] == 0
 
 
 def test_review_get_rebuilds_findability_band_and_curve(tmp_path) -> None:

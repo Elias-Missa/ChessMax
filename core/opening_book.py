@@ -8,7 +8,7 @@ dots it lights (:mod:`core.opening_signals`).
 The ranking follows the clone spec's §6.1 formula::
 
     rank_score = w_masters·popularity + w_peer·peer + w_engine·quality
-                 + w_recency·recency − obscure_penalty
+                 − obscure_penalty
 
 Three things about it are deliberate and easy to get wrong:
 
@@ -21,6 +21,9 @@ Three things about it are deliberate and easy to get wrong:
 * **Engine quality is centipawn *loss*, not evaluation.** Near the start every
   reasonable move evaluates within a few centipawns; ranking on raw eval ranks
   on search noise. Loss against the position's own best move is the signal.
+* **A move the engine did not list ranks as the worst one it did.** The lines
+  come sorted, so an unlisted move is no better than the last of them. Without
+  any engine lines every move gets the same neutral value.
 * **No legal move is ever suppressed.** The spec is explicit (§2.3, §10) that
   "Something else…" must work: ranking decides order and what is shown by
   default, never what is *allowed*. :func:`rank_candidates` will happily return
@@ -49,7 +52,6 @@ class OpeningBookConstants:
     w_masters: float = 0.45
     w_peer: float = 0.25
     w_engine: float = 0.20
-    w_recency: float = 0.10
     engine_loss_scale_cp: float = 60.0
     peer_prior_games: float = 12.0
     obscure_min_share: float = 0.02
@@ -283,22 +285,18 @@ def rank_candidates(
     popularity = _normalized(
         {c.uci: math.log1p(c.master_games) for c in candidates}
     )
-    # Recency stands in as "who plays this" — see the constants file's note.
-    recency = _normalized(
-        {c.uci: float(c.average_rating or 0) for c in candidates}
-    )
-
-    best_loss = min(
-        (c.loss_cp for c in candidates if c.loss_cp is not None), default=None
-    )
+    losses = [c.loss_cp for c in candidates if c.loss_cp is not None]
+    best_loss = min(losses, default=None)
+    unlisted = engine_quality(max(losses, default=None), scale_cp=constants.engine_loss_scale_cp)
 
     for c in candidates:
         quality = engine_quality(c.loss_cp, scale_cp=constants.engine_loss_scale_cp)
         score = (
             constants.w_masters * popularity.get(c.uci, 0.0)
             + constants.w_peer * (c.peer_score if c.peer_score is not None else 0.5)
-            + constants.w_engine * (quality if quality is not None else 0.5)
-            + constants.w_recency * recency.get(c.uci, 0.0)
+            + constants.w_engine * next(
+                (q for q in (quality, unlisted) if q is not None), 0.5
+            )
         )
         # The obscure penalty, and its escape hatch: a rare move that IS the
         # engine's best is a find, not an obscurity. `best_loss == 0` identifies

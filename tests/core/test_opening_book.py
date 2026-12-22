@@ -274,3 +274,16 @@ def test_signals_ride_along_into_the_payload() -> None:
 def test_empty_position_ranks_to_an_empty_list() -> None:
     assert rank_candidates([], constants=CONSTANTS) == []
     assert isinstance(Candidate(uci="e2e4", san="e4").as_dict(), dict)
+
+
+def test_a_move_the_engine_did_not_list_never_beats_its_worst_line() -> None:
+    from core.opening_book import Candidate, rank_candidates
+
+    ranked = rank_candidates([
+        Candidate(uci="a2a3", san="a3", master_games=50, master_share=0.5),
+        Candidate(uci="h2h3", san="h3", master_games=50, master_share=0.5, loss_cp=200),
+        Candidate(uci="e2e4", san="e4", master_games=50, master_share=0.5, loss_cp=0),
+    ])
+    scores = {c.san: c.rank_score for c in ranked}
+    assert ranked[0].san == "e4"
+    assert scores["a3"] == scores["h3"]

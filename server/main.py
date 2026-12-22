@@ -31,8 +31,7 @@ from server.playout import (
     start_playout,
     takeback_playout,
 )
-from server import practice, puzzle_rating
-from server.grading import evaluate_attempt
+from server import puzzle_rating
 from server.modes import default_guess_actuals
 from server.modes_api import build_modes_router
 from server.mistakes_api import build_mistakes_router
@@ -45,6 +44,9 @@ from server.devlabels_api import build_dev_labels_router
 from server.practice_api import build_practice_router
 from server.piecevalues_api import build_piece_values_router
 from server.endgame_api import build_endgame_router
+from server.health_api import build_health_router
+from server.puzzle_api import build_puzzle_router
+from server.training_api import build_training_router
 from server.profile_api import build_profile_router
 from server.study_api import build_study_router
 from server.sync_api import build_sync_router
@@ -54,7 +56,6 @@ from server.repertoire_api import build_repertoire_router
 from server.deps import current_user, get_connection
 from server.recovery import recover_database
 from server.replies import engine_reply
-from server.selection import select_next_position
 from server.stats import load_stats
 
 from chess_vol.server import add_cors_middleware as add_vol_cors_middleware
@@ -77,13 +78,6 @@ class NoCacheStaticFiles(StaticFiles):
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"
         return response
-
-
-class AttemptRequest(BaseModel):
-    move: str = Field(min_length=4, max_length=5)
-    step: int = Field(default=0, ge=0)
-    practice: bool = False
-    """From filtered practice, where the player knows the theme: never rated."""
 
 
 class OpeningsRequest(BaseModel):
@@ -123,6 +117,11 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     # Accounts: register / login / logout / me (sets the session cookie).
     app.include_router(build_auth_router(app))
+
+    # The puzzle feed.
+    app.include_router(build_puzzle_router(app))
+    app.include_router(build_training_router())
+    app.include_router(build_health_router())
 
     # Training modes (eval-hold, defense gym, guess, forced lines).
     app.include_router(build_modes_router(app))
@@ -166,7 +165,6 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     include_duel_routers(app)
 
-
     # Volatility Bar API (/analyze/fen, /analyze/pgn SSE, /healthz) + its CORS policy.
     add_vol_cors_middleware(app)
     app.include_router(vol_api_router)
@@ -190,6 +188,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     # that already have their own prefixes; these paths never collide with /api
     # or /analyze.
     @app.get("/puzzles")
+    @app.get("/profile")
     @app.get("/daily")
     @app.get("/daily/{rest:path}")
     @app.get("/training")
@@ -242,131 +241,6 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         )
         connection.commit()
         return {"selected": db.parse_openings(serialized)}
-
-    @app.get("/api/puzzle/next")
-    def next_puzzle(
-        connection: sqlite3.Connection = Depends(get_connection),
-        user: sqlite3.Row = Depends(current_user),
-    ) -> dict[str, object]:
-        position = select_next_position(
-            connection,
-            user["id"],
-            user["rating"],
-            selected_openings=db.parse_openings(user["selected_openings"]),
-        )
-        if position is None:
-            raise HTTPException(status_code=404, detail="No positions available")
-        return {
-            "position_id": position["id"],
-            "fen": position["fen"],
-            "side_to_move": position["side_to_move"],
-        }
-
-    @app.post("/api/puzzle/{position_id}/attempt")
-    def submit_attempt(
-        position_id: int,
-        request: AttemptRequest,
-        connection: sqlite3.Connection = Depends(get_connection),
-        user: sqlite3.Row = Depends(current_user),
-    ) -> dict[str, object]:
-        position = get_position_by_id(connection, position_id)
-        if position is None:
-            raise HTTPException(status_code=404, detail="Position not found")
-        user_id = int(user["id"])
-        # Starting over is always fine; jumping ahead is not.
-        if request.step != 0 and request.step != puzzle_rating.expected_step(
-            connection, user_id, position_id
-        ):
-            raise HTTPException(
-                status_code=409, detail="This puzzle is not at that move. Start it again."
-            )
-
-        try:
-            outcome = evaluate_attempt(
-                dict(position),
-                request.move,
-                app.state.analyze_fn,
-                step=request.step,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-        if not outcome.is_terminal:
-            # 'continue': no rating delta and no attempts row, only the step.
-            puzzle_rating.set_step(connection, user_id, position_id, outcome.next_step)
-            connection.commit()
-            return {
-                "status": outcome.status,
-                "position_classification": position["classification"],
-                "opponent_move": outcome.opponent_move_san,
-                "opponent_move_uci": outcome.opponent_move_uci,
-                "next_step": outcome.next_step,
-                "solved": False,
-                "user_rating_after": int(user["rating"]),
-            }
-
-        puzzle_rating.set_step(connection, user_id, position_id, None)
-        user_before = int(user["rating"])
-        rated = not request.practice and puzzle_rating.is_rated(
-            connection, user_id, position_id
-        )
-        user_after = user_before
-        if rated:
-            user_after = puzzle_rating.record(
-                connection, user, position, outcome.actual_score
-            )
-        connection.execute(
-            """
-            INSERT INTO attempts (
-                user_id,
-                position_id,
-                user_move,
-                eval_loss,
-                grade,
-                user_rating_before,
-                user_rating_after,
-                rated
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                user_id,
-                position["id"],
-                request.move,
-                outcome.eval_loss,
-                outcome.grade,
-                user_before,
-                user_after,
-                int(rated),
-            ),
-        )
-        connection.commit()
-        if not outcome.solved:
-            practice.add_failed_puzzle(connection, user_id, position, outcome.best_move_uci)
-
-        return {
-            "status": outcome.status,
-            "grade": outcome.grade,
-            "eval_loss": outcome.eval_loss,
-            "best_move": outcome.best_move,
-            "solution_line": outcome.solution_line,
-            "solved": outcome.solved,
-            "user_rating_after": user_after,
-            "position_classification": position["classification"],
-            "position_rating": int(position["rating"]),
-            "rated": rated,
-            "alternative": outcome.alternative,
-            "best_move_uci": outcome.best_move_uci,
-            "solution_uci": (position["solution_moves"] or "").split(),
-            "opening_tag": position["opening_tag"],
-            "can_play_out": outcome.can_play_out,
-            "opponent_move": outcome.opponent_move_san,
-            "opponent_move_uci": outcome.opponent_move_uci,
-            "top_lines": outcome.top_lines,
-            "refutation": outcome.refutation_san,
-            "refutation_uci": outcome.refutation_uci,
-        }
 
     @app.get("/api/playout/capabilities")
     def get_playout_capabilities() -> dict[str, object]:

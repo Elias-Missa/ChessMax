@@ -88,7 +88,7 @@
 
 .insights-kicker {
   margin: 0;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -139,7 +139,7 @@
 
 .insights-hero-stat .label {
   display: block;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -163,7 +163,7 @@
 .insights-hero-stat .hint {
   display: block;
   margin-top: 4px;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   line-height: 1.35;
   color: var(--ins-mute);
 }
@@ -196,7 +196,7 @@
 }
 
 .insights-field label {
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -377,7 +377,7 @@
 
 .insights-ready .eyebrow {
   margin: 0 0 4px;
-  font-size: 0.66rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -418,7 +418,7 @@
 .insights-ready-stats .rs span {
   display: block;
   margin-top: 2px;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -549,7 +549,7 @@
 
 .insights-ready-hint kbd {
   font: inherit;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   background: var(--ins-ink);
   border: 1px solid var(--ins-line);
   border-radius: 4px;
@@ -657,7 +657,7 @@
 .insights-pill {
   display: inline-flex;
   align-items: center;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -781,7 +781,7 @@
 }
 
 .dash-chips span {
-  font-size: 0.66rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -805,7 +805,7 @@
 }
 
 .dash-filter-label {
-  font-size: 0.64rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -819,7 +819,7 @@
   border-radius: 7px;
   color: var(--ins-dim);
   font: inherit;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 700;
   padding: 0.28rem 0.6rem;
   cursor: pointer;
@@ -849,7 +849,7 @@
 }
 
 .dash-filter-count {
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 700;
   color: var(--ins-warn);
   white-space: nowrap;
@@ -959,7 +959,7 @@
 
 .kpi-label {
   display: block;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -1029,7 +1029,7 @@
 
 .dash-card-head .eyebrow {
   margin: 0 0 4px;
-  font-size: 0.64rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.13em;
   text-transform: uppercase;
@@ -1045,7 +1045,7 @@
 
 .dash-badge {
   flex: none;
-  font-size: 0.6rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1100,7 +1100,7 @@
 
 .phase-detail small {
   margin-top: 3px;
-  font-size: 0.66rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -1155,7 +1155,7 @@
 .stat-row .stat span {
   display: block;
   margin-top: 2px;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -1230,7 +1230,7 @@
 }
 
 .leak-impact small {
-  font-size: 0.62rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -1258,7 +1258,7 @@
   color: var(--ins-green-hi);
   border-radius: 7px;
   font: inherit;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 800;
   padding: 0.3rem 0.6rem;
   cursor: pointer;
@@ -1374,7 +1374,7 @@
   z-index: 2;
   background: var(--ins-ink);
   color: var(--ins-mute);
-  font-size: 0.64rem;
+  font-size: 0.75rem;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -1432,7 +1432,7 @@
 .bar-row-value small {
   color: var(--ins-mute);
   font-weight: 700;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .bar-row + p { margin-top: 12px; }
@@ -1491,7 +1491,7 @@
   border-radius: 7px;
   color: var(--ins-dim);
   font: inherit;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 700;
   padding: 0.26rem 0.6rem;
   cursor: pointer;
@@ -1529,7 +1529,7 @@
   border-radius: 7px;
   color: var(--ins-dim);
   font: inherit;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 700;
   padding: 0.28rem 0.6rem;
   cursor: pointer;
@@ -1584,7 +1584,7 @@
 }
 
 .practice-card-badge {
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 800;
   color: var(--ins-bad);
   background: rgba(224, 68, 58, 0.13);
@@ -1604,7 +1604,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 700;
   color: var(--ins-green-hi);
 }
@@ -1657,7 +1657,7 @@
 }
 
 .insights-modal-eyebrow {
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.1em;

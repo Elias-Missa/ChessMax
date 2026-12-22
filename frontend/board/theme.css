@@ -67,7 +67,7 @@ cg-board square.check {
    squares, green on light. */
 .cg-wrap coords {
   font-family: Inter, "Segoe UI", system-ui, sans-serif;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   opacity: 1;
 }

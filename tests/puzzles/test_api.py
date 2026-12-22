@@ -742,3 +742,41 @@ def test_quiet_ratings_and_tactical_ratings_are_separate(tmp_path: Path) -> None
     ratings = client.get("/api/stats").json()["puzzle_ratings"]
     assert ratings["tactical"]["rating"] > ratings["quiet"]["rating"]
     assert ratings["tactical"]["deviation"] < ratings["quiet"]["deviation"]
+
+
+def test_a_hint_shows_a_square_and_makes_the_answer_unrated(tmp_path: Path) -> None:
+    db_path = tmp_path / "trainer.db"
+    position_id = insert_position(db_path, classification="tactical", solution_moves="e2e4")
+    client = make_client(tmp_path, db_path)
+    hint = client.post(f"/api/puzzle/{position_id}/hint", json={"step": 0})
+    assert hint.json() == {"square": "e2"}
+    solved = _attempt(client, position_id, "e2e4").json()
+    assert solved["solved"] is True and solved["rated"] is False
+
+
+def test_showing_the_answer_counts_as_a_miss_and_queues_the_puzzle(tmp_path: Path) -> None:
+    db_path = tmp_path / "trainer.db"
+    position_id = insert_position(db_path, classification="tactical", solution_moves="e2e4")
+    client = make_client(tmp_path, db_path)
+    client.app.state.analyze_fn = ShouldNotBeCalled()
+    shown = client.post(f"/api/puzzle/{position_id}/reveal", json={"step": 0}).json()
+    assert shown["status"] == "failed" and shown["rated"] is True
+    assert shown["solution_uci"] == ["e2e4"]
+    assert client.get("/api/practice/summary").json()["by_kind"]["puzzle"]["total"] == 1
+
+
+def test_health_reports_parts_without_a_login_or_paths(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    client.cookies.clear()
+    body = client.get("/api/health").json()
+    assert body["database"] is True
+    assert set(body) >= {"stockfish", "maia", "maia_ratings"}
+    assert not any("/" in str(value) for value in body.values())
+
+
+def test_training_overview_covers_every_mode(tmp_path: Path) -> None:
+    body = make_client(tmp_path).get("/api/training").json()
+    assert set(body["modes"]) == {
+        "evalhold", "defense", "endgame", "forced", "guess", "mistakes", "practice", "playout",
+    }
+    assert body["recommended"] == {}

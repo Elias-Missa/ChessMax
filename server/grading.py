@@ -225,21 +225,7 @@ def grade_quiet(
     if not top_moves:
         raise RuntimeError("Engine returned no analysis for original position")
 
-    original_for_san = board.copy()
-    top_lines: list[dict[str, Any]] = []
-    for tm in top_moves:
-        move_uci = str(tm["move"])
-        try:
-            pv_uci_raw = tm.get("pv", [move_uci])
-        except AttributeError:
-            pv_uci_raw = [move_uci]
-        pv_uci = [str(m) for m in pv_uci_raw] if pv_uci_raw else [move_uci]
-        top_lines.append({
-            "move_san": original_for_san.san(chess.Move.from_uci(move_uci)),
-            "eval_cp": int(tm["eval"]),
-            "pv_san": uci_line_to_san(original_for_san, pv_uci),
-        })
-
+    top_lines = _describe_lines(board, top_moves)
     best = top_moves[0]
     best_eval = float(best["eval"])
     best_move_uci = str(best["move"])
@@ -292,6 +278,58 @@ def grade_quiet(
         refutation_uci=refutation_uci,
         refutation_san=refutation_san,
     )
+
+
+def reveal_answer(
+    position: dict[str, Any], analyzer: AnalysisFn = analyze, step: int = 0
+) -> AttemptOutcome:
+    """The answer for somebody who gave up: a miss with nothing played."""
+
+    start = chess.Board(str(position["fen"]))
+    board = start.copy()
+    solution = (position.get("solution_moves") or "").split()
+    lines = None
+    if position.get("classification") == "tactical" and step < len(solution):
+        for uci in solution[:step]:
+            board.push_uci(uci)
+        best = chess.Move.from_uci(solution[step])
+    else:
+        top = analyzer(start.fen(), depth=18, multipv=QUIET_MULTIPV).get("top_moves", [])
+        if not top:
+            raise RuntimeError("Engine returned no analysis for this position")
+        best = chess.Move.from_uci(str(top[0]["move"]))
+        lines = _describe_lines(start, top)
+    return AttemptOutcome(
+        status="failed",
+        eval_loss=TACTICAL_MISS_EVAL_LOSS,
+        grade="revealed",
+        best_move=board.san(best),
+        best_move_uci=best.uci(),
+        best_eval=float(position.get("best_eval") or 0.0),
+        solution_line=uci_line_to_san(start, solution) if solution else None,
+        actual_score=0,
+        can_play_out=False,
+        solved=False,
+        opponent_move_uci=None,
+        opponent_move_san=None,
+        next_step=None,
+        top_lines=lines,
+        refutation_uci=None,
+        refutation_san=None,
+    )
+
+
+def _describe_lines(board: chess.Board, top_moves: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for line in top_moves:
+        uci = str(line["move"])
+        pv = [str(m) for m in line.get("pv") or [uci]]
+        out.append({
+            "move_san": board.san(chess.Move.from_uci(uci)),
+            "eval_cp": int(line["eval"]),
+            "pv_san": uci_line_to_san(board, pv),
+        })
+    return out
 
 
 def _analyse_quietly(

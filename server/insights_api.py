@@ -247,7 +247,8 @@ def build_insights_router(app: FastAPI) -> APIRouter:
         rows = connection.execute(
             "SELECT run_id, chesscom_handle, chesscom_handle AS handle, source, window_days, "
             "time_class, status, progress, stage, stage_detail, games_total, games_analyzed, "
-            "games_capped, detail, created_at, updated_at, metrics IS NOT NULL AS has_report "
+            "games_capped, detail, created_at, updated_at, metrics IS NOT NULL AS has_report, "
+            "json_extract(metrics, '$.narrative.verdict.headline') AS headline "
             f"FROM insight_runs WHERE {' AND '.join(clauses)} ORDER BY created_at DESC LIMIT ?",
             params,
         ).fetchall()

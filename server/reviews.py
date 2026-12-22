@@ -717,53 +717,80 @@ def mark_review_error(connection: Any, review_id: str, message: str) -> None:
     connection.commit()
 
 
+#: What the library shows of a game; the PGN and the per-move detail are left out.
+_LIST_FIELDS = """r.review_id, r.game_id, r.user_color, r.user_rating, r.depth_tier, r.accuracy,
+    r.fixable_loss, r.total_loss, r.loss_type, r.created_at, g.white_name, g.black_name,
+    g.white_rating, g.black_rating, g.result, g.played_at, g.time_class, g.source, g.opening_name"""
+
+LIST_ORDER = {"played": "COALESCE(g.played_at, r.created_at)", "reviewed": "r.created_at"}
+
+
 def list_reviews(
     connection: Any,
     user_id: int,
     *,
     limit: int = 20,
     offset: int = 0,
-) -> list[dict[str, Any]]:
-    rows = connection.execute(
-        """
-        SELECT r.*, g.white_name, g.black_name, g.white_rating, g.black_rating,
-               g.result, g.played_at, g.time_class, g.source, g.pgn
-        FROM reviews r
-        JOIN games g ON g.game_id = r.game_id
+    search: str = "",
+    order: str = "reviewed",
+) -> tuple[list[dict[str, Any]], int]:
+    """One page of finished reviews, and how many there are in all."""
+
+    words = f"%{search.strip()}%"
+    source = """
+        FROM reviews r JOIN games g ON g.game_id = r.game_id
         WHERE r.user_id = ? AND r.status = 'complete'
-        ORDER BY r.created_at DESC
-        LIMIT ? OFFSET ?
-        """,
-        (user_id, limit, offset),
+          AND (g.white_name LIKE ? OR g.black_name LIKE ? OR g.opening_name LIKE ?
+               OR (? = '%%' AND g.opening_name IS NULL))
+    """
+    params = (user_id, words, words, words, words)
+    total = connection.execute(f"SELECT COUNT(*) {source}", params).fetchone()[0]
+    rows = connection.execute(
+        f"SELECT {_LIST_FIELDS} {source} "
+        f"ORDER BY {LIST_ORDER[order]} DESC, r.review_id LIMIT ? OFFSET ?",
+        (*params, limit, offset),
     ).fetchall()
-    out: list[dict[str, Any]] = []
+    ids = [row["review_id"] for row in rows]
+    marks = ",".join("?" * len(ids))
+    moves: dict[str, dict[str, Any]] = {
+        row["review_id"]: dict(row)
+        for row in connection.execute(
+            f"""
+            SELECT review_id, COUNT(*) AS ply_count, AVG(volatility) AS avg_v,
+                   SUM(is_user_move = 1 AND classification = 'blunder') AS blunders
+            FROM review_moves WHERE review_id IN ({marks}) GROUP BY review_id
+            """,
+            ids,
+        )
+    }
+    curves: dict[str, list[float]] = {}
+    for row in connection.execute(
+        f"SELECT review_id, win_prob FROM review_moves WHERE review_id IN ({marks}) "
+        "AND is_user_move = 1 AND win_prob IS NOT NULL ORDER BY review_id, ply",
+        ids,
+    ):
+        curves.setdefault(row["review_id"], []).append(row["win_prob"])
+    items = []
     for row in rows:
-        spark = connection.execute(
-            "SELECT win_prob FROM review_moves WHERE review_id = ? AND is_user_move = 1 "
-            "ORDER BY ply",
-            (row["review_id"],),
-        ).fetchall()
-        ply_count = connection.execute(
-            "SELECT COUNT(*) AS n FROM review_moves WHERE review_id = ?",
-            (row["review_id"],),
-        ).fetchone()
-        avg_v = connection.execute(
-            "SELECT AVG(volatility) AS v FROM review_moves WHERE review_id = ?",
-            (row["review_id"],),
-        ).fetchone()
-        blunders = connection.execute(
-            "SELECT COUNT(*) AS n FROM review_moves WHERE review_id = ? "
-            "AND classification = 'blunder'",
-            (row["review_id"],),
-        ).fetchone()
-        out.append({
+        counts = moves.get(row["review_id"], {})
+        items.append({
             **dict(row),
-            "opponent": (
-                row["black_name"] if row["user_color"] == "white" else row["white_name"]
-            ),
-            "sparkline": [r["win_prob"] for r in spark if r["win_prob"] is not None][:40],
-            "ply_count": int(ply_count["n"] or 0) if ply_count else 0,
-            "avg_v": float(avg_v["v"]) if avg_v and avg_v["v"] is not None else None,
-            "blunders": int(blunders["n"] or 0) if blunders else 0,
+            "opponent": row["black_name"] if row["user_color"] == "white" else row["white_name"],
+            "sparkline": curves.get(row["review_id"], [])[:40],
+            "ply_count": counts.get("ply_count", 0),
+            "avg_v": counts.get("avg_v"),
+            "blunders": counts.get("blunders") or 0,
         })
-    return out
+    return items, int(total)
+
+
+def delete_review(connection: Any, review_id: str, *, user_id: int) -> bool:
+    """Remove one of the player's reviews. The shared game row stays."""
+
+    with connection:
+        gone = connection.execute(
+            "DELETE FROM reviews WHERE review_id = ? AND user_id = ?", (review_id, user_id)
+        ).rowcount
+        if gone:
+            connection.execute("DELETE FROM review_moves WHERE review_id = ?", (review_id,))
+    return bool(gone)

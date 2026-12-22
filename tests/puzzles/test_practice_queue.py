@@ -127,7 +127,13 @@ def test_mistakes_rotate_skip_and_accept_equal_moves(tmp_path: Path) -> None:
 
     good = client.post(f"/api/mistakes/{first}/attempt", json={"move": "d2d4"}).json()
     assert good["solved"] and good["alternative"]
-    # The move that was played in the game never counts, even at zero cost.
+    # The move that was played in the game never counts, even at zero cost, and
+    # the shared queue applies the same rule.
+    card = client.get("/api/practice/next", params={"kind": "mistake", "early": True}).json()["card"]
+    answer = client.post(
+        f"/api/practice/{card['card_id']}/attempt", json={"move": "a2a4"}
+    ).json()
+    assert answer["status"] == "failed" and answer["game_move_san"] == "a4"
     bad = client.post(f"/api/mistakes/{first}/attempt", json={"move": "a2a4"}).json()
     assert not bad["solved"]
 

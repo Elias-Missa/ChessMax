@@ -304,7 +304,8 @@ def answer(
     )
     board.push(move)
     alternative = False
-    if not listed:
+    game = _game_of(connection, card)
+    if not listed and move_uci != game.get("game_move_uci"):
         # A repertoire card asks what *you* chose, so another good move is not it.
         alternative = card["kind"] != REPERTOIRE and (
             board.is_checkmate() or bool(near_best(asked, move_uci, analyzer))
@@ -337,6 +338,26 @@ def answer(
         "line_san": _line_san(asked, line[step:]),
         "note": card["note"],
         "due_at": due,
+        **game,
+    }
+
+
+def _game_of(connection: sqlite3.Connection, card: sqlite3.Row) -> dict[str, Any]:
+    """For a mistake: what was played in the game, which is never an answer."""
+
+    if card["kind"] != MISTAKE:
+        return {}
+    row = connection.execute(
+        "SELECT user_actual_move, game_url FROM mistake_puzzles WHERE id = ?", (card["ref"],)
+    ).fetchone()
+    if row is None:
+        return {}
+    move = chess.Move.from_uci(row["user_actual_move"])
+    board = chess.Board(card["fen"])
+    return {
+        "game_move_uci": move.uci(),
+        "game_move_san": board.san(move) if move in board.legal_moves else move.uci(),
+        "game_url": row["game_url"],
     }
 
 

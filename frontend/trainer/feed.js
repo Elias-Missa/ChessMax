@@ -1,0 +1,351 @@
+/* The puzzle feed: rated by default, or unrated practice on one theme. */
+
+import {
+  Chess, api, arrow, chessAt, circle, colorName, delay, el, escapeHtml, formatScore, isShowing,
+  lastOf, nearestRating, play, playLine, ratingOptions, refresh, registerView, REPLY_DELAY_MS,
+  sanLine, sanText, show, sound, uciOf, user,
+} from "./core.js";
+import { startPlayout } from "./playout.js";
+
+const session = { seen: 0, solved: 0, streak: 0 };
+const s = {
+  puzzle: null, chess: null, step: 0, locked: true, lastMove: undefined, shapes: [],
+  filter: null, result: null, hinted: false, loading: false,
+};
+
+const status = el("status");
+const feedback = el("feedback");
+const HERO_KEY = "chessmax.puzzles.heroCollapsed";
+const OPENINGS = { london: "London System", "caro-kann": "Caro-Kann" };
+
+/** "discoveredAttack" and "mateIn2" as words. */
+export const themeName = (theme) => theme.replace(/([a-z])([A-Z0-9])/g, "$1 $2").toLowerCase();
+
+registerView("train", {
+  tagline: "Decide if there is a tactic, or just make a solid move.",
+  position() {
+    if (!s.chess) return null;
+    return {
+      chess: s.chess,
+      orientation: colorName(s.puzzle.side_to_move),
+      movable: s.locked ? null : colorName(s.puzzle.side_to_move),
+      lastMove: s.lastMove,
+      shapes: s.shapes,
+    };
+  },
+  onMove: submit,
+  async enter(query) {
+    const wanted = readFilter(query);
+    const changed = JSON.stringify(wanted) !== JSON.stringify(s.filter);
+    if (changed || !s.puzzle) {
+      s.filter = wanted;
+      renderFilter();
+      await next();
+    }
+  },
+});
+
+// ── Filtered practice ────────────────────────────────────────────────────
+
+function readFilter(query) {
+  const filter = {};
+  for (const key of ["theme", "opening", "min_rating", "max_rating"]) {
+    if (query.get(key)) filter[key] = query.get(key);
+  }
+  return Object.keys(filter).length ? filter : null;
+}
+
+function renderFilter() {
+  const f = s.filter;
+  el("practice-active").classList.toggle("hidden", !f);
+  el("practice-picker").classList.toggle("hidden", Boolean(f));
+  el("puzzle-session").classList.toggle("hidden", Boolean(f));
+  if (!f) return;
+  const parts = [
+    f.theme && themeName(f.theme), f.opening && (OPENINGS[f.opening] || f.opening),
+    (f.min_rating || f.max_rating) && `${f.min_rating || "any"} to ${f.max_rating || "any"}`,
+  ].filter(Boolean);
+  el("practice-label").textContent = parts.join(", ");
+}
+
+const LEVELS = { easier: [-1000, -150], level: [-150, 150], harder: [100, 500] };
+
+el("practice-picker").addEventListener("toggle", async (event) => {
+  const select = el("practice-theme");
+  if (!event.target.open || select.options.length > 1) return;
+  try {
+    const { themes, openings } = await api("/api/puzzle/practice/filters");
+    select.insertAdjacentHTML("beforeend", themes.map(
+      (t) => `<option value="${escapeHtml(t)}">${escapeHtml(themeName(t))}</option>`,
+    ).join(""));
+    el("practice-opening").insertAdjacentHTML("beforeend", openings.map(
+      (o) => `<option value="${escapeHtml(o)}">${escapeHtml(OPENINGS[o] || o)}</option>`,
+    ).join(""));
+  } catch (error) {
+    status.textContent = error.message;
+  }
+});
+
+el("practice-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const query = new URLSearchParams();
+  if (el("practice-theme").value) query.set("theme", el("practice-theme").value);
+  if (el("practice-opening").value) query.set("opening", el("practice-opening").value);
+  const level = LEVELS[el("practice-level").value];
+  if (level || !query.size) {
+    const [low, high] = level || [-400, 400];
+    query.set("min_rating", Math.max(0, user.rating + low));
+    query.set("max_rating", user.rating + high);
+  }
+  window.__shellNavigate(`/puzzles?${query}`);
+});
+el("practice-stop").addEventListener("click", () => window.__shellNavigate("/puzzles"));
+
+// ── One puzzle ───────────────────────────────────────────────────────────
+
+async function next() {
+  if (s.loading) return;
+  s.loading = true;
+  try {
+    const path = s.filter
+      ? `/api/puzzle/practice/next?${new URLSearchParams(s.filter)}` : "/api/puzzle/next";
+    s.puzzle = await api(path);
+    restart();
+  } catch (error) {
+    s.puzzle = null;
+    s.chess = null;
+    status.textContent = error.message;
+    buttons();
+  } finally {
+    s.loading = false;
+    refresh();
+  }
+}
+
+function restart() {
+  s.chess = chessAt(s.puzzle.fen);
+  Object.assign(s, { step: 0, locked: false, lastMove: undefined, shapes: [], result: null, hinted: false });
+  feedback.className = "feedback hidden";
+  feedback.replaceChildren();
+  el("side-to-move").textContent = s.puzzle.side_to_move === "w" ? "White" : "Black";
+  el("turn-chip").dataset.side = s.puzzle.side_to_move;
+  status.textContent = "Find the best move, or play something solid.";
+  renderRating(0);
+  buttons();
+  refresh();
+}
+
+/** What can be pressed follows from where the puzzle is, in one place. */
+function buttons() {
+  const { puzzle, result } = s;
+  const busy = s.locked && !result;
+  el("skip-button").classList.toggle("hidden", Boolean(result));
+  el("hint-button").classList.toggle("hidden", Boolean(result));
+  el("reveal-button").classList.toggle("hidden", Boolean(result));
+  el("hint-button").disabled = el("reveal-button").disabled = !puzzle || busy;
+  el("skip-button").disabled = busy && Boolean(puzzle);
+  el("next-button").classList.toggle("hidden", !result);
+  el("retry-button").classList.toggle("hidden", !result || result.solved);
+  el("replay-button").classList.toggle("hidden", !result || result.solved || !answerLine(result).length);
+  el("playout-start").classList.toggle("hidden", !result || !result.can_play_out);
+}
+
+const answerLine = (result) => (result.solution_uci.length
+  ? result.solution_uci : [result.best_move_uci].filter(Boolean));
+
+async function submit(uci) {
+  if (s.locked) return;
+  const played = play(s.chess, uci);
+  if (!played) { refresh(); return; }
+  sound(played);
+  Object.assign(s, { locked: true, lastMove: lastOf(uci), shapes: [] });
+  status.textContent = "Checking…";
+  buttons();
+  refresh();
+  await settle(() => api(`/api/puzzle/${s.puzzle.position_id}/attempt`, {
+    method: "POST", body: { move: uci, step: s.step, practice: Boolean(s.filter) },
+  }));
+}
+
+async function settle(ask) {
+  const puzzle = s.puzzle;
+  let result;
+  try {
+    result = await ask();
+  } catch (error) {
+    restart();
+    status.textContent = error.message;
+    return;
+  }
+  if (s.puzzle !== puzzle) return;
+  if (result.opponent_move_uci) {
+    await delay(REPLY_DELAY_MS);
+    if (s.puzzle !== puzzle) return;
+    const reply = play(s.chess, result.opponent_move_uci);
+    if (reply) { sound(reply); s.lastMove = lastOf(result.opponent_move_uci); }
+  }
+  if (result.status === "continue") {
+    Object.assign(s, { step: result.next_step, locked: false });
+    status.textContent = "Right. Find the next move.";
+  } else {
+    finish(result);
+  }
+  buttons();
+  refresh();
+}
+
+function finish(result) {
+  const before = user.rating;
+  user.rating = result.user_rating_after;
+  s.result = result;
+  if (result.rated) {
+    session.seen += 1;
+    session.solved += result.solved ? 1 : 0;
+    session.streak = result.solved ? session.streak + 1 : 0;
+    for (const key of ["seen", "solved", "streak"]) el(`session-${key}`).textContent = session[key];
+    el("session-streak").parentElement.dataset.hot = session.streak >= 3 ? "true" : "false";
+  }
+  renderRating(result.rated ? user.rating - before : 0);
+  if (result.refutation_uci) s.shapes = [arrow(result.refutation_uci, "red")];
+  renderFeedback(result);
+}
+
+function renderRating(delta) {
+  el("rating").textContent = user.rating;
+  const chip = el("rating-delta");
+  chip.textContent = delta ? `${delta > 0 ? "+" : "−"}${Math.abs(delta)}` : "";
+  chip.dataset.dir = delta > 0 ? "up" : delta < 0 ? "down" : "";
+}
+
+const GRADE_TEXT = {
+  best: "Best move.", good: "Good move.", acceptable: "Solid enough.",
+  inaccuracy: "Inaccuracy.", mistake: "Mistake.", blunder: "Blunder.", revealed: "Answer shown.",
+};
+
+function renderFeedback(result) {
+  const tactical = result.position_classification === "tactical";
+  const rows = [];
+  const kind = tactical ? "There was a tactic here." : "There was no tactic here, only a sensible move.";
+  status.textContent = result.solved ? "Correct." : result.grade === "revealed" ? "Answer shown." : "Missed.";
+  if (result.alternative) rows.push("Not the listed move, but just as good.");
+  if (!tactical && result.grade !== "revealed") {
+    rows.push(`${GRADE_TEXT[result.grade] || ""} ${result.eval_loss >= 10
+      ? `It gave up ${(Math.min(result.eval_loss, 2000) / 100).toFixed(1)} pawns.` : ""}`);
+  }
+  rows.push(kind);
+  if (tactical && !result.solved) {
+    rows.push(`Answer: <strong>${escapeHtml(sanText(sanLine(new Chess(s.puzzle.fen), result.solution_uci)))}</strong>`);
+  } else if (!result.solved && result.best_move) {
+    rows.push(`Best was <strong>${escapeHtml(result.best_move)}</strong>.`);
+  }
+  if (result.refutation) {
+    rows.push(`Your move runs into <strong>${escapeHtml(result.refutation)}</strong> (red arrow).`);
+  }
+  const facts = [
+    tactical && `Puzzle rating ${result.position_rating}`,
+    result.opening_tag && escapeHtml(OPENINGS[result.opening_tag] || result.opening_tag),
+    !result.rated && "not rated",
+  ].filter(Boolean);
+  const lines = (result.top_lines || []).map((line) => (
+    `<li><strong>${escapeHtml(line.move_san)}</strong> <span class="eval">${formatScore(line.eval_cp)}</span>`
+    + ` <span class="pv">${escapeHtml(line.pv_san)}</span></li>`)).join("");
+  feedback.className = `feedback ${result.solved ? "pass" : "fail"}`;
+  feedback.innerHTML = rows.map((r) => `<p>${r}</p>`).join("")
+    + (lines ? `<ul class="top-lines">${lines}</ul>` : "")
+    + `<p class="hint">${facts.join(" · ")}</p>`
+    + (result.solved ? "" : '<p class="hint">Saved to your practice queue.</p>');
+}
+
+// ── Buttons ──────────────────────────────────────────────────────────────
+
+el("next-button").addEventListener("click", next);
+el("skip-button").addEventListener("click", next);
+el("retry-button").addEventListener("click", () => {
+  restart();
+  status.textContent = "Try it again. This one no longer counts for rating.";
+});
+el("hint-button").addEventListener("click", async () => {
+  if (!s.puzzle || s.locked) return;
+  const puzzle = s.puzzle;
+  try {
+    const { square } = await api(`/api/puzzle/${puzzle.position_id}/hint`, {
+      method: "POST", body: { step: s.step },
+    });
+    if (s.puzzle !== puzzle || s.locked) return;
+    s.shapes = [circle(square, "blue")];
+    status.textContent = "Move the marked piece. With a hint, this one is not rated.";
+    refresh();
+  } catch (error) {
+    status.textContent = error.message;
+  }
+});
+el("reveal-button").addEventListener("click", async () => {
+  if (!s.puzzle || s.locked) return;
+  s.locked = true;
+  buttons();
+  await settle(() => api(`/api/puzzle/${s.puzzle.position_id}/reveal`, {
+    method: "POST", body: { step: s.step, practice: Boolean(s.filter) },
+  }));
+  if (s.result) void replay();
+});
+el("replay-button").addEventListener("click", replay);
+
+async function replay() {
+  const { result, puzzle } = s;
+  if (!result) return;
+  s.chess = chessAt(puzzle.fen);
+  Object.assign(s, { shapes: [], lastMove: undefined });
+  refresh();
+  await playLine(s.chess, answerLine(result), {
+    still: () => s.result === result && isShowing("train"),
+    onStep: (move) => { s.lastMove = lastOf(uciOf(move)); },
+  });
+}
+
+el("maia-rating").innerHTML = ratingOptions(nearestRating(user.rating));
+el("playout-button").addEventListener("click", async () => {
+  try {
+    await startPlayout({
+      position_id: s.puzzle.position_id,
+      fen: s.chess.fen(),
+      user_color: s.puzzle.side_to_move,
+      maia_rating: Number(el("maia-rating").value),
+    });
+    show("playout");
+  } catch (error) {
+    status.textContent = error.message;
+  }
+});
+
+// ── Intro banner and opening focus ───────────────────────────────────────
+
+const hero = el("puzzleHero");
+const heroToggle = el("puzzleHeroToggle");
+function setHero(collapsed) {
+  hero.classList.toggle("is-collapsed", collapsed);
+  heroToggle.textContent = collapsed ? "What is this?" : "Hide intro";
+  heroToggle.setAttribute("aria-expanded", String(!collapsed));
+}
+let collapsed = true;
+try { collapsed = localStorage.getItem(HERO_KEY) !== "0"; } catch { /* private mode */ }
+setHero(collapsed);
+heroToggle.addEventListener("click", () => {
+  collapsed = !hero.classList.contains("is-collapsed");
+  setHero(collapsed);
+  try { localStorage.setItem(HERO_KEY, collapsed ? "1" : "0"); } catch { /* private mode */ }
+});
+
+const boxes = () => Array.from(el("openings").querySelectorAll("input"));
+el("openings").addEventListener("change", () => {
+  api("/api/openings", {
+    method: "PUT", body: { openings: boxes().filter((b) => b.checked).map((b) => b.value) },
+  }).catch((error) => { status.textContent = error.message; });
+});
+
+export async function loadUser() {
+  const [me, openings] = await Promise.all([api("/api/user"), api("/api/openings")]);
+  user.rating = me.rating;
+  renderRating(0);
+  el("maia-rating").value = nearestRating(user.rating);
+  for (const box of boxes()) box.checked = openings.selected.includes(box.value);
+}

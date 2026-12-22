@@ -105,14 +105,16 @@ def record(
 
 
 def is_rated(connection: sqlite3.Connection, user_id: int, position_id: int) -> bool:
-    """Only the first answer to a position counts."""
+    """Only the first answer to a position counts, and only without a hint."""
 
     row = connection.execute(
-        "SELECT 1 FROM attempts WHERE user_id = ? AND position_id = ? "
-        "AND timestamp > datetime('now', ?) LIMIT 1",
-        (user_id, position_id, f"-{RERATE_AFTER_DAYS} days"),
+        "SELECT EXISTS (SELECT 1 FROM attempts WHERE user_id = ? AND position_id = ? "
+        "AND timestamp > datetime('now', ?)) "
+        "OR EXISTS (SELECT 1 FROM puzzle_progress WHERE user_id = ? AND position_id = ? "
+        "AND hinted = 1)",
+        (user_id, position_id, f"-{RERATE_AFTER_DAYS} days", user_id, position_id),
     ).fetchone()
-    return row is None
+    return not row[0]
 
 
 def expected_step(connection: sqlite3.Connection, user_id: int, position_id: int) -> int:
@@ -123,19 +125,26 @@ def expected_step(connection: sqlite3.Connection, user_id: int, position_id: int
     return 0 if row is None else int(row["step"])
 
 
-def set_step(
-    connection: sqlite3.Connection, user_id: int, position_id: int, step: int | None
-) -> None:
-    if step is None:
-        connection.execute(
-            "DELETE FROM puzzle_progress WHERE user_id = ? AND position_id = ?",
-            (user_id, position_id),
-        )
-        return
+def set_step(connection: sqlite3.Connection, user_id: int, position_id: int, step: int) -> None:
     connection.execute(
         "INSERT INTO puzzle_progress (user_id, position_id, step) VALUES (?, ?, ?) "
         "ON CONFLICT (user_id, position_id) DO UPDATE SET step = excluded.step",
         (user_id, position_id, step),
+    )
+
+
+def mark_hinted(connection: sqlite3.Connection, user_id: int, position_id: int) -> None:
+    connection.execute(
+        "INSERT INTO puzzle_progress (user_id, position_id, step, hinted) VALUES (?, ?, 0, 1) "
+        "ON CONFLICT (user_id, position_id) DO UPDATE SET hinted = 1",
+        (user_id, position_id),
+    )
+
+
+def clear_progress(connection: sqlite3.Connection, user_id: int, position_id: int) -> None:
+    connection.execute(
+        "DELETE FROM puzzle_progress WHERE user_id = ? AND position_id = ?",
+        (user_id, position_id),
     )
 
 
@@ -160,6 +169,6 @@ def summary(connection: sqlite3.Connection, user: sqlite3.Row) -> dict[str, obje
 
 
 __all__ = [
-    "QUIET", "TACTICAL", "combined", "expected_step", "is_rated", "load",
-    "record", "set_step", "summary",
+    "QUIET", "TACTICAL", "clear_progress", "combined", "expected_step", "is_rated", "load",
+    "mark_hinted", "record", "set_step", "summary",
 ]

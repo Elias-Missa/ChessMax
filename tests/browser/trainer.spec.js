@@ -1,0 +1,123 @@
+const { test, expect, move } = require("./helpers");
+
+const open = async (page, path) => {
+  await page.goto(path);
+  await expect(page.locator("#board cg-board piece").first()).toBeVisible();
+};
+
+test("a promotion puzzle can be solved with a knight", async ({ page }) => {
+  await open(page, "/puzzles?theme=underPromotion");
+  await move(page, "c7c8");
+  await page.getByRole("button", { name: "knight" }).click();
+  await expect(page.locator("#status")).toHaveText("Correct.");
+  await expect(page.locator("#feedback")).toContainText("not rated");
+});
+
+test("cancelling a promotion leaves the position alone", async ({ page }) => {
+  await open(page, "/puzzles?theme=underPromotion");
+  await move(page, "c7c8");
+  await expect(page.locator(".cm-promotion")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cm-promotion")).toHaveCount(0);
+  await page.locator("#move-input").fill("c8=N");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#status")).toHaveText("Correct.");
+});
+
+test("calculating moves pieces without answering", async ({ page }) => {
+  await open(page, "/puzzles?theme=mateIn2");
+  let asked = 0;
+  page.on("request", (r) => { if (r.url().includes("/attempt")) asked += 1; });
+  await page.locator("#calc-toggle").click();
+  for (const uci of ["d5d8", "e7d8", "e1e8"]) await move(page, uci);
+  await expect(page.locator("#calc-toggle")).toHaveText("Stop calculating");
+  await page.locator("#calc-toggle").click();
+  expect(asked).toBe(0);
+  await move(page, "d5d8");
+  await expect(page.locator("#status")).toHaveText("Right. Find the next move.");
+  await move(page, "e1e8");
+  await expect(page.locator("#status")).toHaveText("Correct.");
+});
+
+test("a miss names the answer, is saved, and comes back in practice", async ({ page }) => {
+  await open(page, "/puzzles?theme=testMiss");
+  await page.locator("#hint-button").click();
+  await expect(page.locator("#status")).toContainText("Move the marked piece");
+  await page.locator("#reveal-button").click();
+  await expect(page.locator("#feedback")).toContainText("1... Rc1#");
+  await page.locator("#retry-button").click();
+  await expect(page.locator("#status")).toContainText("no longer counts");
+  await page.goto("/training/practice");
+  const status = page.locator("#view-practice [data-el=status]");
+  await expect(status).toHaveText("Black to move. Find the move.");
+  await move(page, "b1c1");
+  await expect(status).toHaveText("Correct.");
+  await page.locator("#view-practice [data-el=next]").click();
+  await expect(status).toContainText("The next one is due in");
+});
+
+test("skipping gives another position and is not counted", async ({ page }) => {
+  await open(page, "/puzzles");
+  await page.locator("#skip-button").click();
+  await expect(page.locator("#status")).toContainText("Find the best move");
+  await expect(page.locator("#session-seen")).toHaveText("0");
+});
+
+test("an arena game can be played, taken back and resigned", async ({ page }) => {
+  await page.goto("/training/endgame?study=philidor");
+  await expect(page.locator("#eg-status")).toHaveText("Your move.");
+  await expect(page.locator("#eg-opponent")).toContainText(/Maia|Stockfish/);
+  const legal = await page.evaluate(async () => {
+    const { session } = await (await fetch("/api/endgame/active")).json();
+    const { Chess } = await import("/vendor/chess.js/dist/esm/chess.js");
+    return new Chess(session.fen).moves({ verbose: true }).filter((m) => m.piece === "r")[0];
+  });
+  await move(page, legal.from + legal.to);
+  await expect(page.locator("#eg-status")).toHaveText("Your move.");
+  await page.locator("#eg-takeback").click();
+  await expect(page.locator("#eg-takebacks")).toHaveText("1");
+  await page.locator("#eg-resign").click();
+  await expect(page.locator("#eg-result-title")).toHaveText("Not this time");
+});
+
+test("a run of steady moves survives the browser and the server", async ({ page }) => {
+  await page.goto("/training/eval-hold");
+  const view = page.locator("#view-evalhold");
+  await view.getByRole("button", { name: "Start run" }).click();
+  await expect(view.locator("[data-el=counter]")).toHaveText("0 / 5", { timeout: 30000 });
+  await view.getByRole("button", { name: "Give up" }).click();
+  await expect(view.getByRole("button", { name: "Start run" })).toBeVisible();
+});
+
+test("a forced line is checked as a whole", async ({ page }) => {
+  await page.goto("/training/forced");
+  await expect(page.locator("#forced-submit")).toBeVisible();
+  for (let tries = 0; tries < 12; tries += 1) {
+    if ((await page.locator("#forced-entered").textContent()) === "0 / 3") break;
+    await page.locator("#forced-next").click();
+    await page.waitForTimeout(200);
+  }
+  for (const uci of ["d5d8", "e7d8", "e1e8"]) await move(page, uci);
+  await expect(page.locator("#forced-line")).toContainText("Qd8+");
+  await page.locator("#forced-submit").click();
+  await expect(page.locator("#forced-feedback")).toContainText("You saw it all.");
+});
+
+test("any position can be played out, with the right move numbers", async ({ page }) => {
+  await page.goto("/training/playout");
+  await page.locator("#playout-fen").fill("4k3/8/8/8/8/8/4P3/4K3 b - - 0 30");
+  await page.locator("#playout-color").selectOption("b");
+  await page.locator("#playout-form button").click();
+  await expect(page.locator("#playout-status")).toHaveText("Your move.");
+  await move(page, "e8e7");
+  await expect(page.locator("#playout-moves li").nth(1)).toContainText("31.");
+  await expect(page.locator("#playout-moves li").first()).toContainText("30...Ke7");
+  await page.locator("#playout-end-button").click();
+  await expect(page.locator("#playout-status")).toContainText("Stopped.");
+});
+
+test("a guess is compared with the engine", async ({ page }) => {
+  await page.goto("/training/guess-eval");
+  await page.locator("#guess-submit").click();
+  await expect(page.locator("#guess-reveal")).toContainText("Actual:", { timeout: 30000 });
+});

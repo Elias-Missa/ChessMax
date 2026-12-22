@@ -184,6 +184,10 @@ def _saved_study_plans(connection: sqlite3.Connection) -> None:
     )
 
 
+def _puzzle_hints(connection: sqlite3.Connection) -> None:
+    add_columns(connection, "puzzle_progress", (("hinted", "INTEGER NOT NULL DEFAULT 0"),))
+
+
 #: A game reviewed quickly and then in full has two rows in ``reviews``. Anything
 #: that adds games up reads this view, which keeps the deeper one.
 BEST_REVIEWS_VIEW = """
@@ -211,6 +215,7 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (10, "mistake scans from either site", _mistake_source),
     (11, "numbers kept from every report", _insights_over_time),
     (12, "saved study plans", _saved_study_plans),
+    (13, "puzzle hints", _puzzle_hints),
 )
 
 

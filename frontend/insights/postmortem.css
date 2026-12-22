@@ -157,7 +157,7 @@
   border: 1px solid var(--pm-line);
   color: var(--pm-dim);
   font: inherit;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -237,7 +237,7 @@
 .pm-foot:empty { display: none; }
 
 .pm-foot-step {
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -296,7 +296,7 @@
 
 .pm-kicker {
   margin: 0 0 10px;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -374,7 +374,7 @@
 }
 
 .pm-chip span {
-  font-size: 0.64rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -390,7 +390,7 @@
 
 .pm-not h3 {
   margin: 0 0 10px;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -570,7 +570,7 @@
   background: transparent;
   color: var(--pm-mute);
   font: inherit;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
   white-space: nowrap;
 }
@@ -594,7 +594,7 @@
   display: flex;
   gap: 18px;
   margin-top: 8px;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -660,7 +660,7 @@
 
 .pm-open-col h3 {
   margin: 0 0 12px;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -676,7 +676,7 @@
 
 .pm-open-table th {
   text-align: left;
-  font-size: 0.64rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -808,7 +808,7 @@
 
 .pm-twin h3 {
   margin: 0 0 10px;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -960,7 +960,7 @@
   .pm-shape { grid-template-columns: 1fr 40px; }
   .pm-shape-label { grid-column: 1 / -1; }
   .pm-chip { flex: 1 1 100%; }
-  .pm-tab { padding: 0 0.55rem; font-size: 0.7rem; }
+  .pm-tab { padding: 0 0.55rem; font-size: 0.75rem; }
   .pm-screen .pm-cta { width: 100%; text-align: center; }
   .pm-foot-step { display: none; }
   .pm-foot { gap: 8px; }

@@ -10,7 +10,7 @@ import sqlite3
 import threading
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from core.findability import FindabilityConstants, band_for
@@ -21,6 +21,7 @@ from server.findability_features import ensure_fresh_findability, score_from_pay
 from server.reviews import (
     analyze_and_store,
     create_pending_review,
+    delete_review,
     ensure_graded,
     find_review,
     get_review,
@@ -348,17 +349,26 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
 
     @router.get("/reviews")
     def list_reviews_route(
-        limit: int = 20,
-        offset: int = 0,
+        limit: int = Query(default=20, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        q: str = Query(default="", max_length=80),
+        order: Literal["played", "reviewed"] = "reviewed",
         connection: sqlite3.Connection = Depends(get_connection),
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, object]:
-        items = list_reviews(
-            connection,
-            int(user["id"]),
-            limit=max(1, min(100, int(limit))),
-            offset=max(0, int(offset)),
+        items, total = list_reviews(
+            connection, int(user["id"]), limit=limit, offset=offset, search=q, order=order
         )
-        return {"reviews": items}
+        return {"reviews": items, "total": total}
+
+    @router.delete("/review/{review_id}")
+    def delete_review_route(
+        review_id: str,
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> dict[str, object]:
+        if not delete_review(connection, review_id, user_id=int(user["id"])):
+            raise HTTPException(status_code=404, detail="Review not found")
+        return {"deleted": True}
 
     return router

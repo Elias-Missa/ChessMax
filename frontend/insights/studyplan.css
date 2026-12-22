@@ -80,7 +80,7 @@
 
 .sp-title { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
 .sp-title b { font-size: 0.98rem; letter-spacing: -0.01em; }
-.sp-title span { font-size: 0.74rem; color: var(--sp-mute); }
+.sp-title span { font-size: 0.75rem; color: var(--sp-mute); }
 
 .sp-controls {
   display: flex;
@@ -93,7 +93,7 @@
 .sp-ctl { display: flex; align-items: center; gap: 0.45rem; }
 
 .sp-ctl > label {
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--sp-mute);
@@ -174,7 +174,7 @@
 }
 
 .sp-hero .eyebrow {
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.13em;
   color: var(--sp-amber);
@@ -206,7 +206,7 @@
 
 .sp-rating span {
   display: block;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--sp-mute);
@@ -229,7 +229,7 @@
 .sp-meta { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.9rem; }
 
 .sp-chip {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   color: var(--sp-dim);
   border: 1px solid var(--sp-line);
   border-radius: 999px;
@@ -301,7 +301,7 @@
 
 .sp-sum span {
   display: block;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   color: var(--sp-mute);
   text-transform: uppercase;
   letter-spacing: 0.09em;
@@ -311,7 +311,7 @@
 .sp-tags { display: flex; align-items: center; gap: 0.5rem; flex-shrink: 0; }
 
 .sp-tag {
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   border: 1px solid var(--sp-line);
   border-radius: 7px;
@@ -372,7 +372,7 @@ button.sp-drill:hover { border-color: rgba(232, 165, 61, 0.4); background: #2226
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  font-size: 0.62rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -390,7 +390,7 @@ button.sp-drill:hover { border-color: rgba(232, 165, 61, 0.4); background: #2226
 .sp-drill-txt span { display: block; font-size: 0.78rem; color: var(--sp-mute); line-height: 1.5; }
 
 .sp-mins {
-  font-size: 0.73rem;
+  font-size: 0.75rem;
   color: var(--sp-mute);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -443,7 +443,7 @@ button.sp-drill:hover { border-color: rgba(232, 165, 61, 0.4); background: #2226
 .sp-session-head b { font-size: 0.85rem; }
 
 .sp-session-head span {
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   color: var(--sp-amber-hi);
   font-variant-numeric: tabular-nums;
 }
@@ -489,7 +489,7 @@ button.sp-drill:hover { border-color: rgba(232, 165, 61, 0.4); background: #2226
   border-radius: 50%;
   border: 1px solid rgba(232, 165, 61, 0.35);
   color: var(--sp-amber-hi);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
 }
 
