@@ -1,0 +1,173 @@
+"""Following a study plan: save it, tick sessions off, see what moved.
+
+One plan is active per player. It is stored as it was shown, so a later report
+cannot quietly change what was promised. Drills are counted from the records the
+training modes already keep; nothing here has to be told that a drill was done.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from typing import Any
+
+from server.study_plan import target_value
+
+#: Where the answers for each block end up: table, time column, extra condition.
+_PRACTICE = "card_id IN (SELECT id FROM practice_cards WHERE kind = '{}')"
+ACTIVITY: dict[str, tuple[tuple[str, str, str], ...]] = {
+    "mistakes": (("practice_reviews", "answered_at", _PRACTICE.format("mistake")),),
+    "losses": (("practice_reviews", "answered_at", _PRACTICE.format("review")),),
+    "openings": (("repertoire_attempts", "timestamp", "1"),),
+    "tactics": (("attempts", "timestamp", "1"),),
+    "endgames": (("endgame_results", "created_at", "1"),),
+    "middlegame": (("hold_results", "timestamp", "mode = 'evalhold'"),),
+    "calculation": (("forced_attempts", "timestamp", "1"),),
+}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def active(connection: sqlite3.Connection, user_id: int) -> sqlite3.Row | None:
+    return connection.execute(
+        "SELECT * FROM study_plans WHERE user_id = ? AND status = 'active'", (user_id,)
+    ).fetchone()
+
+
+def start(
+    connection: sqlite3.Connection, user_id: int, run_id: str, plan: dict[str, Any]
+) -> int:
+    """Make this the active plan. Whatever was active is kept as replaced."""
+
+    now = _now()
+    with connection:
+        connection.execute(
+            "UPDATE study_plans SET status = 'replaced', ended_at = ? "
+            "WHERE user_id = ? AND status = 'active'",
+            (now, user_id),
+        )
+        return int(connection.execute(
+            "INSERT INTO study_plans (user_id, run_id, hours_per_week, weeks, plan, started_at) "
+            "VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+            (user_id, run_id, plan["hours_per_week"], plan["weeks"], json.dumps(plan), now),
+        ).fetchone()[0])
+
+
+def stop(connection: sqlite3.Connection, user_id: int) -> bool:
+    with connection:
+        return connection.execute(
+            "UPDATE study_plans SET status = 'stopped', ended_at = ? "
+            "WHERE user_id = ? AND status = 'active'",
+            (_now(), user_id),
+        ).rowcount > 0
+
+
+def set_session(
+    connection: sqlite3.Connection, row: sqlite3.Row, week: int, session: int, done: bool
+) -> None:
+    sessions = len(json.loads(row["plan"]).get("schedule") or [])
+    if not (1 <= week <= int(row["weeks"]) and 1 <= session <= sessions):
+        raise ValueError("no such session in this plan")
+    with connection:
+        if done:
+            connection.execute(
+                "INSERT OR IGNORE INTO study_sessions (plan_id, week, session, done_at) "
+                "VALUES (?, ?, ?, ?)",
+                (row["id"], week, session, _now()),
+            )
+        else:
+            connection.execute(
+                "DELETE FROM study_sessions WHERE plan_id = ? AND week = ? AND session = ?",
+                (row["id"], week, session),
+            )
+
+
+def drill_count(connection: sqlite3.Connection, user_id: int, block: str, since: str) -> int | None:
+    """Answers given since the plan began, or ``None`` where nothing counts them."""
+
+    sources = ACTIVITY.get(block)
+    if sources is None:
+        return None
+    return sum(
+        int(connection.execute(
+            # The modes write times in two formats; datetime() reads both.
+            f"SELECT COUNT(*) FROM {table} WHERE user_id = ? AND {condition} "
+            f"AND datetime({column}) >= datetime(?)",
+            (user_id, since),
+        ).fetchone()[0])
+        for table, column, condition in sources
+    )
+
+
+def _later_report(
+    connection: sqlite3.Connection, row: sqlite3.Row
+) -> tuple[sqlite3.Row, dict[str, Any]] | None:
+    """The newest report made after the plan began, with the same settings."""
+
+    later = connection.execute(
+        "SELECT n.* FROM insight_runs n JOIN insight_runs o ON o.run_id = ? "
+        "WHERE n.user_id = ? AND n.status = 'complete' AND n.metrics IS NOT NULL "
+        "AND n.run_id != o.run_id AND n.created_at > ? "
+        "AND lower(n.chesscom_handle) = lower(o.chesscom_handle) "
+        "AND COALESCE(n.source, 'chesscom') = COALESCE(o.source, 'chesscom') "
+        "AND n.time_class = o.time_class AND n.window_days = o.window_days "
+        "ORDER BY n.created_at DESC LIMIT 1",
+        (row["run_id"], row["user_id"], row["started_at"]),
+    ).fetchone()
+    if later is None:
+        return None
+    from server.insights_metrics import current_metrics
+
+    metrics = current_metrics(connection, later)
+    return None if metrics is None else (later, metrics)
+
+
+def _target(target: dict[str, Any], metrics: dict[str, Any] | None) -> dict[str, Any]:
+    now = None if metrics is None else target_value(metrics, target["key"])
+    start_value, goal = target.get("start"), target.get("goal")
+    status = "waiting"
+    if now is not None and start_value is not None and goal is not None:
+        sign = 1 if target["better"] == "higher" else -1
+        if (now - goal) * sign >= 0:
+            status = "reached"
+        else:
+            status = "closer" if (now - start_value) * sign > 0 else "not_yet"
+    return {**target, "now": now, "status": status}
+
+
+def progress(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    plan = json.loads(row["plan"])
+    done = [
+        {"week": r["week"], "session": r["session"], "done_at": r["done_at"]}
+        for r in connection.execute(
+            "SELECT * FROM study_sessions WHERE plan_id = ? ORDER BY week, session", (row["id"],)
+        )
+    ]
+    report = _later_report(connection, row)
+    begun = datetime.strptime(row["started_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    days = (datetime.now(timezone.utc) - begun).days
+    return {
+        "id": row["id"], "run_id": row["run_id"], "started_at": row["started_at"],
+        "week": min(int(row["weeks"]), days // 7 + 1), "over": days >= 7 * int(row["weeks"]),
+        "sessions_done": done, "sessions_total": len(plan.get("schedule") or []) * int(row["weeks"]),
+        "blocks": [
+            {
+                "id": block["id"],
+                "drills_done": drill_count(
+                    connection, int(row["user_id"]), block["id"], row["started_at"]
+                ),
+                "target": _target(block["target"], report[1] if report else None),
+            }
+            for block in (plan.get("blocks") or []) + (plan.get("habits") or [])
+        ],
+        "compared_with": None if report is None else {
+            "run_id": report[0]["run_id"], "created_at": report[0]["created_at"],
+        },
+        "plan": plan,
+    }
+
+
+__all__ = ["active", "drill_count", "progress", "set_session", "start", "stop"]

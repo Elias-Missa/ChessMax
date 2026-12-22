@@ -1,0 +1,659 @@
+"""One ranked list of what sets this player apart, each with its evidence.
+
+Every page that says something *about the player* - leak board, strengths,
+verdict, study plan, film - reads this list, so no two of them can disagree.
+
+What a finding is compared with
+    The opponents in the same games. Everybody loses more per move in the
+    middlegame than in the opening, so "your middlegame is worse than your
+    opening" is true of nearly every player alive. The people you were paired
+    with played the same positions at about the same strength, which makes them
+    the fair yardstick. They also need no outside data.
+
+    When opponents are stronger or weaker overall, that shows up everywhere at
+    once. So the yardstick for one area is scaled by how the rest of the play in
+    the same games compares: a finding is about *this* area, not about rating.
+
+How sure it is
+    ``server/evidence.py``. Only a ``clear`` finding is worded as a fact.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter, defaultdict
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from statistics import fmean
+from typing import Any
+
+from core.grading import MISTAKE_MIN, is_blunder
+from server.evidence import (
+    CLEAR, EARLY, MAYBE, Estimate, compare_groups, compare_with_zero, jackknife, with_levels,
+)
+from server.game_shape import CENTRE_LABELS, ENDGAME_LABELS
+
+CRITICAL_VOLATILITY = 60.0
+QUIET_VOLATILITY = 35.0
+WINNING_WIN_PROB = 0.70
+
+MOVE_WINDOWS = (("1-10", 1, 10), ("11-20", 11, 20), ("21-30", 21, 30),
+                ("31-40", 31, 40), ("41+", 41, 10_000))
+DAYPARTS = (("night", 0, 6), ("morning", 6, 12), ("afternoon", 12, 18), ("evening", 18, 24))
+PIECES = {"N": "knight", "B": "bishop", "R": "rook", "Q": "queen", "K": "king"}
+
+TACTIC_LABELS = {
+    "fork": "forks",
+    "pin": "pins",
+    "skewer": "skewers",
+    "deflection": "deflections",
+    "discovered_attack": "discovered attacks",
+    "back_rank": "back-rank mates",
+    "overloaded_defender": "overloaded defenders",
+    "zwischenzug": "in-between moves",
+    "hanging_piece": "hanging pieces",
+    "mate_threat": "mate threats",
+    "trapped_piece": "trapped pieces",
+}
+
+#: Fewer than this and the check is not run at all.
+MIN_MOVES = 20
+MIN_GAMES = 8
+MIN_GROUP_GAMES = 5
+#: White scores about 54% between equal players; half of that edge per side.
+FIRST_MOVE_EDGE = 0.04
+
+
+@dataclass(frozen=True, slots=True)
+class Move:
+    ply: int
+    mine: bool
+    white: bool
+    san: str
+    uci: str
+    loss: float
+    win_prob: float | None
+    phase: str
+    volatility: float | None
+    clock: float | None
+    spent: float | None
+    book: bool
+    tags: tuple[str, ...]
+    best_uci: str | None
+    best_san: str | None
+    fen: str | None
+
+    @property
+    def number(self) -> int:
+        return (self.ply + 1) // 2
+
+
+@dataclass(frozen=True)
+class Game:
+    fact: dict[str, Any]
+    moves: list[Move]
+    low_clock: float
+
+
+def read_moves(rows: Sequence[Any], user_color: str) -> list[Move]:
+    out = []
+    for row in rows:
+        try:
+            detail = json.loads(row["detail"]) if row["detail"] else {}
+        except (TypeError, json.JSONDecodeError):
+            detail = {}
+        try:
+            tags = json.loads(row["tactic_tags"]) if row["tactic_tags"] else []
+        except (TypeError, json.JSONDecodeError):
+            tags = []
+        lines = detail.get("top_lines") or []
+        best = (lines[0] or {}) if lines else {}
+        mine = bool(row["is_user_move"])
+        out.append(Move(
+            ply=int(row["ply"] or 0), mine=mine, white=mine == (user_color == "white"),
+            san=str(row["san"] or ""), uci=str(detail.get("move_uci") or ""),
+            loss=float(row["delta_w"] or 0.0),
+            win_prob=None if row["win_prob"] is None else float(row["win_prob"]),
+            phase=str(row["phase"] or "middlegame"),
+            volatility=None if row["volatility"] is None else float(row["volatility"]),
+            clock=None if row["clock_remaining"] is None else float(row["clock_remaining"]),
+            spent=None if row["time_spent"] is None else float(row["time_spent"]),
+            book=bool(row["is_book"]), tags=tuple(map(str, tags)) if isinstance(tags, list) else (),
+            best_uci=best.get("uci"), best_san=best.get("san"), fen=detail.get("fen_before"),
+        ))
+    return out
+
+
+# ── Checks on moves ──────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class MoveCheck:
+    """A set of moves, compared between the player and the opponents.
+
+    ``rate`` checks ask "how well do you play *in* this situation" (loss per
+    move there). The others ask "how much does this cost you a game", which also
+    counts how often you get into it - time trouble is mostly about that.
+    """
+
+    id: str
+    test: Callable[[Game, int], bool]
+    leak: str
+    strength: str
+    where: str
+    practice: str
+    section: str
+    rate: bool = True
+
+
+def is_backward(move: Move) -> bool:
+    if len(move.uci) < 4 or move.san[:1] not in PIECES or move.san.startswith("O"):
+        return False
+    step = int(move.uci[3]) - int(move.uci[1])
+    return step < 0 if move.white else step > 0
+
+
+def moved_piece(move: Move) -> str:
+    return PIECES.get(move.san[:1], "king" if move.san[:1] in ("O", "0") else "pawn")
+
+
+def _after_mistake(game: Game, i: int) -> bool:
+    if i == 0:
+        return False
+    before = game.moves[i - 1]
+    return before.mine != game.moves[i].mine and before.loss >= MISTAKE_MIN
+
+
+def move_checks(games: Sequence[Game]) -> list[MoveCheck]:
+    checks = [
+        MoveCheck(
+            f"phase:{phase}", lambda g, i, p=phase: g.moves[i].phase == p,
+            f"The {phase} is your weakest phase", f"The {phase} is your strongest phase",
+            f"in the {phase}", practice, "quality",
+        )
+        for phase, practice in (
+            ("opening", "openings"), ("middlegame", "mistakes"), ("endgame", "endgame"),
+        )
+    ]
+    checks += [
+        MoveCheck(
+            "critical", lambda g, i: (g.moves[i].volatility or 0) >= CRITICAL_VOLATILITY,
+            "Your accuracy drops in sharp positions", "Steady when it gets sharp",
+            "in sharp positions", "forced", "critical",
+        ),
+        MoveCheck(
+            "punish", _after_mistake,
+            "Opponents' mistakes go unpunished", "You punish mistakes",
+            "right after an opponent's mistake", "mistakes", "critical",
+        ),
+        MoveCheck(
+            "clock",
+            lambda g, i: g.moves[i].clock is not None and g.moves[i].clock < g.low_clock,
+            "Time trouble costs you points", "Good in time trouble",
+            "with under a tenth of your starting time left", "forced", "time", rate=False,
+        ),
+        MoveCheck(
+            "blunders", lambda g, i: is_blunder(g.moves[i].loss),
+            "Single big mistakes decide your games", "You rarely give a game away in one move",
+            "on outright blunders", "mistakes", "quality", rate=False,
+        ),
+        MoveCheck(
+            "captures", lambda g, i: "x" in g.moves[i].san,
+            "Captures cost you more than they should", "You trade well",
+            "when you capture", "mistakes", "quality",
+        ),
+        MoveCheck(
+            "backward", lambda g, i: is_backward(g.moves[i]),
+            "Retreats cost you more than they should", "You retreat well",
+            "when a piece goes backwards", "mistakes", "quality",
+        ),
+    ]
+    checks += [
+        MoveCheck(
+            f"window:{label}",
+            lambda g, i, a=low, b=high: a <= g.moves[i].number <= b,
+            f"Moves {label} are where your games break", f"You are at your best in moves {label}",
+            f"in moves {label}", "mistakes", "quality",
+        )
+        for label, low, high in MOVE_WINDOWS
+    ]
+    checks += [
+        MoveCheck(
+            f"piece:{piece}", lambda g, i, p=piece: moved_piece(g.moves[i]) == p,
+            f"Your {piece} moves cost you", f"Your {piece} moves are a strength",
+            f"with {piece} moves", "mistakes", "quality",
+        )
+        for piece in ("pawn", *PIECES.values())
+    ]
+    seen = Counter(tag for g in games for m in g.moves for tag in set(m.tags))
+    checks += [
+        MoveCheck(
+            f"tactic:{tag}", lambda g, i, t=tag: t in g.moves[i].tags,
+            f"You keep missing {tactic_label(tag)}", f"You see {tactic_label(tag)} well",
+            f"on missed {tactic_label(tag)}", "puzzles", "critical", rate=False,
+        )
+        for tag, n in seen.most_common() if n >= 6
+    ]
+    return checks
+
+
+def tactic_label(tag: str) -> str:
+    return TACTIC_LABELS.get(tag, tag.replace("_", " ") + "s")
+
+
+def _excess(t: Sequence[float]) -> float | None:
+    """Player's loss rate minus what the opponents' rate says to expect."""
+
+    mine, n_mine, theirs, n_theirs, rest, n_rest, their_rest, n_their_rest = t
+    if min(n_mine, n_theirs, n_rest, n_their_rest) <= 0:
+        return None
+    scale = 1.0
+    if their_rest > 0:
+        scale = min(2.0, max(0.5, (rest / n_rest) / (their_rest / n_their_rest)))
+    return mine / n_mine - scale * theirs / n_theirs
+
+
+def _run_move_check(check: MoveCheck, games: Sequence[Game]) -> dict[str, Any] | None:
+    rows, hits, their_hits = [], 0, 0
+    for game in games:
+        row = [0.0] * 8
+        for i, move in enumerate(game.moves):
+            if move.book:
+                continue
+            inside = check.test(game, i)
+            side = 0 if move.mine else 2
+            if inside:
+                row[side] += move.loss
+                hits += move.mine
+                their_hits += not move.mine
+            else:
+                row[side + 4] += move.loss
+            if check.rate:
+                row[side + 1 if inside else side + 5] += 1
+            else:
+                row[side + 1] += 1
+                row[side + 5] += 1
+        rows.append(row)
+    if check.rate and min(hits, their_hits) < MIN_MOVES:
+        return None
+    if not check.rate and hits + their_hits < 6:
+        return None
+    used = [r for r in rows if r[1] or r[3]]
+    if len(used) < MIN_GAMES:
+        return None
+    estimate = jackknife(rows, _excess)
+    if estimate is None:
+        return None
+    totals = [sum(c) for c in zip(*rows, strict=True)]
+    value = totals[0] / totals[1]
+    baseline = value - estimate.value
+    per_game = totals[1] / len(games)
+    if check.rate:
+        detail = (
+            f"You give up {value:.1f} points of winning chances a move {check.where}. Going by "
+            f"the rest of your play against the same opponents, {baseline:.1f} would be expected."
+        )
+        shown, expected, unit = value, baseline, "points of winning chances a move"
+    else:
+        shown, expected = value * per_game, baseline * per_game
+        unit = "points of winning chances a game"
+        detail = (
+            f"You lose {shown:.1f} points of winning chances a game {check.where}. Going by the "
+            f"rest of your play against the same opponents, {expected:.1f} would be expected."
+        )
+    return {
+        "id": check.id, "estimate": estimate, "sign": -1,
+        "titles": (check.leak, check.strength), "detail": detail,
+        "impact": abs(estimate.value) * per_game,
+        "value": shown, "baseline": expected, "unit": unit, "better": "lower",
+        "n": hits if check.rate else hits, "n_unit": "moves",
+        "practice": check.practice, "section": check.section,
+        "evidence": {"yours": hits, "opponents": their_hits},
+    }
+
+
+# ── Checks on results ────────────────────────────────────────────────────────
+
+
+def residual(fact: dict[str, Any]) -> float | None:
+    """Result minus what the rating gap predicted."""
+
+    if fact.get("points") is None:
+        return None
+    expected = fact.get("expected_points")
+    return float(fact["points"]) - (0.5 if expected is None else float(expected))
+
+
+def _result_check(
+    games: Sequence[Game], check_id: str, inside: Callable[[dict[str, Any]], bool | None],
+    *, titles: tuple[str, str], where: str, practice: str, section: str,
+    minimum: int = MIN_GROUP_GAMES, evidence: dict[str, Any] | None = None,
+    adjust: Callable[[dict[str, Any]], float] = lambda fact: 0.0,
+) -> dict[str, Any] | None:
+    """Results inside a group against results in the player's other games."""
+
+    a, b, points = [], [], []
+    for game in games:
+        r, member = residual(game.fact), inside(game.fact)
+        if r is None or member is None:
+            continue
+        (a if member else b).append(r - adjust(game.fact))
+        if member:
+            points.append(float(game.fact["points"]))
+    if len(a) < minimum or len(b) < minimum:
+        return None
+    estimate = compare_groups(a, b)
+    if estimate is None:
+        return None
+    score = fmean(points)
+    par = min(1.0, max(0.0, score - estimate.value))
+    return {
+        "id": check_id, "estimate": estimate, "sign": 1, "titles": titles,
+        "detail": (
+            f"You score {score * 100:.0f}% {where} over {len(a)} games. Your ratings and your "
+            f"other games say {par * 100:.0f}%."
+        ),
+        "impact": abs(estimate.value) * 100 * len(a) / len(games),
+        "value": score, "baseline": par, "unit": "score", "better": "higher",
+        "n": len(a), "n_unit": "games", "practice": practice, "section": section,
+        "evidence": evidence or {},
+    }
+
+
+def _group_checks(
+    games: Sequence[Game], field: str, build: Callable[[Any], dict[str, Any]],
+    *, minimum: int = MIN_GROUP_GAMES,
+) -> list[dict[str, Any] | None]:
+    counts = Counter(g.fact.get(field) for g in games if g.fact.get(field) is not None)
+    return [
+        _result_check(
+            games, inside=lambda f, v=value: None if f.get(field) is None else f[field] == v,
+            minimum=minimum, **build(value),
+        )
+        for value, n in sorted(counts.items(), key=lambda kv: (-kv[1], str(kv[0]))) if n >= minimum
+    ]
+
+
+def daypart(hour: int | None) -> str | None:
+    if hour is None:
+        return None
+    return next(name for name, low, high in DAYPARTS if low <= hour < high)
+
+
+def _result_checks(games: Sequence[Game]) -> list[dict[str, Any] | None]:
+    out: list[dict[str, Any] | None] = []
+
+    lines = Counter(
+        (g.fact["user_color"], g.fact["opening_name"]) for g in games
+        if not str(g.fact.get("opening_name") or "Unknown").startswith("Unknown")
+    )
+    for (color, name), n in lines.most_common():
+        if n < MIN_GROUP_GAMES:
+            break
+        side = color.capitalize()
+        out.append(_result_check(
+            games, f"opening:{color}:{name}",
+            lambda f, c=color, o=name: (f["user_color"], f["opening_name"]) == (c, o),
+            titles=(f"{name} is costing you points as {side}", f"{name} works for you as {side}"),
+            where=f"in the {name} as {side}", practice="openings", section="openings",
+            evidence={"opening": name, "color": color},
+        ))
+
+    # One check, not two: scoring badly as Black *is* scoring well as White.
+    out.append(_result_check(
+        games, "color:black", lambda f: f["user_color"] == "black",
+        titles=("You score less with Black than you should",
+                "Black suits you better than White"),
+        where="as Black", practice="openings", section="openings", minimum=MIN_GAMES,
+        adjust=lambda f: FIRST_MOVE_EDGE * (0.5 if f["user_color"] == "white" else -0.5),
+    ))
+    out.append(_result_check(
+        games, "tilt", lambda f: f.get("after_loss"),
+        titles=("The game after a loss goes worse", "You bounce back after a loss"),
+        where="in the game straight after a loss", practice="rest", section="time",
+        minimum=MIN_GAMES,
+    ))
+    out.append(_result_check(
+        games, "late_session",
+        lambda f: None if f.get("session_index") is None else f["session_index"] >= 3,
+        titles=("Results drop from the third game of a session",
+                "You play yourself in: later games go better"),
+        where="from the third game of a session on", practice="rest", section="time",
+        minimum=MIN_GAMES,
+    ))
+    out += _group_checks(games, "daypart", lambda part: {
+        "check_id": f"daypart:{part}",
+        "titles": (f"Results dip {_at(part)}", f"You play your best chess {_at(part)}"),
+        "where": _at(part), "practice": "rest", "section": "time",
+        "evidence": {"daypart": part},
+    }, minimum=MIN_GAMES)
+    out += _group_checks(games, "centre", lambda centre: {
+        "check_id": f"centre:{centre}",
+        "titles": (f"Games with a {CENTRE_LABELS[centre]} go badly",
+                   f"You play well with a {CENTRE_LABELS[centre]}"),
+        "where": f"in games with a {CENTRE_LABELS[centre]}", "practice": "evalhold",
+        "section": "quality", "evidence": {"centre": centre},
+    }, minimum=MIN_GAMES)
+    out += _ending_checks(games)
+    out.append(_conversion_check(games))
+    return out
+
+
+def _at(part: str) -> str:
+    return "at night" if part == "night" else f"in the {part}"
+
+
+def _ending_checks(games: Sequence[Game]) -> list[dict[str, Any] | None]:
+    """Endgame results against the evaluation the endgame started with.
+
+    Losing an ending you entered lost says nothing about how you play endings,
+    so the yardstick is the chance you had when it began.
+    """
+
+    groups: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    for game in games:
+        kind, points = game.fact.get("endgame_type"), game.fact.get("points")
+        entry = next((
+            m.win_prob if m.mine else 1.0 - m.win_prob
+            for m in game.moves if m.phase == "endgame" and m.win_prob is not None
+        ), None)
+        if kind is not None and points is not None and entry is not None:
+            groups[kind].append((float(points), entry))
+    everything = [p - e for rows in groups.values() for p, e in rows]
+    out = []
+    for kind, rows in sorted(groups.items()):
+        if len(rows) < MIN_GROUP_GAMES:
+            continue
+        estimate = compare_with_zero([p - e for p, e in rows], everything)
+        if estimate is None:
+            continue
+        label = ENDGAME_LABELS[kind]
+        score, entry = fmean(p for p, _ in rows), fmean(e for _, e in rows)
+        out.append({
+            "id": f"ending:{kind}", "estimate": estimate, "sign": 1,
+            "titles": (f"{label[0].upper()}{label[1:]} cost you points",
+                       f"You are strong in {label}"),
+            "detail": (
+                f"You score {score * 100:.0f}% in {label} over {len(rows)} games. Your positions "
+                f"when they began were worth {entry * 100:.0f}%."
+            ),
+            "impact": abs(estimate.value) * 100 * len(rows) / len(games),
+            "value": score, "baseline": entry, "unit": "score", "better": "higher",
+            "n": len(rows), "n_unit": "games", "practice": "endgame", "section": "quality",
+            "evidence": {"endgame_type": kind},
+        })
+    return out
+
+
+def _conversion_check(games: Sequence[Game]) -> dict[str, Any] | None:
+    """From the first winning position on: your results against your opponents'."""
+
+    mine: list[tuple[float, float]] = []
+    theirs: list[tuple[float, float]] = []
+    for game in games:
+        points = game.fact.get("points")
+        if points is None:
+            continue
+        for bucket, own, result in ((mine, True, points), (theirs, False, 1.0 - points)):
+            start = next((
+                m.win_prob for m in game.moves
+                if m.mine == own and (m.win_prob or 0) > WINNING_WIN_PROB
+            ), None)
+            if start is not None:
+                bucket.append((float(result), start))
+    if len(mine) < MIN_GAMES or len(theirs) < MIN_GAMES:
+        return None
+    estimate = compare_groups([p - e for p, e in mine], [p - e for p, e in theirs])
+    if estimate is None:
+        return None
+    score, other = fmean(p for p, _ in mine), fmean(p for p, _ in theirs)
+    return {
+        "id": "conversion", "estimate": estimate, "sign": 1,
+        "titles": ("Winning positions slip away", "You finish what you start"),
+        "detail": (
+            f"You reached a winning position in {len(mine)} games and scored {score * 100:.0f}% "
+            f"from there. Your opponents scored {other * 100:.0f}% from theirs."
+        ),
+        "impact": abs(estimate.value) * 100 * len(mine) / len(games),
+        "value": score, "baseline": other, "unit": "score", "better": "higher",
+        "n": len(mine), "n_unit": "games", "practice": "convert", "section": "openings",
+        "evidence": {"games": len(mine), "opponents": len(theirs)},
+    }
+
+
+def _time_check(games: Sequence[Game]) -> dict[str, Any] | None:
+    """Is thinking time spent where it matters, compared with the opponents?"""
+
+    rows = []
+    for game in games:
+        row = [0.0] * 8
+        for move in game.moves:
+            if move.spent is None or move.volatility is None or move.book:
+                continue
+            slot = (
+                0 if move.volatility >= CRITICAL_VOLATILITY
+                else 2 if move.volatility <= QUIET_VOLATILITY else None
+            )
+            if slot is not None:
+                slot += 0 if move.mine else 4
+                row[slot] += move.spent
+                row[slot + 1] += 1
+        rows.append(row)
+    totals = [sum(c) for c in zip(*rows, strict=True)] if rows else [0.0] * 8
+    if min(totals[1::2]) < MIN_MOVES or min(totals[0::2]) <= 0:
+        return None
+
+    def ratio_gap(t: Sequence[float]) -> float | None:
+        if min(t) <= 0:
+            return None
+        return (t[0] / t[1]) / (t[2] / t[3]) - (t[4] / t[5]) / (t[6] / t[7])
+
+    estimate = jackknife(rows, ratio_gap)
+    if estimate is None:
+        return None
+    sharp, quiet = totals[0] / totals[1], totals[2] / totals[3]
+    return {
+        "id": "time_allocation", "estimate": estimate, "sign": 1,
+        "titles": ("Sharp moves get too little of your time",
+                   "You spend your time where it matters"),
+        "detail": (
+            f"You take {sharp:.0f} seconds over sharp moves and {quiet:.0f} over quiet ones. Your "
+            f"opponents take {totals[4] / totals[5]:.0f} and {totals[6] / totals[7]:.0f}."
+        ),
+        # What it costs is not measured, so it never outranks a measured cost.
+        "impact": 0.0,
+        "value": sharp / quiet, "baseline": sharp / quiet - estimate.value,
+        "unit": "times as long", "better": "higher",
+        "n": int(totals[1]), "n_unit": "moves", "practice": "mistakes", "section": "time",
+        "evidence": {"sharp_seconds": sharp, "quiet_seconds": quiet},
+    }
+
+
+# ── The list ─────────────────────────────────────────────────────────────────
+
+
+def build_findings(games: Sequence[Game]) -> list[dict[str, Any]]:
+    """Every check that had enough data, best evidence and biggest cost first."""
+
+    if len(games) < MIN_GAMES:
+        return []
+    raw = [_run_move_check(check, games) for check in move_checks(games)]
+    raw += _result_checks(games)
+    raw.append(_time_check(games))
+    found = [r for r in raw if r is not None]
+    levels = with_levels([r["estimate"] for r in found])
+    # A single area cannot cost more than everything that was lost.
+    ceiling = sum(m.loss for g in games for m in g.moves if m.mine) / len(games)
+
+    out = []
+    for item, estimate in zip(found, levels, strict=True):
+        good = estimate.value * item["sign"] > 0
+        out.append(_present(item, estimate, good, ceiling, len(games)))
+    rank = {CLEAR: 0, MAYBE: 1, EARLY: 2}
+    out.sort(key=lambda f: (rank[f["level"]], -f["impact_win_pct_per_game"], f["p"]))
+    return out
+
+
+def _present(
+    item: dict[str, Any], estimate: Estimate, good: bool, ceiling: float, games: int
+) -> dict[str, Any]:
+    leak, strength = item["titles"]
+    # The areas that stand out are partly the ones that got lucky or unlucky, so
+    # the estimate is pulled back by how noisy it is (James-Stein).
+    strength_of_signal = (estimate.value / estimate.se) ** 2 if estimate.se > 1e-12 else None
+    keep = 1.0 if strength_of_signal is None else max(0.0, 1.0 - 1.0 / max(strength_of_signal, 1e-9))
+    impact = min(item["impact"] * keep, ceiling)
+    # The most this could plausibly be costing. A small number here is the only
+    # honest ground for telling somebody that an area is *not* the problem.
+    worst = estimate.high if item["sign"] < 0 else -estimate.low
+    least = estimate.low if item["sign"] < 0 else -estimate.high
+    per_unit = item["impact"] / abs(estimate.value) if estimate.value else 0.0
+    return {
+        "id": item["id"],
+        "kind": "strength" if good else "leak",
+        "level": estimate.level,
+        "title": strength if good else leak,
+        "detail": item["detail"],
+        "impact_win_pct_per_game": round(impact, 1),
+        "cost_at_least": round(max(0.0, least) * per_unit, 1) if per_unit else None,
+        "cost_at_most": round(max(0.0, worst) * per_unit, 1) if per_unit else None,
+        "severity": "high" if impact >= 8 else "medium" if impact >= 3 else "low",
+        "value": round(item["value"], 4),
+        "baseline": round(item["baseline"], 4),
+        "unit": item["unit"],
+        "better": item["better"],
+        "difference": round(estimate.value, 4),
+        "low": round(estimate.low, 4),
+        "high": round(estimate.high, 4),
+        "p": round(estimate.p, 6),
+        "n": item["n"],
+        "n_unit": item["n_unit"],
+        "games": games,
+        "more_games": (
+            max(0, (estimate.games_needed() or 0) - estimate.n)
+            if estimate.level == MAYBE else None
+        ),
+        "practice": item["practice"],
+        "section": item["section"],
+        "evidence": item["evidence"],
+    }
+
+
+def leaks(findings: Sequence[dict[str, Any]], *, only_clear: bool = False) -> list[dict[str, Any]]:
+    wanted = (CLEAR,) if only_clear else (CLEAR, MAYBE)
+    return [f for f in findings if f["kind"] == "leak" and f["level"] in wanted]
+
+
+def strengths(findings: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [f for f in findings if f["kind"] == "strength" and f["level"] == CLEAR]
+
+
+def by_id(findings: Sequence[dict[str, Any]], finding_id: str) -> dict[str, Any] | None:
+    return next((f for f in findings if f["id"] == finding_id), None)
+
+
+__all__ = [
+    "CRITICAL_VOLATILITY", "Game", "Move", "QUIET_VOLATILITY", "WINNING_WIN_PROB",
+    "build_findings", "by_id", "daypart", "is_backward", "leaks", "moved_piece", "read_moves", "residual", "strengths",
+    "tactic_label",
+]

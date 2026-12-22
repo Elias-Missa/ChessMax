@@ -18,7 +18,7 @@ import chess.pgn
 
 from chess_vol.analyze import PlyResult, analyze_pgn
 from chess_vol.game_review import attach_move_reviews, build_game_review_summary
-from core.clocks import MoveTime, move_times, parse_time_control
+from core.clocks import MoveTime, low_clock_seconds, move_times
 from core.evaluation import win_prob_cp
 from core.findability import FindabilityConstants
 from core.grading import MISTAKE_MIN, is_blunder
@@ -39,7 +39,7 @@ ENGINE_VERSION = "stockfish"
 
 #: Bump when grades, phases, book moves or tags change meaning. Stored reviews
 #: are then graded again from their own data the next time they are read.
-GRADING_VERSION = 2
+GRADING_VERSION = 3
 #: Tactic tags on small slips are noise.
 TAG_MIN_LOSS = MISTAKE_MIN
 FIXABLE_MIN_FINDABILITY = 60
@@ -460,7 +460,9 @@ def grade_plies(plies: Sequence[Any], user_color: str) -> list[GradedMove]:
         loss = None if review is None else float(review.expected_points_loss) * 100.0
         label = None if review is None else review.classification
         tags = None
-        if is_user and loss is not None and loss >= TAG_MIN_LOSS and ply.volatility.top_lines:
+        # Both sides are tagged: "you miss forks" only means something next to how
+        # often the opponents in the same games missed them.
+        if loss is not None and loss >= TAG_MIN_LOSS and ply.volatility.top_lines:
             best = ply.volatility.top_lines[0]
             found = tag_tactics(
                 board, best.uci, last_uci=last_uci, pv_uci=_line_uci(board, best)
@@ -652,13 +654,6 @@ def summarize_review(connection: Any, review_id: str) -> dict[str, Any]:
         (out["accuracy"], out["total_loss"], out["fixable_loss"], out["loss_type"], review_id),
     )
     return out
-
-
-def low_clock_seconds(time_control: Any) -> float:
-    """What counts as time trouble: under a tenth of the starting time."""
-
-    base, _ = parse_time_control(time_control)
-    return base * 0.10 if base else 20.0
 
 
 def classify_loss_type(connection: Any, review_id: str, user_color: str) -> str | None:

@@ -44,7 +44,7 @@ from core.repertoire import (
     order_cards,
 )
 from server import practice
-from server.insights_pro import user_points
+from server.insights_pro import opening_family, opening_variation, user_points
 
 #: Colours in the order the UI shows them. White first: it is the half of the
 #: repertoire the player chooses, so it is where a decision is even available.
@@ -258,6 +258,16 @@ def load_roi(connection: sqlite3.Connection, user_id: int) -> dict[tuple[str, st
     return out
 
 
+def roi_of(roi: dict[tuple[str, str], float], color: str, opening: str | None) -> float:
+    """The score of the finest group Insights put this opening in."""
+
+    name = opening or ""
+    for key in (name, opening_variation(name), opening_family(name)):
+        if (color, key) in roi:
+            return roi[color, key]
+    return 0.0
+
+
 # --------------------------------------------------------------------------- #
 # Attempt history                                                              #
 # --------------------------------------------------------------------------- #
@@ -358,7 +368,7 @@ def build_repertoire(
             tree, color=color, evidence=evidence, constants=constants
         )
         for line in lines:
-            line.roi_score = roi.get((color, line.opening or ""), 0.0)
+            line.roi_score = roi_of(roi, color, line.opening)
         # ROI first, then how often the line actually comes up. A line with no
         # ROI entry sorts on frequency alone rather than vanishing.
         lines.sort(key=lambda line: (-line.roi_score, -line.games, line.key))
@@ -465,7 +475,7 @@ def build_drill(
         tree = build_tree(games, color=one, constants=constants)
         lines = extract_lines(tree, color=one, evidence=evidence, constants=constants)
         for line in lines:
-            line.roi_score = roi.get((one, line.opening or ""), 0.0)
+            line.roi_score = roi_of(roi, one, line.opening)
         lines.sort(key=lambda line: (-line.roi_score, -line.games, line.key))
         cards.extend(cards_from_lines(lines, constants=constants))
 

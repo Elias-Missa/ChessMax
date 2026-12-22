@@ -33,6 +33,13 @@ def parse_time_control(text: object) -> tuple[float | None, float]:
     return float(match.group(1)), float(match.group(2) or 0.0)
 
 
+def low_clock_seconds(time_control: object) -> float:
+    """What counts as time trouble: under a tenth of the starting time."""
+
+    base, _ = parse_time_control(time_control)
+    return base * 0.10 if base else 20.0
+
+
 def move_times(game: chess.pgn.Game | None) -> list[MoveTime]:
     """One entry per mainline ply. Fields are ``None`` when the PGN has no clock.
 

@@ -3,8 +3,8 @@
 ``insights_metrics`` owns the Tier 1–3 catalogue from ``Insights.md``. This
 module adds the layer a player actually reads first: headline KPIs, move-quality
 mix, critical-moment performance, rating/accuracy timelines, an opening tree,
-endgame conversion, resilience, blunder timing, and a ranked, *quantified* leak
-board that turns every metric into "this costs you N win% per game".
+endgame conversion, resilience and blunder timing. What any of it says about the
+*player* - leaks, strengths, how sure - is decided in ``server/findings.py``.
 
 Everything here is pure over already-persisted rows — no engine, no network — so
 it re-runs for free whenever a run is recomputed.
@@ -21,31 +21,38 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections import defaultdict
-from datetime import datetime, timezone
+from collections import Counter, defaultdict
+from datetime import timedelta, timezone, tzinfo
 from statistics import fmean, median, pstdev
 from typing import Any
 
 from chess_vol.game_review import move_accuracy
+from core.clocks import low_clock_seconds
+from core.grading import INACCURACY_MIN, MISTAKE_MIN, is_blunder
+from server import when
+from server.findings import (
+    CRITICAL_VOLATILITY, MOVE_WINDOWS, QUIET_VOLATILITY, WINNING_WIN_PROB, Game,
+    build_findings, by_id, daypart, leaks, read_moves, strengths,
+)
 from server.game_shape import game_shape
+from server.insights_games import slide_start
 
 # ── Thresholds ────────────────────────────────────────────────────────────────
 # One place, so the UI copy and the maths can never drift apart.
 
-BLUNDER_DELTA_W = 25.0
-MISTAKE_DELTA_W = 10.0
-INACCURACY_DELTA_W = 5.0
-
-CRITICAL_VOLATILITY = 60.0
-QUIET_VOLATILITY = 35.0
 #: A critical move is "handled" when it leaks less than this much win%.
 CRITICAL_HANDLED_DELTA_W = 5.0
 
-WINNING_WIN_PROB = 0.70
 LOSING_WIN_PROB = 0.30
 DECISIVE_WIN_PROB = 0.85
 
 SCRAMBLE_CLOCK_SECONDS = 10.0
+
+#: Games closer together than this belong to one sitting.
+SESSION_GAP = timedelta(hours=2)
+#: A named variation stands on its own from this many games, else it is counted
+#: with the rest of its opening.
+VARIATION_MIN_GAMES = 5
 
 # Opening ROI: which line is worth practising *next* (see ``compute_opening_roi``).
 #: Shrinkage prior. One game lost in a line is not a 100%-deficit repertoire hole.
@@ -61,16 +68,7 @@ ROI_ACCURACY_SCALE = 10.0
 ROI_PAR_FLOOR = 0.05
 ROI_PAR_CEIL = 0.95
 
-MOVE_NUMBER_BUCKETS = (
-    ("1-10", 1, 10),
-    ("11-20", 11, 20),
-    ("21-30", 21, 30),
-    ("31-40", 31, 40),
-    ("41+", 41, 10_000),
-)
-
 _CASTLE_RE = re.compile(r"^(O-O-O|O-O|0-0-0|0-0)")
-_PIECE_FROM_SAN = {"N": "knight", "B": "bishop", "R": "rook", "Q": "queen", "K": "king"}
 
 
 # ── Shared row helpers ────────────────────────────────────────────────────────
@@ -112,46 +110,53 @@ def parse_detail(raw: Any) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def hour_from_played_at(played_at: Any, pgn: Any) -> int | None:
-    if played_at:
-        text = str(played_at)
-        for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y.%m.%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
-            try:
-                return datetime.strptime(text[:19], fmt).hour
-            except ValueError:
-                continue
-    if pgn:
-        for tag in ("UTCTime", "Time"):
-            match = re.search(rf'\[{tag}\s+"(\d{{2}}):(\d{{2}}):(\d{{2}})"\]', str(pgn))
-            if match:
-                return int(match.group(1))
-    return None
+def opening_family(name: str) -> str:
+    """``Sicilian Defense: Najdorf Variation, English Attack`` -> ``Sicilian Defense``."""
+
+    return name.split(":", 1)[0].strip()
 
 
-def parse_dt(played_at: Any, pgn: Any) -> datetime | None:
-    if played_at:
-        text = str(played_at)
-        for fmt in (
-            "%Y-%m-%dT%H:%M:%S",
-            "%Y-%m-%d %H:%M:%S",
-            "%Y.%m.%d %H:%M:%S",
-            "%Y-%m-%d",
-            "%Y.%m.%d",
-        ):
-            try:
-                return datetime.strptime(text[: len(fmt) + 2], fmt).replace(
-                    tzinfo=timezone.utc
-                )
-            except ValueError:
-                continue
-    hour = hour_from_played_at(played_at, pgn)
-    if played_at and hour is not None:
-        try:
-            day = datetime.strptime(str(played_at)[:10].replace(".", "-"), "%Y-%m-%d")
-            return day.replace(hour=hour, tzinfo=timezone.utc)
-        except ValueError:
-            pass
-    return None
+def opening_variation(name: str) -> str:
+    """The same name without its sub-variations."""
+
+    return name.split(",", 1)[0].strip()
+
+
+def _group_openings(facts: list[dict[str, Any]]) -> None:
+    """Name each game's opening at the finest level that has enough games.
+
+    Folding every Sicilian into one line hides which one goes wrong; keeping
+    every sub-variation leaves lines of one game each. ``opening_full`` keeps
+    the exact name.
+    """
+
+    counts = Counter(
+        (f["user_color"], opening_variation(f["opening_full"])) for f in facts
+    )
+    for f in facts:
+        variation = opening_variation(f["opening_full"])
+        enough = counts[f["user_color"], variation] >= VARIATION_MIN_GAMES
+        f["opening_name"] = variation if enough else opening_family(f["opening_full"])
+
+
+def _mark_sessions(facts: list[dict[str, Any]]) -> None:
+    """Number the games of each sitting, oldest first.
+
+    Only games with an exact time count. A bare date does not say which of two
+    games came first, so "the game after a loss" cannot be known from it.
+    """
+
+    previous: dict[str, Any] | None = None
+    moment = None
+    session = 0
+    for f in sorted((f for f in facts if f["timestamp"]), key=lambda f: f["timestamp"]):
+        now = when.parse(f["timestamp"])
+        same = previous is not None and now - moment <= SESSION_GAP
+        session += not same
+        f["session"] = session
+        f["session_index"] = previous["session_index"] + 1 if same else 1
+        f["after_loss"] = same and previous["outcome"] == "loss"
+        previous, moment = f, now
 
 
 def castle_side(moves: list[Any]) -> str | None:
@@ -234,6 +239,7 @@ def performance_rating(
 def build_game_facts(
     game_rows: list[Any],
     moves_by_review: dict[str, list[Any]],
+    zone: tzinfo = timezone.utc,
 ) -> list[dict[str, Any]]:
     """One rich row per analyzed game.
 
@@ -273,6 +279,7 @@ def build_game_facts(
         crit_acc: list[float] = []
         scramble_moves = 0
         scramble_delta_w = 0.0
+        blunder_delta_w = 0.0
         findable_delta_w = 0.0
         findable_moves = 0
         deviation_ply: int | None = None
@@ -296,16 +303,17 @@ def build_game_facts(
             phase_acc[phase].append(acc)
             counts[str(m["classification"] or "unclassified")] += 1
 
-            if dw >= BLUNDER_DELTA_W:
+            if is_blunder(dw):
                 blunders += 1
-            elif dw >= MISTAKE_DELTA_W:
+                blunder_delta_w += dw
+            elif dw > MISTAKE_MIN:
                 mistakes += 1
-            elif dw >= INACCURACY_DELTA_W:
+            elif dw > INACCURACY_MIN:
                 inaccuracies += 1
 
             if not is_book and deviation_ply is None:
                 deviation_ply = ply
-            if first_error_move is None and dw >= MISTAKE_DELTA_W:
+            if first_error_move is None and dw >= MISTAKE_MIN:
                 first_error_move = move_no
 
             vol = m["volatility"]
@@ -393,7 +401,11 @@ def build_game_facts(
 
         mine = castle_side(user_moves)
         theirs = castle_side(opp_moves)
-        dt = parse_dt(row["played_at"], row["pgn"])
+        moment = when.parse(row["played_at"])
+        hour = moment.astimezone(zone).hour if moment else None
+        slide = (
+            slide_start(read_moves(all_moves, color)) if outcome == "loss" else None
+        )
 
         # What kind of position was this? The centre the middlegame was played
         # in and the endgame it turned into are the two axes a study plan can
@@ -414,8 +426,12 @@ def build_game_facts(
             "review_id": rid,
             "game_id": row["game_id"],
             "played_at": row["played_at"],
-            "timestamp": dt.isoformat() if dt else None,
-            "hour": hour_from_played_at(row["played_at"], row["pgn"]),
+            "timestamp": when.iso(moment) if moment else None,
+            "hour": hour,
+            "daypart": daypart(hour),
+            "session": None,
+            "session_index": None,
+            "after_loss": None,
             "user_color": color,
             "opponent": opp_name,
             "opponent_rating": opp_rating,
@@ -428,7 +444,7 @@ def build_game_facts(
             "expected_points": expected_score(user_rating, opp_rating),
             "accuracy": float(row["accuracy"]) if row["accuracy"] is not None else _mean(accuracies),
             "eco": (row["eco"] or "").strip() or "Unknown",
-            "opening_name": (row["opening_name"] or "").strip() or "Unknown opening",
+            "opening_full": (row["opening_name"] or "").strip() or "Unknown opening",
             "ply_count": int(row["ply_count"] or 0),
             "user_moves": len(user_moves),
             "mean_volatility": float(row["mean_vol"]) if row["mean_vol"] is not None else None,
@@ -436,6 +452,7 @@ def build_game_facts(
             "findable_delta_w": findable_delta_w if findable_moves else None,
             "findable_moves": findable_moves,
             "blunders": blunders,
+            "blunder_delta_w": blunder_delta_w,
             "mistakes": mistakes,
             "inaccuracies": inaccuracies,
             "classification_counts": dict(counts),
@@ -465,6 +482,7 @@ def build_game_facts(
             "trough_win_prob": min(win_probs) if win_probs else None,
             "deviation_ply": deviation_ply,
             "first_error_move": first_error_move,
+            "slide_ply": slide.ply if slide else None,
             "biggest_miss": worst,
             "sparkline": sparkline,
             "loss_type": (
@@ -474,6 +492,8 @@ def build_game_facts(
             ),
         })
 
+    _group_openings(enriched)
+    _mark_sessions(enriched)
     enriched.sort(key=lambda r: r.get("timestamp") or r.get("played_at") or "", reverse=True)
     return enriched
 
@@ -501,6 +521,8 @@ def compute_headline(
     chrono = list(reversed(facts))
     chrono_ratings = [f["user_rating"] for f in chrono if f["user_rating"] is not None]
     opp_ratings = [f["opponent_rating"] for f in facts if f["opponent_rating"] is not None]
+    # Opponents and score have to come from the same games.
+    performed = [f for f in decided if f["opponent_rating"] is not None]
 
     accuracies = [f["accuracy"] for f in facts if f["accuracy"] is not None]
     expected = [f["expected_points"] for f in decided if f["expected_points"] is not None]
@@ -544,7 +566,10 @@ def compute_headline(
             "toughest": max(opp_ratings) if opp_ratings else None,
             "n_rated": len(opp_ratings),
         },
-        "performance_rating": performance_rating(opp_ratings, score, n),
+        "performance_rating": performance_rating(
+            [f["opponent_rating"] for f in performed],
+            sum(f["points"] for f in performed), len(performed),
+        ),
         "expectancy": _expectancy(decided, expected, score),
         "accuracy": {
             "mean": _mean(accuracies),
@@ -659,7 +684,7 @@ def _elo_left_on_board(
             continue
         pool = (
             f["findable_delta_w"] if has_full
-            else float(f["blunders"]) * BLUNDER_DELTA_W
+            else f["blunder_delta_w"]
         )
         recovered += min(dropped, float(pool or 0.0) / 100.0)
 
@@ -722,7 +747,7 @@ def compute_move_quality(moves_by_review: dict[str, list[Any]]) -> dict[str, Any
             bucket["acc"].append(acc)
             bucket["loss"] += dw
             bucket["counts"][label] += 1
-            if dw >= BLUNDER_DELTA_W:
+            if is_blunder(dw):
                 bucket["blunders"] += 1
 
     mix = [
@@ -772,6 +797,9 @@ def compute_move_quality(moves_by_review: dict[str, list[Any]]) -> dict[str, Any
 def compute_critical_moments(moves_by_review: dict[str, list[Any]]) -> dict[str, Any]:
     """Performance on the moves that actually decide games.
 
+    Everybody is less accurate in sharp positions, so the gap on its own says
+    nothing about a player; ``findings`` compares it with the opponents' gap.
+
     A 92% average accuracy means nothing if every point of the missing 8% lands
     on the handful of moves where the position was genuinely balanced on a knife
     edge. This splits by volatility and reports the gap.
@@ -800,7 +828,7 @@ def compute_critical_moments(moves_by_review: dict[str, list[Any]]) -> dict[str,
             b["acc"].append(accuracy_for_delta_w(dw, is_book=bool(m["is_book"])))
             if dw < CRITICAL_HANDLED_DELTA_W:
                 b["handled"] += 1
-            if dw >= BLUNDER_DELTA_W:
+            if is_blunder(dw):
                 b["blunders"] += 1
             if m["time_spent"] is not None:
                 b["times"].append(float(m["time_spent"]))
@@ -826,31 +854,11 @@ def compute_critical_moments(moves_by_review: dict[str, list[Any]]) -> dict[str,
     if crit["accuracy"] is not None and quiet["accuracy"] is not None:
         gap = quiet["accuracy"] - crit["accuracy"]
 
-    note = None
-    if gap is not None and crit["moves"] >= 10:
-        if gap >= 12:
-            note = (
-                f"Your accuracy falls {gap:.0f} points on critical moves. The "
-                f"average is fine; the moments that decide games are not."
-            )
-        elif gap <= 3:
-            note = "You hold your level when the position sharpens — a genuine strength."
-
-    time_note = None
-    if crit["mean_time"] is not None and quiet["mean_time"] is not None:
-        if crit["mean_time"] < quiet["mean_time"]:
-            time_note = (
-                f"You spend {crit['mean_time']:.0f}s on critical moves and "
-                f"{quiet['mean_time']:.0f}s on quiet ones — the budget is inverted."
-            )
-
     return {
         "buckets": rows,
         "criticality_gap": gap,
         "critical_conversion": crit["handled_rate"],
         "critical_moves": crit["moves"],
-        "note": note,
-        "time_note": time_note,
     }
 
 
@@ -958,11 +966,18 @@ def compute_opening_tree(facts: list[dict[str, Any]], *, min_games: int = 2) -> 
         })
     rows.sort(key=lambda r: (-r["n"], r["opening"]))
 
-    scored = [r for r in rows if r["n"] >= min_games and r["score_pct"] is not None]
-    best = max(scored, key=lambda r: r["score_pct"]) if scored else None
-    worst = min(scored, key=lambda r: r["score_pct"]) if scored else None
-
     roi = compute_opening_roi(rows, facts)
+    # One ranking for the whole app: what costs most, and what earns most.
+    by_line = {(r["color"], r["opening"]): r for r in rows}
+    worst = next((
+        by_line[r["color"], r["opening"]] for r in roi["top"] if r["n"] >= min_games
+    ), None)
+    best = max((
+        r for r in rows
+        if r["roi"] and r["n"] >= min_games and r["score_pct"] > r["roi"]["par_pct"]
+    ), key=lambda r: (
+        (r["score_pct"] - r["roi"]["par_pct"]) * r["roi"]["confidence"] * r["n"]
+    ), default=None)
 
     return {
         "rows": rows,
@@ -1261,20 +1276,20 @@ def compute_blunder_timing(
 
     buckets = {
         label: {"label": f"Moves {label}", "moves": 0, "blunders": 0, "loss": 0.0}
-        for label, _, _ in MOVE_NUMBER_BUCKETS
+        for label, _, _ in MOVE_WINDOWS
     }
     for moves in moves_by_review.values():
         for m in moves:
             if not m["is_user_move"]:
                 continue
             move_no = (int(m["ply"] or 0) + 1) // 2
-            for label, lo, hi in MOVE_NUMBER_BUCKETS:
+            for label, lo, hi in MOVE_WINDOWS:
                 if lo <= move_no <= hi:
                     b = buckets[label]
                     dw = float(m["delta_w"] or 0.0)
                     b["moves"] += 1
                     b["loss"] += dw
-                    if dw >= BLUNDER_DELTA_W:
+                    if is_blunder(dw):
                         b["blunders"] += 1
                     break
 
@@ -1290,7 +1305,7 @@ def compute_blunder_timing(
                 if buckets[label]["moves"] else 0.0
             ),
         }
-        for label, _, _ in MOVE_NUMBER_BUCKETS
+        for label, _, _ in MOVE_WINDOWS
     ]
     first_errors = [f["first_error_move"] for f in facts if f["first_error_move"] is not None]
     worst = max((r for r in rows if r["moves"] >= 10), key=lambda r: r["blunder_rate"], default=None)
@@ -1302,337 +1317,6 @@ def compute_blunder_timing(
     }
 
 
-# ── Leak board ────────────────────────────────────────────────────────────────
-
-
-def _leak(
-    leak_id: str,
-    title: str,
-    detail: str,
-    impact: float,
-    *,
-    ceiling: float,
-    practice: str | None = None,
-    section: str | None = None,
-    evidence: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Package one leak, capped at what the player actually lost.
-
-    Each estimate is ``excess rate × exposure``, which is unbounded above: a bad
-    enough endgame rate over enough endgame moves "costs" more win% than a game
-    contains. Capping at the observed mean loss per game keeps every number
-    physically meaningful. Leaks overlap by construction (a scramble move can
-    also be a critical endgame move), so they are ranked, not summed.
-    """
-
-    capped = max(0.0, min(impact, ceiling))
-    return {
-        "id": leak_id,
-        "title": title,
-        "detail": detail,
-        "impact_win_pct_per_game": round(capped, 1),
-        "raw_impact": round(max(0.0, impact), 1),
-        "capped": impact > ceiling,
-        "severity": "high" if capped >= 8 else "medium" if capped >= 3 else "low",
-        "practice": practice,
-        "section": section,
-        "evidence": evidence or {},
-    }
-
-
-def compute_leaks(
-    facts: list[dict[str, Any]],
-    *,
-    move_quality: dict[str, Any],
-    critical: dict[str, Any],
-    resilience: dict[str, Any],
-    openings: dict[str, Any],
-    blunder_timing: dict[str, Any],
-    scramble: dict[str, Any],
-    tier3: dict[str, Any],
-    missed_tactics: dict[str, Any],
-) -> list[dict[str, Any]]:
-    """Rank every detectable leak by win% lost per game.
-
-    Impact is always expressed in the same unit so a phase problem, a clock
-    problem and an opening problem can be compared on one axis — which is the
-    whole point of a coaching page. A leak with no measurable cost is not shown.
-    """
-
-    n_games = max(1, len(facts))
-    # No single leak can be worth more than everything the player actually lost.
-    ceiling = min(
-        100.0,
-        sum(float(f.get("total_delta_w") or 0.0) for f in facts) / n_games or 100.0,
-    )
-    leaks: list[dict[str, Any]] = []
-
-    # 1. Phase leak — excess loss over the player's own best phase.
-    phases = move_quality.get("by_phase") or []
-    if len(phases) >= 2:
-        best = min(phases, key=lambda p: p["delta_w_per_move"])
-        worst = max(phases, key=lambda p: p["delta_w_per_move"])
-        excess = worst["delta_w_per_move"] - best["delta_w_per_move"]
-        moves_per_game = worst["moves"] / n_games
-        impact = excess * moves_per_game
-        if impact >= 1.0:
-            leaks.append(_leak(
-                "phase",
-                f"{worst['phase'].capitalize()} is your weakest phase",
-                f"You leak {worst['delta_w_per_move']:.1f} win% per {worst['phase']} move "
-                f"versus {best['delta_w_per_move']:.1f} in the {best['phase']} — "
-                f"{worst['accuracy']:.0f}% accuracy over {worst['moves']} moves.",
-                impact,
-                ceiling=ceiling,
-                practice="mistakes",
-                section="quality",
-                evidence={"phase": worst["phase"], "accuracy": worst["accuracy"]},
-            ))
-
-    # 2. Critical-moment collapse.
-    gap = critical.get("criticality_gap")
-    crit_bucket = next((b for b in critical.get("buckets") or [] if b["key"] == "critical"), None)
-    if gap is not None and crit_bucket and crit_bucket["moves"] >= 8 and gap > 4:
-        impact = crit_bucket["delta_w_per_move"] * (crit_bucket["moves"] / n_games)
-        leaks.append(_leak(
-            "critical",
-            "Your accuracy collapses on critical moves",
-            f"{gap:.0f} accuracy points lower on high-volatility positions "
-            f"({crit_bucket['accuracy']:.0f}% vs {(crit_bucket['accuracy'] + gap):.0f}% quiet). "
-            f"You handle {crit_bucket['handled_rate'] * 100:.0f}% of them cleanly.",
-            impact,
-            ceiling=ceiling,
-            practice="mistakes",
-            section="critical",
-            evidence={"gap": gap, "moves": crit_bucket["moves"]},
-        ))
-
-    # 3. Clock. Scramble moves are cheap in count and expensive in loss.
-    rows = scramble.get("buckets") or []
-    scr = next((r for r in rows if r["key"] == "scramble"), None)
-    deep = next((r for r in rows if r["key"] == "deep"), None)
-    if scr and deep and scr["moves"] >= 10 and deep["moves"] >= 10:
-        excess = scr["delta_w_per_move"] - deep["delta_w_per_move"]
-        impact = excess * (scr["moves"] / n_games)
-        if impact >= 1.0:
-            leaks.append(_leak(
-                "clock",
-                "Time scrambles cost you real points",
-                f"Under 10s you leak {scr['delta_w_per_move']:.1f} win% per move versus "
-                f"{deep['delta_w_per_move']:.1f} with time on the clock — "
-                f"{scr['blunder_rate'] * 100:.0f}% of scramble moves are blunders.",
-                impact,
-                ceiling=ceiling,
-                practice="forced",
-                section="time",
-                evidence={"scramble_moves": scr["moves"]},
-            ))
-
-    # 4. Inverted time budget — rushing exactly where thinking pays.
-    if critical.get("time_note"):
-        crit_time = crit_bucket["mean_time"] if crit_bucket else None
-        quiet_bucket = next((b for b in critical.get("buckets") or [] if b["key"] == "quiet"), None)
-        quiet_time = quiet_bucket["mean_time"] if quiet_bucket else None
-        if crit_time and quiet_time and crit_bucket and crit_bucket["moves"] >= 8:
-            impact = crit_bucket["delta_w_per_move"] * (crit_bucket["moves"] / n_games) * 0.5
-            leaks.append(_leak(
-                "time_allocation",
-                "Your thinking time is spent on the wrong moves",
-                critical["time_note"],
-                impact,
-                ceiling=ceiling,
-                practice="mistakes",
-                section="time",
-                evidence={"critical_time": crit_time, "quiet_time": quiet_time},
-            ))
-
-    # 5. Failing to convert won positions.
-    conv = resilience.get("conversion") or {}
-    if conv.get("n", 0) >= 3 and conv.get("score_pct") is not None and conv["score_pct"] < 0.85:
-        impact = (conv["points_dropped"] / n_games) * 100 * 0.5
-        leaks.append(_leak(
-            "conversion",
-            "Winning positions slip away",
-            f"You reached a winning position in {conv['n']} games and scored only "
-            f"{conv['score_pct'] * 100:.0f}% from them — {conv['points_dropped']:.1f} "
-            f"full points dropped from positions you had already won.",
-            impact,
-            ceiling=ceiling,
-            practice="defense",
-            section="openings",
-            evidence={"games": conv["n"], "dropped": conv["points_dropped"]},
-        ))
-
-    # 6. The opening worth practising next.
-    #    Ranked by ``compute_opening_roi``, not by win rate: a line you meet
-    #    twice a year cannot outrank one you meet weekly however badly it goes,
-    #    and 50% against equal opposition is par rather than a leak.
-    roi_top = next(iter((openings.get("roi") or {}).get("top") or []), None)
-    if roi_top and roi_top["n"] >= 3 and roi_top["points_per_100_games"] >= 1.0:
-        leaks.append(_leak(
-            "opening",
-            f"{roi_top['opening']} is where practice pays most",
-            f"{roi_top['score_pct'] * 100:.0f}% score across {roi_top['n']} games as "
-            f"{roi_top['color']} — {roi_top['share'] * 100:.0f}% of your games — against "
-            f"{roi_top['par_pct'] * 100:.0f}% par for the opponents you met there. "
-            f"Bringing it to par is worth {roi_top['points_per_100_games']:.1f} points "
-            f"per 100 games.",
-            roi_top["points_per_100_games"],
-            ceiling=ceiling,
-            practice="mistakes",
-            section="openings",
-            evidence=roi_top,
-        ))
-
-    # 7. Tilt — the game after a loss.
-    after = tier3.get("after_loss") or {}
-    overall_wins = sum(1 for f in facts if f["outcome"] == "win")
-    overall_rate = _rate(overall_wins, len(facts))
-    if after.get("n", 0) >= 4 and after.get("win_rate") is not None:
-        drop = overall_rate - after["win_rate"]
-        if drop > 0.1:
-            impact = drop * 100 * (after["n"] / n_games) * 0.5
-            leaks.append(_leak(
-                "tilt",
-                "You play worse immediately after a loss",
-                f"{after['win_rate'] * 100:.0f}% win rate in the game following a defeat "
-                f"versus {overall_rate * 100:.0f}% overall, across {after['n']} games.",
-                impact,
-                ceiling=ceiling,
-                practice="mistakes",
-                section="time",
-                evidence={"after_loss": after["win_rate"], "overall": overall_rate},
-            ))
-
-    # 8. A repeated tactical motif.
-    tags = missed_tactics.get("tags") or []
-    if tags and tags[0]["n"] >= 3:
-        top = tags[0]
-        impact = (top["mean_delta_w"] * top["n"]) / n_games
-        leaks.append(_leak(
-            "tactic",
-            f"You keep missing {top['tag'].replace('_', ' ')}s",
-            f"{top['n']} missed in this window at an average cost of "
-            f"{top['mean_delta_w']:.0f} win% each.",
-            impact,
-            ceiling=ceiling,
-            practice="mistakes",
-            section="critical",
-            evidence=top,
-        ))
-
-    # 9. A consistent in-game window where it falls apart.
-    worst_window = blunder_timing.get("worst_window")
-    if worst_window:
-        row = next((r for r in blunder_timing["buckets"] if r["key"] == worst_window), None)
-        others = [r for r in blunder_timing["buckets"] if r["key"] != worst_window and r["moves"] >= 10]
-        if row and others:
-            baseline = fmean([r["delta_w_per_move"] for r in others])
-            excess = row["delta_w_per_move"] - baseline
-            impact = excess * (row["moves"] / n_games)
-            if impact >= 1.0:
-                leaks.append(_leak(
-                    "game_window",
-                    f"Moves {worst_window} are where your games break",
-                    f"{row['blunder_rate'] * 100:.0f}% blunder rate in that window versus "
-                    f"{baseline:.1f} win%/move elsewhere.",
-                    impact,
-                    ceiling=ceiling,
-                    practice="mistakes",
-                    section="quality",
-                    evidence=row,
-                ))
-
-    leaks.sort(key=lambda l: -l["impact_win_pct_per_game"])
-    return leaks
-
-
-def compute_strengths(
-    facts: list[dict[str, Any]],
-    *,
-    move_quality: dict[str, Any],
-    critical: dict[str, Any],
-    resilience: dict[str, Any],
-    openings: dict[str, Any],
-    headline: dict[str, Any],
-) -> list[dict[str, Any]]:
-    """The counterweight to the leak board — what is already working."""
-
-    out: list[dict[str, Any]] = []
-
-    gap = critical.get("criticality_gap")
-    if gap is not None and gap <= 3 and critical.get("critical_moves", 0) >= 8:
-        out.append({
-            "id": "critical",
-            "title": "Steady when it sharpens",
-            "detail": (
-                f"You hold {critical['critical_conversion'] * 100:.0f}% of critical moves "
-                f"cleanly — no accuracy drop when the position gets sharp."
-            ),
-        })
-
-    conv = resilience.get("conversion") or {}
-    if conv.get("n", 0) >= 3 and (conv.get("score_pct") or 0) >= 0.85:
-        out.append({
-            "id": "conversion",
-            "title": "You finish what you start",
-            "detail": f"{conv['score_pct'] * 100:.0f}% score from winning positions across {conv['n']} games.",
-        })
-
-    comeback = resilience.get("comeback") or {}
-    if comeback.get("n", 0) >= 3 and (comeback.get("score_pct") or 0) >= 0.25:
-        out.append({
-            "id": "comeback",
-            "title": "Hard to put away",
-            "detail": (
-                f"You rescued {comeback['points_rescued']:.1f} points from "
-                f"{comeback['n']} games that were going badly."
-            ),
-        })
-
-    best_opening = openings.get("best")
-    if best_opening and best_opening["n"] >= 3 and (best_opening["score_pct"] or 0) >= 0.6:
-        out.append({
-            "id": "opening",
-            "title": f"{best_opening['opening']} is a weapon",
-            "detail": (
-                f"{best_opening['score_pct'] * 100:.0f}% score over {best_opening['n']} games as "
-                f"{best_opening['color']}. Play it more."
-            ),
-        })
-
-    expectancy = headline.get("expectancy") or {}
-    if (expectancy.get("delta") or 0) >= 1.0:
-        out.append({
-            "id": "expectancy",
-            "title": "Outperforming your rating",
-            "detail": (
-                f"{expectancy['delta']:.1f} points above Elo expectation across "
-                f"{expectancy['n']} rated games — your rating is lagging your play."
-            ),
-        })
-
-    phases = move_quality.get("by_phase") or []
-    if len(phases) >= 2:
-        best_phase = max(phases, key=lambda p: p["accuracy"])
-        if best_phase["accuracy"] >= 88 and best_phase["moves"] >= 30:
-            out.append({
-                "id": "phase",
-                "title": f"Strong {best_phase['phase']}",
-                "detail": f"{best_phase['accuracy']:.0f}% accuracy over {best_phase['moves']} {best_phase['phase']} moves.",
-            })
-
-    rates = headline.get("error_rates") or {}
-    if (rates.get("clean_game_rate") or 0) >= 0.6 and len(facts) >= 5:
-        out.append({
-            "id": "clean",
-            "title": "Blunder-free most nights",
-            "detail": f"{rates['clean_game_rate'] * 100:.0f}% of your games contain no blunder at all.",
-        })
-
-    return out[:5]
-
-
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 
@@ -1642,58 +1326,46 @@ def compute_pro_metrics(
     *,
     total_loss: float,
     fixable_loss: float | None,
-    scramble: dict[str, Any],
-    tier3: dict[str, Any],
-    missed_tactics: dict[str, Any],
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    zone: tzinfo = timezone.utc,
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[Game]]:
     """Compute the whole professional layer.
 
-    Returns ``(pro_metrics, game_facts)``. ``game_facts`` is returned separately
-    because it doubles as the client's filtering substrate.
+    Returns ``(pro_metrics, game_facts, games)``. ``game_facts`` is returned
+    separately because it doubles as the client's filtering substrate; ``games``
+    pairs each fact row with its parsed moves for whoever needs both.
     """
 
-    facts = build_game_facts(game_rows, moves_by_review)
-    headline = compute_headline(facts, total_loss=total_loss, fixable_loss=fixable_loss)
-    move_quality = compute_move_quality(moves_by_review)
-    critical = compute_critical_moments(moves_by_review)
-    timeline = compute_timeline(facts)
+    facts = build_game_facts(game_rows, moves_by_review, zone)
+    controls = {str(row["review_id"]): row["time_control"] for row in game_rows}
+    games = [
+        Game(
+            fact=fact,
+            moves=read_moves(moves_by_review.get(fact["review_id"], []), fact["user_color"]),
+            low_clock=low_clock_seconds(controls.get(fact["review_id"])),
+        )
+        for fact in facts
+    ]
+    findings = build_findings(games)
     openings = compute_opening_tree(facts)
-    endgame = compute_endgame(facts, moves_by_review)
-    resilience = compute_resilience(facts)
-    blunder_timing = compute_blunder_timing(facts, moves_by_review)
-
-    leaks = compute_leaks(
-        facts,
-        move_quality=move_quality,
-        critical=critical,
-        resilience=resilience,
-        openings=openings,
-        blunder_timing=blunder_timing,
-        scramble=scramble,
-        tier3=tier3,
-        missed_tactics=missed_tactics,
-    )
-    strengths = compute_strengths(
-        facts,
-        move_quality=move_quality,
-        critical=critical,
-        resilience=resilience,
-        openings=openings,
-        headline=headline,
-    )
-
+    for row in openings["rows"]:
+        found = by_id(findings, f"opening:{row['color']}:{row['opening']}")
+        row["level"] = found["level"] if found else None
+        if row["roi"]:
+            row["roi"]["level"] = row["level"]
     return (
         {
-            "headline": headline,
-            "move_quality": move_quality,
-            "critical_moments": critical,
-            "timeline": timeline,
+            "headline": compute_headline(facts, total_loss=total_loss, fixable_loss=fixable_loss),
+            "move_quality": compute_move_quality(moves_by_review),
+            "critical_moments": compute_critical_moments(moves_by_review),
+            "timeline": compute_timeline(facts),
             "openings": openings,
-            "endgame": endgame,
-            "resilience": resilience,
-            "blunder_timing": blunder_timing,
-            "leaks": leaks,
-            "strengths": strengths,
+            "endgame": compute_endgame(facts, moves_by_review),
+            "resilience": compute_resilience(facts),
+            "blunder_timing": compute_blunder_timing(facts, moves_by_review),
+            "findings": findings,
+            "leaks": leaks(findings),
+            "strengths": strengths(findings),
         },
         facts,
+        games,
     )

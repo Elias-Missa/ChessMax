@@ -161,18 +161,43 @@ def test_game_facts_carry_the_shape(metrics: dict) -> None:
 # ── The plan ─────────────────────────────────────────────────────────────────
 
 
-def test_plan_is_attached_to_metrics_and_names_the_losing_opening(metrics: dict) -> None:
+def test_only_facts_and_clear_findings_get_study_time(metrics: dict) -> None:
     plan = metrics["study_plan"]
     assert plan["schema"] == PLAN_SCHEMA
     assert plan["available"] is True
 
-    openings = next(b for b in plan["blocks"] if b["id"] == "openings")
-    lines = openings["evidence"]["lines"]
-    # Black is losing three lines in four; the plan must name one, not "openings".
-    assert lines[0]["color"] == "black"
-    assert lines[0]["games"] >= 3
-    assert lines[0]["score_pct"] < 0.45
-    assert lines[0]["opening"] in {name for name, _, _ in OPENINGS}
+    clear = {f["id"] for f in metrics["pro"]["findings"] if f["level"] == "clear"}
+    blocks = plan["blocks"] + plan["habits"]
+    assert {"mistakes", "losses"} <= {b["id"] for b in blocks}
+    named = [f["id"] for b in blocks for f in b["evidence"].get("findings") or []]
+    assert named and set(named) <= clear
+    assert not {w["id"] for w in plan["watching"]} & clear
+
+
+def test_a_finding_becomes_a_block_with_working_links(metrics: dict) -> None:
+    stored = json.loads(json.dumps(metrics))
+    base = {
+        "kind": "leak", "level": "clear", "detail": "d", "impact_win_pct_per_game": 6.0,
+        "cost_at_least": 2.0, "value": 0.3, "baseline": 0.5, "unit": "score",
+        "better": "higher", "n": 12, "n_unit": "games", "more_games": None, "evidence": {},
+    }
+    stored["pro"]["findings"] = [
+        {**base, "id": "tactic:fork", "title": "You keep missing forks"},
+        {**base, "id": "conversion", "title": "Winning positions slip away"},
+        {**base, "id": "opening:black:French Defense", "title": "French",
+         "evidence": {"opening": "French Defense", "color": "black"}},
+        {**base, "id": "critical", "title": "Sharp", "level": "maybe", "more_games": 30},
+    ]
+    plan = build_study_plan(stored, hours_per_week=12)
+    routes = {b["id"]: [d["route"] for d in b["drills"] if d["route"]] for b in plan["blocks"]}
+
+    assert "/puzzles?theme=fork" in routes["tactics"]
+    assert "/training/endgame?bucket=winning" in routes["endgames"]
+    assert "/daily/repertoire?view=build" in routes["openings"]
+    assert "calculation" not in routes
+    assert [w["id"] for w in plan["watching"]] == ["critical"]
+    target = next(b for b in plan["blocks"] if b["id"] == "tactics")["target"]
+    assert (target["key"], target["start"], target["goal"]) == ("finding:tactic:fork", 0.3, 0.4)
 
 
 def test_every_block_carries_evidence_and_a_way_to_act_on_it(metrics: dict) -> None:
@@ -295,7 +320,18 @@ def test_projection_lands_on_a_new_rating(metrics: dict) -> None:
     projection = build_study_plan(metrics)["projection"]
     assert projection["current_rating"] == 1480
     assert projection["projected_rating"] == 1480 + projection["rating_gain"]
-    assert projection["confidence"] in {"low", "medium", "high"}
+    assert (
+        projection["rating_gain_low"] <= projection["rating_gain"]
+        <= projection["rating_gain_high"]
+    )
+
+
+def test_without_a_clear_finding_the_gain_may_be_nothing(metrics: dict) -> None:
+    stored = json.loads(json.dumps(metrics))
+    stored["pro"]["findings"] = []
+    projection = build_study_plan(stored)["projection"]
+    assert projection["rating_gain_low"] == 0
+    assert "zero" in projection["note"]
 
 
 def test_block_gains_sum_to_the_projection(metrics: dict) -> None:
@@ -428,3 +464,52 @@ def test_run_get_carries_the_plan(tmp_path) -> None:
     body = client.get(f"/api/insights/{run_id}").json()
     assert body["metrics"]["study_plan"]["available"] is True
     assert body["metrics"]["study_plan"]["blocks"]
+
+
+# ── Following a plan ─────────────────────────────────────────────────────────
+
+
+def test_a_saved_plan_counts_sessions_drills_and_the_next_report(tmp_path) -> None:
+    client, path = _client(tmp_path)
+    run_id = _stored_run(path)
+    assert client.get("/api/study-plan").json() == {"active": None}
+    assert client.post("/api/study-plan", json={"run_id": "nope"}).status_code == 404
+
+    plan = client.post("/api/study-plan", json={"run_id": run_id, "weeks": 2}).json()["active"]
+    assert plan["week"] == 1 and plan["sessions_done"] == []
+    assert plan["sessions_total"] == 2 * len(plan["plan"]["schedule"])
+    assert {b["target"]["status"] for b in plan["blocks"]} == {"waiting"}
+
+    tick = client.post("/api/study-plan/session", json={"week": 1, "session": 1})
+    assert len(tick.json()["active"]["sessions_done"]) == 1
+    assert client.post("/api/study-plan/session", json={"week": 3, "session": 1}).status_code == 422
+    untick = client.post("/api/study-plan/session", json={"week": 1, "session": 1, "done": False})
+    assert untick.json()["active"]["sessions_done"] == []
+
+    with db.connect(path) as connection:
+        user_id = connection.execute("SELECT user_id FROM insight_runs").fetchone()[0]
+        card = connection.execute(
+            "INSERT INTO practice_cards (user_id, kind, ref, fen, line, due_at) "
+            "VALUES (?, 'mistake', 'x', 'f', 'e2e4', 'd') RETURNING id", (user_id,),
+        ).fetchone()[0]
+        for when in ("2020-01-01T00:00:00.0Z", "2099-01-01T00:00:00.0Z"):
+            connection.execute(
+                "INSERT INTO practice_reviews (card_id, user_id, remembered, elapsed_days, "
+                "answered_at) VALUES (?, ?, 1, 0, ?)", (card, user_id, when),
+            )
+        metrics = json.loads(connection.execute("SELECT metrics FROM insight_runs").fetchone()[0])
+        metrics["pro"]["headline"]["error_rates"]["blunders_per_100"] = 0.0
+        connection.execute(
+            "INSERT INTO insight_runs (run_id, user_id, chesscom_handle, source, window_days, "
+            "time_class, status, metrics, created_at) VALUES ('run-2', ?, 'me', 'chesscom', 30, "
+            "'blitz', 'complete', ?, '2099-01-01 00:00:00')", (user_id, json.dumps(metrics)),
+        )
+        connection.commit()
+    after = client.get("/api/study-plan").json()["active"]
+    mistakes = next(b for b in after["blocks"] if b["id"] == "mistakes")
+    assert mistakes["drills_done"] == 1  # the one from before the plan does not count
+    assert mistakes["target"]["status"] == "reached"
+    assert after["compared_with"]["run_id"] == "run-2"
+
+    assert client.delete("/api/study-plan").json() == {"active": None}
+    assert client.get("/api/study-plan").json() == {"active": None}

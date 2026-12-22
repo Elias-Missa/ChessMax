@@ -39,7 +39,7 @@ from typing import Any, Mapping, Sequence
 
 import chess
 
-from core.opening_signals import MoveSignals, row_games, row_score
+from core.opening_signals import MoveSignals, row_games
 
 _CONSTANTS_PATH = Path(__file__).resolve().parent / "constants" / "opening_book.json"
 

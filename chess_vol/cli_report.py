@@ -9,7 +9,7 @@ See README §7 for the CLI specification; the dict produced here is what
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from chess_vol.analyze import PlyResult
 from chess_vol.classify import Classification, PrimaryLabel, SecondaryTag

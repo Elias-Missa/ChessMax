@@ -150,6 +150,40 @@ def _mistake_source(connection: sqlite3.Connection) -> None:
     )
 
 
+def _insights_over_time(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS insight_history ("
+        "run_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), "
+        "source TEXT NOT NULL DEFAULT 'chesscom', handle TEXT NOT NULL, "
+        "window_days INTEGER NOT NULL, time_class TEXT NOT NULL, "
+        "created_at TIMESTAMP, summary TEXT NOT NULL)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_insight_history_user "
+        "ON insight_history(user_id, created_at)"
+    )
+
+
+def _saved_study_plans(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS study_plans ("
+        "id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), "
+        "run_id TEXT, status TEXT NOT NULL DEFAULT 'active', "
+        "hours_per_week REAL NOT NULL, weeks INTEGER NOT NULL, plan TEXT NOT NULL, "
+        "started_at TIMESTAMP NOT NULL, ended_at TIMESTAMP)"
+    )
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_study_plans_active "
+        "ON study_plans(user_id) WHERE status = 'active'"
+    )
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS study_sessions ("
+        "plan_id INTEGER NOT NULL REFERENCES study_plans(id) ON DELETE CASCADE, "
+        "week INTEGER NOT NULL, session INTEGER NOT NULL, done_at TIMESTAMP NOT NULL, "
+        "PRIMARY KEY (plan_id, week, session))"
+    )
+
+
 #: A game reviewed quickly and then in full has two rows in ``reviews``. Anything
 #: that adds games up reads this view, which keeps the deeper one.
 BEST_REVIEWS_VIEW = """
@@ -175,6 +209,8 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (8, "one review per game, graded by version, with exact times", _review_store),
     (9, "running daily phase kept apart from its status", _daily_active_phase),
     (10, "mistake scans from either site", _mistake_source),
+    (11, "numbers kept from every report", _insights_over_time),
+    (12, "saved study plans", _saved_study_plans),
 )
 
 

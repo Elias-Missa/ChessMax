@@ -40,12 +40,11 @@ from typing import Any, Callable, Mapping, Sequence
 import chess
 
 from core.opening_book import (
-    Candidate,
     OpeningBookConstants,
     build_candidates,
     rank_candidates,
 )
-from core.opening_signals import MoveSignals, row_games, signals_for_position
+from core.opening_signals import row_games, signals_for_position
 from core.repertoire import BLACK, WHITE, canonical_fen, position_key
 from pipeline.lichess_explorer import rating_band
 from server import opening_cache

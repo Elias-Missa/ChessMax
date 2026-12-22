@@ -31,7 +31,7 @@ import io
 import json
 import sqlite3
 from collections import Counter
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 import chess
 import chess.pgn

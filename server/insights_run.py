@@ -11,10 +11,9 @@ from typing import Any, Callable
 from pipeline import chesscom, ingest, lichess
 from server.game_sync import Reviewed, review_games
 from server.insights_metrics import (
-    compute_run_trend,
-    compute_tier1_metrics,
-    persist_practice_flags,
+    compute_tier1_metrics, persist_practice_flags, recompute_run_metrics,
 )
+from server.insights_trend import compute_run_trend, record
 from server.mistakes_run import _start_run, _update_run
 from server.reviews import analyze_and_store, create_pending_review, find_review, mark_review_error
 
@@ -329,6 +328,8 @@ def run_insights(
                 run_id,
             ),
         )
+        if status == "complete":
+            record(connection, run_id, metrics)
         connection.commit()
         _trim_old_runs(connection, user_id)
 
@@ -358,13 +359,10 @@ def run_insights(
                         **(metrics.get("practice_flags") or {}),
                         "full_tier_queued": full_queued,
                     }
-                    connection.execute(
-                        "UPDATE insight_runs SET metrics = ?, updated_at = CURRENT_TIMESTAMP "
-                        "WHERE run_id = ?",
-                        (json.dumps(metrics), run_id),
+                    # The deeper reviews say how hard the missed moves were.
+                    payload["metrics"] = (
+                        recompute_run_metrics(connection, run_id, keep=metrics) or metrics
                     )
-                    connection.commit()
-                    payload["metrics"] = metrics
             except Exception:  # noqa: BLE001 — never fail a finished run for upgrades
                 logger.exception("full reviews after run %s failed", run_id)
 
