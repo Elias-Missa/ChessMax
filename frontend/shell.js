@@ -44,6 +44,11 @@ const APPS = {
     show: (route) => window.__insightsSetActive(true, route.path),
     hide: () => window.__insightsSetActive(false),
   },
+  openings: {
+    root: "openings-root", scripts: BOARD, modules: ["/static/openings/app.js"],
+    show: (route, query) => window.__openingsShow(route.tab.slice(3), query),
+    hide: () => window.__openingsHide(),
+  },
   daily: {
     root: "daily-root", scripts: [...BOARD, "/static/daily/app.js"],
     show: (route, query) => window.__dailySetActive(true, route.path, query),
@@ -68,7 +73,13 @@ const ROUTES = [
   row("/", "home", "home", "home"),
   row("/profile", "profile", "profile", "profile"),
   row("/daily", "daily", "daily", "daily"),
-  row("/daily/repertoire", "daily", "daily", "daily"),
+  row("/openings", "openings", "op-home", "openings"),
+  row("/openings/build", "openings", "op-build", "openings"),
+  row("/openings/practice", "openings", "op-practice", "openings"),
+  row("/openings/games", "openings", "op-games", "openings"),
+  row("/openings/import", "openings", "op-import", "openings"),
+  row("/openings/map", "openings", "op-map", "openings"),
+  row("/openings/opponent", "openings", "op-opponent", "openings"),
   row("/puzzles", "puzzles", "train", "puzzles"),
   row("/training", "puzzles", "hub", "training"),
   row("/training/practice", "puzzles", "practice", "training"),
@@ -89,12 +100,13 @@ const ROUTES = [
   row("/duels/elo", "elo", "eloduels", "duels"),
   row("/duels/eval", "eval", "evalduels", "duels"),
   // Older addresses, kept so saved links still work.
+  row("/daily/repertoire", "openings", "op-home", "openings"),
   row("/guess-the-elo", "elo", "eloduels", "duels"),
   row("/guess-the-eval", "eval", "evalduels", "duels"),
   row("/dev", "dev", "dev", "dev"),
 ];
-const SECTIONS = ["/insights", "/daily", "/training", "/game-review", "/duels"];
-const SUBNAVS = { training: "training-subnav", "game-review": "game-review-subnav", duels: "duels-subnav" };
+const SECTIONS = ["/openings", "/insights", "/daily", "/training", "/game-review", "/duels"];
+const SUBNAVS = { openings: "openings-subnav", training: "training-subnav", "game-review": "game-review-subnav", duels: "duels-subnav" };
 
 const el = (id) => document.getElementById(id);
 const tabs = el("shell-tabs");

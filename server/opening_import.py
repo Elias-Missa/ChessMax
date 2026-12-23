@@ -294,12 +294,18 @@ def _move(board: chess.Board, word: str) -> chess.Move | None:
 # --------------------------------------------------------------------------- #
 
 
+def named_color(name: str) -> str | None:
+    """The side a title names, as in "Caro-Kann for Black" or "White: Italian"."""
+
+    found = [c for c in (WHITE, BLACK) if re.search(rf"\b{c}\b", name, re.IGNORECASE)]
+    return found[0] if len(found) == 1 else None
+
+
 def guess_color(chapters: list[Chapter]) -> str | None:
     """The side that always has one move where the other has several."""
 
     choices: dict[str, set[str]] = {}
     last = {WHITE: 0, BLACK: 0}
-    names = " ".join(c.name for c in chapters).lower()
     for chapter in chapters:
         for fen, uci, _, _, bad in chapter.moves:
             if not bad:
@@ -314,9 +320,6 @@ def guess_color(chapters: list[Chapter]) -> str | None:
         extra[WHITE if key.split()[1] == "w" else BLACK] += len(moves) - 1
     if extra[WHITE] != extra[BLACK]:
         return WHITE if extra[WHITE] < extra[BLACK] else BLACK
-    for color in (WHITE, BLACK):
-        if re.search(rf"\b(for|as|with) {color}\b", names):
-            return color
     # Lines are written up to the move worth remembering.
     if last[WHITE] != last[BLACK]:
         return WHITE if last[WHITE] > last[BLACK] else BLACK
@@ -334,14 +337,14 @@ def preview(
     """What an import would do, per chapter, without saving anything."""
 
     chapters = read(fetch_study(text) or text, max_plies=max_plies)
-    guess = guess_color(chapters)
+    guess = guess_color([c for c in chapters if not named_color(c.name)])
     saved = {c: _saved(connection, user_id, c) for c in (WHITE, BLACK)}
     rows = []
     for index, chapter in enumerate(chapters):
         own = chapter.orientation if chapter.orientation in (WHITE, BLACK) else None
         # Lichess writes "white" for studies nobody turned round, so a clear
         # shape beats it.
-        color = guess if own != BLACK and guess else own or guess
+        color = named_color(chapter.name) or (guess if own != BLACK and guess else own or guess)
         rows.append({
             "index": index, "name": chapter.name, "color": color, "moves": len(chapter.moves),
             "start": chapter.start, "main": chapter.main,

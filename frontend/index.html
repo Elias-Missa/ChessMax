@@ -25,6 +25,7 @@
     <link rel="stylesheet" href="/static/insights/studyplan.css?v=plan-1" />
     <link rel="stylesheet" href="/static/daily/styles.css?v=1" />
     <link rel="stylesheet" href="/static/today/styles.css" />
+    <link rel="stylesheet" href="/static/openings/styles.css" />
     <link rel="stylesheet" href="/static/dev/styles.css" />
   </head>
   <body>
@@ -61,6 +62,7 @@
       <nav class="shell-tabs" id="shell-tabs" aria-label="ChessMax sections">
         <a class="shell-tab" data-top="home" href="/"><span class="shell-tab-icon" aria-hidden="true">⌂</span><span>Home</span></a>
         <a class="shell-tab" data-top="daily" href="/daily"><span class="shell-tab-icon" aria-hidden="true">☀</span><span>Daily</span></a>
+        <a class="shell-tab" data-top="openings" href="/openings"><span class="shell-tab-icon" aria-hidden="true">♙</span><span>Openings</span></a>
         <a class="shell-tab" data-top="puzzles" href="/puzzles"><span class="shell-tab-icon" aria-hidden="true">♞</span><span>Puzzles</span></a>
         <a class="shell-tab" data-top="training" href="/training"><span class="shell-tab-icon" aria-hidden="true">⚔</span><span>Training</span></a>
         <a class="shell-tab" data-top="game-review" href="/game-review"><span class="shell-tab-icon" aria-hidden="true">♟</span><span>Game Review</span></a>
@@ -75,6 +77,16 @@
         <button class="shell-logout hidden" id="login-btn" type="button">Log in</button>
       </div>
     </header>
+
+    <nav id="openings-subnav" class="shell-subnav hidden" aria-label="Openings pages">
+      <a data-tab="op-home" href="/openings">Overview</a>
+      <a data-tab="op-build" href="/openings/build">Build</a>
+      <a data-tab="op-practice" href="/openings/practice">Practise</a>
+      <a data-tab="op-games" href="/openings/games">Your games</a>
+      <a data-tab="op-import" href="/openings/import">Import</a>
+      <a data-tab="op-map" href="/openings/map">Map</a>
+      <a data-tab="op-opponent" href="/openings/opponent">Opponent</a>
+    </nav>
 
     <nav id="training-subnav" class="shell-subnav hidden" aria-label="Training modes">
       <a data-tab="hub" href="/training">Overview</a>
@@ -105,6 +117,7 @@
 
     <!-- Signed-in front page and profile: markup in frontend/today and frontend/profile. -->
     <div id="today-root" class="hidden"></div>
+    <div id="openings-root" class="hidden"></div>
     <div id="profile-root" class="hidden"></div>
 
     <!-- ═════════════════════════════ HOME SCREEN ══════════════════════════ -->
@@ -2559,197 +2572,6 @@
         </section>
       </section>
 
-      <!-- ── Phase 1: the opening repertoire, built and drilled ─────────── -->
-      <section class="dy-view hidden" id="daily-repertoire">
-        <div class="dy-bar">
-          <div class="dy-bar-left">
-            <button type="button" class="dy-ghost" id="dyRepBack">← Check-in</button>
-            <div class="dy-modes" role="tablist" aria-label="Repertoire view">
-              <button type="button" role="tab" data-rep="drill" class="active" aria-selected="true">Drill</button>
-              <button type="button" role="tab" data-rep="build" aria-selected="false">Build</button>
-              <button type="button" role="tab" data-rep="tree" aria-selected="false">Tree</button>
-              <button type="button" role="tab" data-rep="lines" aria-selected="false">Your lines</button>
-              <button type="button" role="tab" data-rep="opponent" aria-selected="false">Opponent</button>
-            </div>
-          </div>
-          <div class="dy-bar-right">
-            <span class="dy-chipset" id="dyRepCounts"></span>
-            <button type="button" class="dy-ghost" id="dyRepRefresh">Rebuild</button>
-          </div>
-        </div>
-
-        <!-- Drill -->
-        <div class="dy-drill" id="dyDrill">
-          <div class="dy-boardcol">
-            <div class="dy-boardframe">
-              <div class="dy-board cg-wrap" id="dyBoard"></div>
-            </div>
-            <div class="dy-boardmeta">
-              <span class="dy-turn" id="dyTurn" role="status">—</span>
-              <span class="dy-linesan" id="dyLineSan"></span>
-            </div>
-          </div>
-
-          <aside class="dy-panel">
-            <div class="dy-empty hidden" id="dyRepEmpty">
-              <h2>No repertoire yet</h2>
-              <p id="dyRepEmptyText">
-                Review a few of your games and your own openings will build
-                themselves from them.
-              </p>
-              <p class="dy-empty-actions">
-                <a class="dy-primary" href="/profile">Import my games</a>
-                <button type="button" class="dy-ghost" id="dyRepEmptyBuild">Build one by hand</button>
-              </p>
-            </div>
-
-            <div id="dyRepContent">
-              <header class="dy-card-head">
-                <div class="dy-card-line">
-                  <span class="dy-verdict" id="dyVerdict">—</span>
-                  <span class="dy-opening" id="dyOpening">—</span>
-                </div>
-                <h2 class="dy-prompt" id="dyPrompt">Your move</h2>
-                <p class="dy-why" id="dyWhy"></p>
-              </header>
-
-              <div class="dy-feedback hidden" id="dyFeedback" role="status"></div>
-
-              <section class="dy-alts hidden" id="dyAltsWrap">
-                <h3>What you have played here</h3>
-                <ul class="dy-altlist" id="dyAlts"></ul>
-              </section>
-
-              <div class="dy-drill-actions">
-                <button type="button" class="dy-ghost" id="dyShow">Show me</button>
-                <button type="button" class="dy-primary" id="dyNextCard" disabled>Next →</button>
-              </div>
-
-              <p class="dy-progress" id="dyDrillProgress"></p>
-            </div>
-          </aside>
-        </div>
-
-        <!-- Build: the Chessbook-style candidate builder.
-             The three dots per row are the point of this screen: engine /
-             human / results, each independently tri-state. A grey dot means
-             "not asked", never "no" — see core/opening_signals.py. -->
-        <div class="dy-build hidden" id="dyBuild">
-          <div class="dy-boardcol">
-            <div class="dy-boardframe">
-              <div class="dy-board cg-wrap" id="dyBuildBoard"></div>
-            </div>
-            <div class="dy-build-nav">
-              <button type="button" class="dy-ghost" id="dyBuildStart" title="Back to the start">⏮</button>
-              <button type="button" class="dy-ghost" id="dyBuildBack" title="Back one move">←</button>
-              <span class="dy-build-san" id="dyBuildSan">Start position</span>
-              <label class="dy-build-side">
-                <select id="dyBuildColor">
-                  <option value="white">As White</option>
-                  <option value="black">As Black</option>
-                </select>
-              </label>
-            </div>
-          </div>
-
-          <aside class="dy-panel dy-buildpanel">
-            <header class="dy-card-head">
-              <div class="dy-card-line">
-                <span class="dy-opening" id="dyBuildOpening">—</span>
-                <span class="dy-build-cover" id="dyBuildCoverage"></span>
-              </div>
-              <h2 class="dy-prompt" id="dyBuildPrompt">What do you play here?</h2>
-              <p class="dy-why" id="dyBuildWhy"></p>
-            </header>
-
-            <div class="dy-legend" id="dyBuildLegend">
-              <span class="dy-dot dy-dot--engine is-on"></span> engine
-              <span class="dy-dot dy-dot--human is-on"></span> human
-              <span class="dy-dot dy-dot--results is-on"></span> results
-              <em id="dyBuildLegendNote"></em>
-            </div>
-
-            <!-- What Insights says is costing you most, as somewhere to start.
-                 Empty (and hidden) until a run exists — see server/opening_prep.py. -->
-            <section class="dy-prep hidden" id="dyPrep">
-              <header class="dy-prep-head">
-                <h3>Worth prepping</h3>
-                <button type="button" class="dy-ghost dy-prep-toggle" id="dyPrepToggle">Hide</button>
-              </header>
-              <div class="dy-prep-list" id="dyPrepList"></div>
-            </section>
-
-            <div class="dy-cands" id="dyBuildCands"></div>
-
-            <button type="button" class="dy-ghost dy-build-more hidden" id="dyBuildMore">
-              Show more
-            </button>
-
-            <!-- Paste a repertoire in. Variations are branches, so a study
-                 chapter imports as a tree rather than one line. -->
-            <details class="dy-importbox" id="dyImportBox">
-              <summary>Paste a PGN</summary>
-              <p class="dy-import-help">
-                A line, a game, or a whole study chapter. Variations become
-                branches. Imports into the side selected above.
-              </p>
-              <textarea id="dyImportText" rows="5" spellcheck="false"
-                        placeholder="1. e4 c5 2. Nf3 (2. Nc3 Nc6) d6"></textarea>
-              <div class="dy-import-actions">
-                <button type="button" class="dy-primary" id="dyImportGo">Import</button>
-                <span class="dy-import-status" id="dyImportStatus"></span>
-              </div>
-            </details>
-
-            <p class="dy-progress" id="dyBuildStatus"></p>
-          </aside>
-        </div>
-
-        <!-- Tree: the book as a picture. Circles are positions, colour is how
-             you actually do there (results vs expectancy + accuracy vs your own
-             norm, both leave-one-out and shrunk). Grey is "never been here",
-             which is NOT the same as neutral. -->
-        <div class="dy-tree hidden" id="dyTree">
-          <div class="dy-tree-bar">
-            <label class="dy-build-side">
-              <select id="dyTreeColor">
-                <option value="white">As White</option>
-                <option value="black">As Black</option>
-              </select>
-            </label>
-            <span class="dy-tree-counts" id="dyTreeCounts"></span>
-            <span class="dy-tree-legend" aria-hidden="true">
-              <i class="dy-swatch is-bad"></i> worse here
-              <i class="dy-swatch is-mid"></i> as usual
-              <i class="dy-swatch is-good"></i> better here
-              <i class="dy-swatch is-none"></i> not played
-            </span>
-            <button type="button" class="dy-ghost" id="dyTreeFit">Fit</button>
-          </div>
-          <div class="dy-tree-canvas" id="dyTreeCanvas">
-            <svg id="dyTreeSvg" role="img" aria-label="Your opening tree"></svg>
-          </div>
-          <div class="dy-tree-tip hidden" id="dyTreeTip" role="status"></div>
-        </div>
-
-        <!-- Your lines: the book you CHOSE (builder) above what you actually
-             PLAY (mined from your games). Two different repertoires, so they
-             are two sections rather than one merged list. -->
-        <div class="hidden" id="dyOpponent">
-          <form class="dy-scout" id="dyScoutForm">
-            <label>Site <select name="source"><option value="chesscom">Chess.com</option><option value="lichess">Lichess</option></select></label>
-            <label>Opponent's name <input name="name" required minlength="2" autocomplete="off" autocapitalize="none" spellcheck="false" /></label>
-            <button type="submit" class="dy-primary">Look them up</button>
-          </form>
-          <p class="dy-why" id="dyScoutStatus" role="status">See what somebody usually plays, and where they score badly, before you meet them.</p>
-          <div class="dy-booklines" id="dyScout"></div>
-        </div>
-
-        <div class="hidden" id="dyLinesView">
-          <div id="dyBook"></div>
-          <div class="dy-lines" id="dyLines"></div>
-        </div>
-      </section>
     </div>
 
     <!-- ═══════════════════ DEV: CALIBRATION LABELLING ═════════════════════ -->

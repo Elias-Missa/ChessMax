@@ -277,7 +277,8 @@ def report(connection: sqlite3.Connection, user_id: int, measured: Measured) -> 
         entry["biggest_gap"] = entry["biggest_gap"] or shown
     rows = []
     for entry in openings.values():
-        if not entry["moves"] and not entry["gaps"]:
+        # What comes before the opening has a name is only news when it has a gap.
+        if not entry["gaps"] and (not entry["moves"] or entry["name"] == OTHER):
             continue
         path = book_coverage.path_to(book.spots, book.roots, entry["key"]) if entry["key"] else None
         missing = entry.pop("missing")
@@ -312,7 +313,7 @@ def report(connection: sqlite3.Connection, user_id: int, measured: Measured) -> 
     }
 
 
-OTHER = "Other positions"
+OTHER = "First moves"
 
 
 def labels_of(book: Book) -> dict[str, str]:

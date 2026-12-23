@@ -9,14 +9,20 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+import urllib.parse
+from collections import Counter
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
+from zlib import crc32
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+import chess  # noqa: E402
 import uvicorn  # noqa: E402
 
+from core import openings  # noqa: E402
 from pipeline.seed_demo import DEMO_POSITIONS, DemoPosition, seed_demo_positions  # noqa: E402
 from server import db, opening_cache  # noqa: E402
 from server.main import create_app  # noqa: E402
@@ -47,11 +53,34 @@ def chesscom(url: str, _agent: str) -> dict:
     return {"games": games.get("/".join(url.split("/")[-2:]), [])}
 
 
-def explorer(url: str, _agent: str) -> dict:
-    """Lichess's opening statistics, the same few moves everywhere."""
+@lru_cache(maxsize=1)
+def popularity() -> dict[str, Counter[str]]:
+    """How many named openings go through each move, as a stand-in for how often it is played."""
 
-    rows = (("e2e4", "e4", 500, 300, 400), ("d2d4", "d4", 400, 300, 300), ("g1f3", "Nf3", 90, 60, 50))
-    return {"moves": [dict(zip(("uci", "san", "white", "draws", "black"), r, strict=True)) for r in rows]}
+    out: dict[str, Counter[str]] = {}
+    for opening in openings._load()[1].values():
+        board = chess.Board()
+        for uci in opening.moves:
+            out.setdefault(board.epd(), Counter())[uci] += 1
+            board.push_uci(uci)
+    return out
+
+
+def explorer(url: str, _agent: str) -> dict:
+    """Lichess's opening statistics. The scores are made up but always the same."""
+
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    board = chess.Board(query["fen"][0])
+    rows = []
+    for uci, lines in popularity().get(board.epd(), Counter()).most_common(12):
+        games = 20 * lines
+        white = games * (40 + crc32(f"{board.epd()} {uci}".encode()) % 16) // 100
+        draws = games // 10
+        rows.append({
+            "uci": uci, "san": board.san(chess.Move.from_uci(uci)),
+            "white": white, "draws": draws, "black": games - white - draws, "averageRating": 1650,
+        })
+    return {"moves": rows, "topGames": [], **{k: sum(r[k] for r in rows) for k in ("white", "draws", "black")}}
 
 
 def main() -> None:

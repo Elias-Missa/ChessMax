@@ -77,6 +77,8 @@ MaiaFn = Callable[..., Sequence[str] | None]
 _CACHE_TAG = "openings"
 #: Depth for one move that was not among the engine's own first choices.
 SINGLE_MOVE_DEPTH = 14
+#: Depth for a first look, about half a second where the full depth takes four.
+QUICK_DEPTH = 12
 
 
 def engine_lines(
@@ -149,6 +151,7 @@ def gather_evidence(
     maia_fn: MaiaFn | None = None,
     constants: OpeningBookConstants | None = None,
     allow_network: bool = True,
+    quick: bool = False,
 ) -> dict[str, Any]:
     """Everything known about one position, with each source failing alone.
 
@@ -168,10 +171,12 @@ def gather_evidence(
         allow_network=allow_network,
     )
 
-    engine_top, engine_source = engine_lines(
-        connection, fen, analyze_fn,
-        depth=constants.default_depth, multipv=constants.default_multipv,
-    )
+    asked = {"depth": constants.default_depth, "multipv": constants.default_multipv}
+    if quick and position_cache.get_features(
+        connection, board, engine_version=_CACHE_TAG, **asked
+    ) is None:
+        asked["depth"] = QUICK_DEPTH
+    engine_top, engine_source = engine_lines(connection, fen, analyze_fn, **asked)
 
     maia_top: list[str] | None = None
     maia_source = "off"
@@ -211,6 +216,7 @@ def candidates_for(
     maia_fn: MaiaFn | None = None,
     constants: OpeningBookConstants | None = None,
     allow_network: bool = True,
+    quick: bool = False,
 ) -> dict[str, Any]:
     """Ranked candidates for one position, each with its three dots."""
 
@@ -224,6 +230,7 @@ def candidates_for(
         maia_fn=maia_fn,
         constants=constants,
         allow_network=allow_network,
+        quick=quick,
     )
 
     peers = evidence["peers"] or {}

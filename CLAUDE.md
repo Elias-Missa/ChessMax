@@ -9,7 +9,7 @@ needs. **Before changing an area, read its guide:**
 | Insights, findings, study plan, the film | [`docs/guide/insights.md`](docs/guide/insights.md) |
 | Puzzles, training modes, practice queue, Endgame Arena, duels | [`docs/guide/training.md`](docs/guide/training.md) |
 | Daily check-in, mined repertoire | [`docs/guide/daily.md`](docs/guide/daily.md) |
-| Opening builder, opponent prep | [`docs/guide/openings.md`](docs/guide/openings.md) |
+| Openings: repertoire, practice, import, opponent prep | [`docs/guide/openings.md`](docs/guide/openings.md) |
 | Findability, volatility, piece values, Dev tab: what was measured | [`docs/guide/measurement.md`](docs/guide/measurement.md) |
 | Home page | [`docs/guide/home.md`](docs/guide/home.md) |
 
@@ -96,7 +96,7 @@ Styling traps, each paid for once:
 | `chess_vol/` | Volatility: analysis, engine, command line, the `/analyze` router, calibration drivers |
 | `pipeline/` | Puzzle import, quiet-position mining, Chess.com and Lichess download, opening explorer |
 | `scripts/` | Generators for bundled data, repair and calibration tools |
-| `frontend/` | `shared/`, `trainer/`, `vol/` (Game Review), `insights/`, `daily/`, `today/`, `profile/`, `duels/`, `home/`, `dev/`, `app/` (install), `vendor/` |
+| `frontend/` | `shared/`, `trainer/`, `vol/` (Game Review), `insights/`, `daily/`, `today/`, `openings/`, `profile/`, `duels/`, `home/`, `dev/`, `app/` (install), `vendor/` |
 | `tests/` | `core/`, `puzzles/` (server), `vol/`, `browser/` (`serve.py` runs the app with a fake explorer and a fake Chess.com) |
 | `data/` | Not in git: database, engines, Maia weights |
 
@@ -108,6 +108,7 @@ Styling traps, each paid for once:
 | `STOCKFISH_PATH` | found automatically | Stockfish binary |
 | `CHESS_TRAINER_ENGINES` | half the cores, at most 3 | Stockfish processes for the trainer |
 | `CHESS_REVIEW_ENGINES` | half the cores, at most 6 | Stockfish processes for one review |
+| `LICHESS_API_TOKEN` | none | Sent to the Lichess opening explorer when it asks for one |
 | `CHESS_TRAINER_LC0` | `lc0` (or `data/lc0.exe`) | lc0 binary for Maia |
 | `CHESS_TRAINER_MAIA_WEIGHTS_DIR` | `data/maia_weights` | Maia weights |
 | `CHESS_TRAINER_MAIA_NODES` | `1` | Search nodes; Maia is meant to play at 1 |

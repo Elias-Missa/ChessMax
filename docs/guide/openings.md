@@ -1,10 +1,33 @@
-# Opening builder and opponent prep
+# Openings
 
-## Builder (`core/opening_book.py`, `server/openings_build.py`)
+The section at `/openings`: an authored repertoire, modelled on how Chessbook works. Research notes and the ranking formula: `docs/chessbook-clone-spec.md`. API: `/api/opening-book/*`, deliberately not `/api/openings`, which is the older selected-openings preference in `server/main.py`.
 
-A second, **authored** repertoire alongside the mined one, reached from Daily → Repertoire → **Build**. Spec: `docs/chessbook-clone-spec.md`. API is `/api/opening-book/*` — deliberately **not** `/api/openings`, which is already the legacy selected-openings preference in `server/main.py`; hanging a router off that prefix makes which handler answers a question of registration order.
+| Page | Front end (`frontend/openings/`) | Behind it |
+|------|------|------|
+| Overview | `home.js` | `server/book_report.py`, `core/book_coverage.py`, `server/book_fill.py` |
+| Build | `build.js` | `server/openings_build.py`, `core/opening_book.py`, `core/opening_signals.py` |
+| Practise | `practice.js` | `server/book_practice.py`, the shared queue in `server/practice.py` |
+| Your games | `games.js` | `server/book_games.py`, and `core/repertoire.py` for costly habits |
+| Import | `import.js` | `server/opening_import.py` |
+| Map | `map.js` | `server/opening_tree_stats.py`, `build_graph` |
+| Opponent | `opponent.js` | `server/opponent_prep.py` |
 
-**The two repertoires answer different questions and neither replaces the other.** `core/repertoire.py` *mines* what you actually played and its value is telling you your own habits; this one is what you *chose*, position by position, before the game happened. Both feed the same drill, and the "Your lines" view shows the chosen book above the mined lines.
+`board.js` holds the board, the shared words and the "Undo" line at the bottom. `app.js` shows one view at a time; a view is `{enter(query), leave()}`. `/daily/repertoire` is the old address and still leads here.
+
+## How complete a repertoire is (`core/book_coverage.py`)
+
+The player picks a goal: be ready for positions that come up once in 25, 50, 100, 200 or 400 games. The search multiplies how often each reply is played at their level, adds up the ways into the same position, and stops where a position is rarer than the goal. A **gap** is a commoner position without an answer, or a line that just ends.
+
+- Completion is how far the average game gets, on a scale of rarity, before it meets a gap: `1 - Σ p·(1 - log(1/p)/log(goal))`. Plain "1 minus the chance of a gap" stayed near zero until the repertoire was almost done, because every game meets some gap in the end. This measure grows with every answer and is 100% only without gaps. `test_every_answer_makes_it_more_complete_until_it_is_finished` pins that.
+- Shares come from Lichess at the player's level; where nobody looked a position up, from the player's own games when there are at least `own_games_min`. When more than half of what comes up is unknown the figure is `null`, and the page says so.
+- The page asks for missing answers a few at a time (`POST look-up`), so it opens at once.
+- `server/opening_settings.py`: the level is the median of the last 20 ratings, with Chess.com moved to the Lichess scale. That table is a PLACEHOLDER, and so is `goal_by_rating`.
+
+## Building
+
+A line can be played out freely and is saved with one button, in one transaction. Removing a move takes along what only that move led to; `edges/delete` returns what went and `restore` puts it back.
+
+The builder asks for each position three times: `engine=off` (statistics, at once), `quick` (depth 12, about half a second), and `full` (depth 18, about four seconds) only when the player stays. **Later answers fill cells in and never move a row**, so a click lands on what was under it. Each depth is kept in `position_cache` and searched once.
 
 **The three dots are the point of the screen** (`core/opening_signals.py`). Each candidate move carries three independent signals: **engine** (Stockfish's top move), **human** (the move the strongest Maia net plays — 1900, the ceiling of the shipped nets), **results** (best score in the Lichess database at the player's own rating band). A move all three light up needs no thought; the interesting rows are where they disagree — an engine move nobody wins with is a line you will not hold, a move that scores well and the engine dislikes is a practical try worth *knowing* is one.
 
@@ -20,21 +43,37 @@ A second, **authored** repertoire alongside the mined one, reached from Daily �
 
 **Explorer answers are cached by position** (`explorer_cache`, no `user_id` — the answer is a property of the position and the query, like `position_cache`), keyed by corpus + `position_key` + the rating band and speeds, because the same FEN in the masters corpus and in a 1400-1600 blitz corpus are different questions. A warmed position is fully usable **with no network at all**. Answers are asked again after 90 days (`MAX_AGE_DAYS`), and after a failure the site is left alone for a minute (`RETRY_SECONDS`).
 
-**Coverage is weighted by how likely a reply is**, from the peer corpus — covering the three replies you meet 80% of the time is a finished repertoire, covering twelve rare ones and missing the main line is not. It is `null`, never `0`, without explorer data: "you have covered nothing" and "we do not know what you face" are different and only one is the user's fault.
+**Filling gaps** (`server/book_fill.py`) answers the commonest gap, one per request, so the page can show progress and stop. A move the player already plays is kept when it is within `SOUND_CP` of the best; otherwise the best-ranked sound move is taken. Every step returns its `edge_ids`, which `undo` takes back.
 
-Tree storage: `opening_nodes` + `opening_edges` in `server/db.py`. `role` (`mine`/`theirs`) is **derived** from whose move it is, never accepted from the client — letting the caller send it invites a repertoire that drills you on your opponent's moves. Signals are **snapshotted onto the edge** when the move is chosen, for the same reason `dev_labels` snapshots the score it was shown: the evidence moves underneath. Removing an edge deliberately leaves orphaned child nodes alone, so temporarily removing one move does not discard choices made deeper in the line.
+Tree storage: `opening_nodes` + `opening_edges` in `server/db.py`; `child_key` links an edge to the position it reaches. `role` (`mine`/`theirs`) is **derived** from whose move it is, never accepted from the client. Signals are **snapshotted onto the edge** when the move is chosen, because the evidence moves underneath. Chapters that start from a set-up position are extra roots: they are practised and drawn, but left out of the completion figure.
+
+## Practice (`server/book_practice.py`)
+
+A session is a list of lines, not of cards: the fewest lines, near enough, that pass every move wanted now. Moves already known are played for the player. A new move is shown, then asked when the line comes round again; a missed one comes back before the line is over. Only the first answer to a move is recorded, and a hint counts as not remembered.
+
+**A sound alternative counts as a miss only while the repertoire goes on from there**, because the next moves depend on the saved one. Where the line ends it costs nothing.
+
+Cards are the shared practice queue's (`practice_cards`, kind `repertoire`), so Training → Practice shows the same ones.
+
+## Real games (`server/book_games.py`)
+
+`check` finds where each game left the repertoire and who left: `you`, `they` (a reply without an answer) or `end`. A game that comes back by another move order has not left. `count_as_practice` moves the cards of saved moves that came up in new games, once per game (`opening_games_seen`), and never for a game older than the move or its last review.
+
+## Import (`server/opening_import.py`)
+
+Reads PGN with side lines, comments and several chapters, bare lines with or without numbers, titles before a line, figurines, UCI, lines from a FEN, and Lichess study links. `import/preview` saves nothing and says per chapter how many moves are new and where they differ from what is saved. Limits: 40 plies, 6,000 moves, 300 chapters; what cannot be read is counted, never fatal.
+
+Whose repertoire it is: a title that names one side decides for its chapter; then the shape of the tree, because the owner's side has one move where the other has several; then who made the last move. **Roles are derived**, so a paste under the wrong colour would save cleanly and never be practised: a chapter with none of the player's own moves is flagged.
+
+## Openings that cost points (`server/opening_prep.py`)
 
 **Prep suggestions come from the Insights ROI board, and are never re-ranked** (`server/opening_prep.py` → `GET /api/opening-book/prep`). `insights_pro.compute_opening_roi` already answers "what should I work on" in win% lost per 100 games; this is only the bridge from that answer to somewhere to act on it. A second ranking that can disagree with the dashboard is worse than one that can be wrong, so `roi_score` decides the order verbatim.
 
 The ROI row names an *opening*; a prep card has to name a *position*. So the games behind the row (`game_ids` → `games.pgn`) are replayed and their **common prefix** taken — with a super-majority (`PREFIX_SHARE` 0.6), not unanimity, because one odd game otherwise cuts the prefix to nothing and the position before *that* is where one game went strange, not where preparation ran out. The card reports `first_gap_ply`, counting **only the player's own turns**: an unanswered opponent reply is a branch not yet explored, not a hole, and counting it reports a gap at every other ply. A line whose accuracy is already above the player's own norm says so — ROI's attribution term has demoted it, and the copy explains why rather than leaving the ranking mysterious. The `why` text obeys the same no-jargon rule as the narrative tabs.
 
-**PGN import treats variations as branches** (`server/opening_import.py` → `POST /api/opening-book/import`). A repertoire PGN *is* a tree and its branches live in the RAV parentheses — `1.e4 c5 2.Nf3 (2.Nc3 Nc6) d6` is three decisions — so the walk recurses through every variation rather than taking the mainline. Bounded three ways (`max_plies` so a full game does not file middlegame as theory, `max_moves` so a nested study cannot hang the request, `MAX_GAMES` per paste), and malformed input is **skipped and counted, never fatal**: a paste of five games where one is broken imports four and says so.
+## Map
 
-The report counts `decisions` separately from `added` for one reason: **roles are derived**, so a repertoire pasted into the wrong side still imports cleanly — every move simply lands as an opponent reply and none of it is ever drilled. That is the real wrong-colour symptom and it is otherwise completely silent, so a paste with zero decisions is flagged rather than reported as a cheerful success.
-
-**`build_lines` walks every root, not the node at ply 0.** A root is a node nothing points *at*. Most study chapters are written from a `[FEN]`/`[SetUp]` header and so have no ply-0 node at all; anchoring on one made every such import vanish from "Your lines" while sitting correctly in the database.
-
-**The tree view is the book as a picture** (`server/opening_tree_stats.py` + `openings_build.build_graph` → `GET /api/opening-book/graph`). Circles are positions, edges are moves, and colour is how the player actually does at that position. Reached from Daily → Repertoire → **Tree**; clicking a circle opens that position in the Build tab, so the picture is a way in rather than only a readout.
+**The map is the repertoire as a picture** (`server/opening_tree_stats.py` + `openings_build.build_graph` → `GET /api/opening-book/graph`). Circles are positions, edges are moves, and colour is how the player actually does at that position. Clicking a circle opens that position in the builder, so the picture is a way in rather than only a readout.
 
 `build_graph` is separate from `build_lines` because they want opposite things. The line list duplicates a shared prefix across every line through it — right for text, wrong for a picture, where 1.e4 must be **one** circle with several children. A transposition gives a node two parents, which has no place on a layered layout, so the first parent found keeps the child and the other route is reported in `transpositions` as a hint rather than drawn as a branch.
 
@@ -50,9 +89,7 @@ Accuracy attaches to the node the move was played **from**, so an opponent-to-mo
 
 Layout traps already paid for: rows need to clear a full-size circle *and* the label above it (at 34px the labels landed on the circles of the row above), and each node carries a transparent hit circle wider than the drawn one — `fill: transparent` receives pointer events where `fill: none` does not, and without it the only target is a disc as small as 7px.
 
-Frontend: `frontend/daily/app.js` (the `build` view) + `frontend/daily/styles.css`. Two traps already paid for: the `api(path, opts)` helper takes options, so a convenience wrapper that drops its second argument turns every POST into a GET and a 405; and the book pane is rebuilt on every entry to "Your lines" rather than cached, because it is edited in the Build tab next door and anything rendered once at load is stale by the time the user looks at it. Engine-free tests in `tests/core/test_opening_signals.py`, `tests/core/test_opening_book.py`, `tests/puzzles/test_opening_builder.py`.
-
-The book exports as PGN (`GET /api/opening-book/export`), and its moves are drilled through the practice queue.
+Tests: `tests/core/test_book_coverage.py`, `tests/core/test_opening_*.py`, `tests/puzzles/test_openings_section.py`, `test_opening_builder.py`, `test_opening_prep_import.py`, `test_opening_tree_graph.py`, and `tests/browser/openings.spec.js`. The browser tests' explorer is a stand-in built from the named openings.
 
 ## Opponent prep (`server/opponent_prep.py`)
 

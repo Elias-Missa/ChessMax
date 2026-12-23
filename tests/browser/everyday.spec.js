@@ -35,20 +35,9 @@ test("a guess in a duel is scored against the engine", async ({ page }) => {
   await expect(duel.locator("[data-el=truth]")).toHaveText(/\d/);
 });
 
-test("an opening can be built from the keyboard", async ({ page }) => {
-  await page.goto("/daily/repertoire");
-  await page.locator('[data-rep="build"]').click();
-  const box = page.locator("#dyBuild .cm-move-box input");
-  await box.fill("e5");
-  await box.press("Enter");
-  await expect(box).toHaveAttribute("aria-invalid", "true");
-  await box.fill("e4");
-  await box.press("Enter");
-  await expect(page.locator("#dyBuildSan")).toContainText("e4");
-});
-
 const PAGES = [
-  "/", "/puzzles", "/profile", "/daily", "/daily/repertoire?view=opponent", "/training/endgame", "/training/practice",
+  "/", "/puzzles", "/profile", "/daily", "/openings", "/openings/build", "/openings/practice", "/openings/games", "/openings/import",
+  "/openings/map", "/openings/opponent", "/training/endgame", "/training/practice",
   "/game-review", "/game-review/library", "/insights", "/duels/elo", "/duels/eval",
 ];
 for (const width of [390, 820, 1440]) {
@@ -63,13 +52,13 @@ for (const width of [390, 820, 1440]) {
 }
 
 test("an opponent can be looked up and prepared for", async ({ page }) => {
-  await page.goto("/daily/repertoire?view=opponent");
+  await page.goto("/openings/opponent");
   await page.getByLabel("Opponent's name").fill("demo_player");
   await page.getByRole("button", { name: "Look them up" }).click();
-  await expect(page.locator("#dyScoutStatus")).toContainText("7 games");
-  await page.locator("#dyScout [data-prep]").first().click();
-  await expect(page.locator("#dyBuildBoard cg-board")).toBeVisible();
-  await expect(page.locator("#dyBuildSan")).toContainText("1.");
+  await expect(page.locator("#op-opponent [role=status]")).toContainText("7 games");
+  await page.locator("#op-opponent .op-list a").first().click();
+  await expect(page.locator("#op-build cg-board")).toBeVisible();
+  await expect(page.locator("#op-build .op-line")).toContainText("1.");
 });
 
 test("settings: distinct arrows are kept and a reminder can be downloaded", async ({ page }) => {

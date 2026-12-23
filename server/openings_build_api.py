@@ -172,12 +172,13 @@ def build_openings_router(app: FastAPI) -> APIRouter:
         color: str = Query(default="white"),
         path: str = Query(default="", max_length=600),
         network: bool = Query(default=True),
-        engine: bool = Query(default=True),
+        engine: Literal["off", "quick", "full"] = Query(default="full"),
         connection: sqlite3.Connection = Depends(get_connection),
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, Any]:
-        """Every move worth knowing here. ``engine=false`` answers at once, without
-        Stockfish and Maia, so the page has something to show while they think."""
+        """Every move worth knowing here. ``engine=off`` answers at once, without
+        Stockfish and Maia, so the page has something to show while they think;
+        ``quick`` is a first look by both, and ``full`` the evaluation to keep."""
 
         user_id = int(user["id"])
         found = openings_build.candidates_for(
@@ -185,10 +186,11 @@ def build_openings_router(app: FastAPI) -> APIRouter:
             _fen(fen),
             user_id=user_id,
             color=_color(color),
-            analyze_fn=_engine() if engine else None,
-            maia_fn=getattr(app.state, "maia_topk_fn", None) if engine else None,
+            analyze_fn=None if engine == "off" else _engine(),
+            maia_fn=None if engine == "off" else getattr(app.state, "maia_topk_fn", None),
             constants=OpeningBookConstants.load(),
             allow_network=network,
+            quick=engine == "quick",
         )
         own = book_report.own_games(connection, user_id, color)
         for row in found["candidates"]:

@@ -79,7 +79,9 @@ def session(
         mine = [p for p in chosen if p[1].book.color == side]
         if mine:
             runs += _runs(mine[0][1].book, {p[3]: p[2] for p in mine}, mine[0][4])
-    return {"mode": mode, "asked": len(chosen), "waiting": waiting, "runs": runs}
+    return {
+        "mode": mode, "asked": len(chosen), "saved": len(picked), "waiting": waiting, "runs": runs,
+    }
 
 
 def _ply(picked: tuple[float, book_report.Measured, dict[str, Any], str, Any]) -> int:

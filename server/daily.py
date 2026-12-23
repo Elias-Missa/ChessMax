@@ -73,7 +73,7 @@ PHASES: tuple[Phase, ...] = (
         title="Opening repertoire",
         blurb="Your own lines, drilled — the ones you play most and the ones "
         "costing you the most.",
-        route="/daily/repertoire",
+        route="/openings/practice",
         mode="repertoire",
     ),
     Phase(

@@ -50,38 +50,3 @@ test("a paused clock stays paused after a reload", async ({ page }) => {
   await page.reload();
   await expect(page.locator("#dyHudPause")).toHaveText("Resume");
 });
-
-test("Back in the builder keeps to the position a chapter starts from", async ({ page }) => {
-  await open(page, "/daily/repertoire?view=build");
-  await expect(page.locator("#dyBuild")).toBeVisible();
-  const pgn = '[SetUp "1"]\n[FEN "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"]\n\n1. e4 Kd7 2. Kd2 *';
-  await page.getByText("Paste a PGN", { exact: true }).click();
-  await page.locator("#dyImportText").fill(pgn);
-  await page.locator("#dyImportGo").click();
-  await expect(page.locator("#dyImportStatus")).toHaveClass(/is-good/);
-  await page.locator("#daily-repertoire [data-rep=tree]").click();
-  await page.locator("#dyTreeSvg g[data-key]", { hasText: "Kd2" }).click();
-  await expect(page.locator("#dyBuildSan")).toHaveText("1. e4 Kd7 2. Kd2");
-  await page.locator("#dyBuildBack").click();
-  await expect(page.locator("#dyBuildSan")).toHaveText("1. e4 Kd7");
-  await expect(page.locator("#dyBuildBoard cg-board piece:not(.ghost)")).toHaveCount(3);
-});
-
-test("an empty repertoire offers to import games", async ({ page }) => {
-  await open(page, "/daily/repertoire");
-  await page.getByRole("link", { name: "Import my games" }).click();
-  await expect(page).toHaveURL(/\/profile/);
-});
-
-for (const [width, height] of [[390, 844], [1440, 900]]) {
-  test(`the builder fits ${width} px`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await open(page, "/daily/repertoire?view=build");
-    await expect(page.locator("#dyBuildCands .dy-cand").first()).toContainText("scores 5");
-    const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    expect(over).toBeLessThanOrEqual(0);
-    await page.locator("#dyBuildCands [data-act=add]").first().click();
-    await expect(page.locator("#dyBuildStatus")).toContainText("1 move chosen here");
-
-  });
-}

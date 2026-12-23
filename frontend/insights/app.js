@@ -93,7 +93,7 @@
   const sourceLabel = (s) => (s === "lichess" ? "Lichess" : "Chess.com");
 
   const PRACTICE = {
-    openings: "/daily/repertoire", mistakes: "/training/mistakes",
+    openings: "/openings", mistakes: "/training/mistakes",
     endgame: "/training/endgame", convert: "/training/endgame?bucket=winning",
     forced: "/training/forced", puzzles: "/puzzles", evalhold: "/training/eval-hold",
     defense: "/training/defense", guess: "/training/guess-eval",
@@ -1385,7 +1385,7 @@
     const book = view().repertoire;
     if (!book) {
       setHtml("body-book", `<p>Save the moves you mean to play, and your reports will show where you leave them. ` +
-        `<a href="/daily/repertoire?view=build">Build your openings</a></p>`);
+        `<a href="/openings">Build your openings</a></p>`);
       return;
     }
     if (!book.games_reached) { setHtml("body-book", emptyBlock("None of these games reached a position you have saved.")); return; }

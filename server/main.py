@@ -204,6 +204,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     @app.get("/profile")
     @app.get("/daily")
     @app.get("/daily/{rest:path}")
+    @app.get("/openings")
+    @app.get("/openings/{rest:path}")
     @app.get("/training")
     @app.get("/training/{rest:path}")
     @app.get("/game-review")

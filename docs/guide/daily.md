@@ -74,10 +74,12 @@ The signed-in front page (`frontend/today/`) reads the same data. A daily remind
 
 ## Mined repertoire (`core/repertoire.py`, `server/repertoire.py`)
 
-Phase one of the check-in, at `/daily/repertoire`.
+What the player's own games say about their openings. Phase one of the check-in
+is practice in the Openings section ([`openings.md`](openings.md)); this feeds it:
+habits that cost points are listed under Openings → Your games, and its cards are
+in the shared practice queue.
 
-**It is mined, not authored.** There is no opening book here and no plan to ship
-one: a book tells you what masters play, which is not what you need at 1400.
+**It is mined, not authored.**
 Every line is a path the player has actually walked at least `min_node_games`
 times, built by replaying the PGNs of their own reviewed games into a move tree;
 every recommendation comes from either their own results or an engine move a

@@ -193,7 +193,7 @@ def test_a_finding_becomes_a_block_with_working_links(metrics: dict) -> None:
 
     assert "/puzzles?theme=fork" in routes["tactics"]
     assert "/training/endgame?bucket=winning" in routes["endgames"]
-    assert "/daily/repertoire?view=build" in routes["openings"]
+    assert "/openings/games" in routes["openings"]
     assert "calculation" not in routes
     assert [w["id"] for w in plan["watching"]] == ["critical"]
     target = next(b for b in plan["blocks"] if b["id"] == "tactics")["target"]

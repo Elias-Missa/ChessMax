@@ -450,13 +450,13 @@ def _opening_drills(found: list[dict[str, Any]], metrics: dict[str, Any]) -> lis
         )
     out.append(_drill(
         "trainer", "Choose your move where it goes wrong",
-        "The Build tab lists the positions from your own games that need an answer. Save one "
-        "move for each and it joins your drill.",
-        minutes=20, route=_link("/daily/repertoire", view="build"),
+        "Openings lists where your own games left your repertoire. Save one move for each "
+        "and it joins your practice.",
+        minutes=20, route="/openings/games",
     ))
     out.append(_drill(
         "trainer", "Drill your repertoire", "What you miss comes back sooner.",
-        minutes=15, route="/daily/repertoire",
+        minutes=15, route="/openings/practice",
     ))
     return out
 

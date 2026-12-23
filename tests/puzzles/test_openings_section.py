@@ -186,13 +186,13 @@ def test_a_position_shows_your_games_names_and_how_often_it_comes_up(app: Any, c
 
 
 def test_the_quick_answer_does_not_wait_for_the_engine(app: Any, client: TestClient) -> None:
-    asked: list[str] = []
-    app.state.analyze_fn = lambda fen, **_: asked.append(fen) or engine(fen)
-    quick = ok(client.get(f"{API}/candidates", params={"engine": False}))
+    asked: list[int] = []
+    app.state.analyze_fn = lambda fen, depth=18, **_: asked.append(depth) or engine(fen)
+    quick = ok(client.get(f"{API}/candidates", params={"engine": "off"}))
     assert not asked and quick["candidates"][0]["eval_cp"] is None
-    ok(client.get(f"{API}/candidates"))
-    ok(client.get(f"{API}/candidates"))
-    assert len(asked) == 1, "a position is evaluated once"
+    for how in ("quick", "quick", "full", "full", "quick"):
+        assert ok(client.get(f"{API}/candidates", params={"engine": how}))["candidates"][0]["eval_cp"] is not None
+    assert asked == [12, 18], "each depth is searched once, and the better one is kept"
 
 
 def test_moves_the_engine_skipped_can_be_evaluated(client: TestClient) -> None:
@@ -393,11 +393,16 @@ def test_text_without_moves_says_what_is_read() -> None:
 @pytest.mark.parametrize(("text", "color"), [
     ("1. e4 e5 (1... c5 2. Nf3) (1... e6 2. d4) 2. Nf3", "white"),
     ("1. e4 (1. d4 d5) (1. c4 e5) 1... c5", "black"),
-    ("Caro-Kann for Black: 1. e4 c6 2. d4 d5 3. e5", "black"),
     ("1. e4 e5 2. Nf3", "white"),
 ])
 def test_whose_repertoire_it_is_shows_in_its_shape(text: str, color: str) -> None:
     assert guess_color(read(text)) == color
+
+
+def test_a_title_that_names_a_side_decides_for_its_own_chapter(client: TestClient) -> None:
+    text = "Italian: 1. e4 e5 2. Nf3 Nc6 3. Bc4\nCaro for Black: 1. e4 c6 2. d4 d5 3. e5"
+    found = ok(client.post(f"{API}/import/preview", json={"text": text}))["chapters"]
+    assert [c["color"] for c in found] == ["white", "black"]
 
 
 def test_the_preview_saves_nothing_and_shows_clashes(client: TestClient) -> None:
