@@ -61,6 +61,34 @@ class OpeningBookConstants:
     default_multipv: int = 6
     default_depth: int = 18
     maia_rating: int = 1900
+    goal_by_rating: tuple[Sequence[int], ...] = ((0, 25), (1200, 50), (1600, 100), (2000, 200))
+    own_games_min: int = 5
+    chesscom_to_lichess: tuple[Sequence[int], ...] = (
+        (400, 400), (1000, 300), (1500, 220), (2000, 120), (2500, 20),
+    )
+    session_moves: int = 20
+    session_new: int = 8
+
+    def goal_for(self, rating: int | None) -> int:
+        """The coverage goal to start with: once in this many games."""
+
+        goal = self.goal_by_rating[0][1]
+        for start, value in self.goal_by_rating:
+            if (rating or 1500) >= start:
+                goal = value
+        return int(goal)
+
+    def lichess_rating(self, chesscom: int) -> int:
+        """Where a Chess.com player of this rating is found on Lichess."""
+
+        points = self.chesscom_to_lichess
+        if chesscom <= points[0][0]:
+            return chesscom + points[0][1]
+        for (low, more), (high, less) in zip(points, points[1:]):
+            if chesscom <= high:
+                part = (chesscom - low) / (high - low)
+                return round(chesscom + more + (less - more) * part)
+        return chesscom + points[-1][1]
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "OpeningBookConstants":

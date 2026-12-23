@@ -15,6 +15,8 @@ import logging
 import sqlite3
 from collections.abc import Callable
 
+import chess
+
 logger = logging.getLogger(__name__)
 
 
@@ -227,6 +229,26 @@ SELECT * FROM (
 """
 
 
+def _repertoire_links(connection: sqlite3.Connection) -> None:
+    """Each repertoire move remembers the position it leads to."""
+
+    add_columns(connection, "opening_edges", (("child_key", "TEXT"),))
+    if "child_key" not in columns(connection, "opening_edges"):
+        return
+    for row in connection.execute(
+        "SELECT e.id, e.uci, n.fen FROM opening_edges e "
+        "JOIN opening_nodes n ON n.id = e.node_id WHERE e.child_key IS NULL"
+    ).fetchall():
+        try:
+            board = chess.Board(row[2])
+            board.push_uci(row[1])
+        except ValueError:
+            continue
+        connection.execute(
+            "UPDATE opening_edges SET child_key = ? WHERE id = ?", (board.epd(), row[0])
+        )
+
+
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "accounts and insight stages", _accounts_and_insight_stage),
     (2, "stable puzzle ids", _puzzle_identity),
@@ -244,6 +266,7 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (14, "unknown game dates", _unknown_dates),
     (15, "chosen daily phases", _daily_plan),
     (16, "engine cache by version", _unusable_rows),
+    (17, "where each repertoire move leads", _repertoire_links),
 )
 
 

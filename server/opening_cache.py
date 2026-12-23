@@ -48,6 +48,16 @@ RETRY_SECONDS = 60.0
 
 #: The fetcher that failed last, and when.
 _failed: tuple[Any, float] = (None, float("-inf"))
+#: Why it failed, in words for the page.
+_reason = ""
+
+
+def problem() -> str | None:
+    """Why Lichess is not being asked just now, or ``None`` when it is."""
+
+    if _failed[0] is FETCH_JSON and time.monotonic() - _failed[1] < RETRY_SECONDS:
+        return _reason
+    return None
 
 
 def params_key(
@@ -111,7 +121,7 @@ def write_cache(
 def _fetch(fen: str, database: str, options: Mapping[str, Any]) -> dict[str, Any] | None:
     """Ask Lichess, or answer ``None`` at once while it is known to be unreachable."""
 
-    global _failed
+    global _failed, _reason
     fetcher = FETCH_JSON
     if _failed[0] is fetcher and time.monotonic() - _failed[1] < RETRY_SECONDS:
         return None
@@ -125,6 +135,10 @@ def _fetch(fen: str, database: str, options: Mapping[str, Any]) -> dict[str, Any
         # next one; a dead line or a rate limit does.
         if getattr(exc, "kind", "unavailable") != "error":
             _failed = (fetcher, time.monotonic())
+            _reason = (
+                str(exc) if getattr(exc, "kind", "") in ("needs_token", "rate_limited")
+                else "Lichess could not be reached."
+            )
         return None
 
 
@@ -196,4 +210,4 @@ def lookup(
     return begin(connection, fen, (database,), **options)()[database]
 
 
-__all__ = ["FETCH_JSON", "begin", "lookup", "params_key", "read_cache", "write_cache"]
+__all__ = ["FETCH_JSON", "begin", "lookup", "params_key", "problem", "read_cache", "write_cache"]

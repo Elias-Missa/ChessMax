@@ -68,6 +68,12 @@ def opening_at(board: chess.Board) -> Opening | None:
     return _load()[1].get(book_key(board))
 
 
+def named_position(key: str) -> Opening | None:
+    """The opening of a position given by its key (``core.repertoire.position_key``)."""
+
+    return _load()[1].get(key)
+
+
 def opening_for(moves: Iterable[str]) -> Opening | None:
     """The most specific opening the moves reached, or ``None``."""
 

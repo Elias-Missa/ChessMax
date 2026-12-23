@@ -46,6 +46,12 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def now_text() -> str:
+    """The time as the cards store it, for comparing with ``due_at``."""
+
+    return _iso(_now())
+
+
 def _parse(text: str) -> datetime:
     return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
@@ -534,6 +540,6 @@ def add_failed_puzzle(
 __all__ = [
     "KINDS", "MISTAKE", "NEAR_BEST_WIN_LOSS", "PUZZLE", "REPERTOIRE", "REVIEW",
     "add_card", "add_failed_puzzle", "answer", "card_for_mistake", "card_payload",
-    "get_card", "near_best", "next_card", "record", "retire", "skip", "summary",
+    "get_card", "near_best", "next_card", "now_text", "record", "retire", "skip", "summary",
     "sync_mistakes", "sync_repertoire",
 ]

@@ -35,5 +35,20 @@
   "_comment_default_depth": "PLACEHOLDER. Matches the review's normal tier. Opening positions are shallow and transposition-rich, so depth 18 is quick; the contextual piece-values work found depth to be load-bearing rather than a speed dial, so this is not lowered casually.",
 
   "maia_rating": 1900,
-  "_comment_maia_rating": "The HIGHEST Maia net this repo ships weights for (core.human._MAIA_NETS tops out at 1900), which is what the human dot is specified to mean: 'the move the strongest human model plays'. Not a placeholder — it is the ceiling of the available nets. Maia-3 conditions on raw Elo to ~2600 and would raise this, but it is an optional dependency and the dot must degrade to unknown without it rather than silently dropping to a weaker net."
+  "_comment_maia_rating": "The HIGHEST Maia net this repo ships weights for (core.human._MAIA_NETS tops out at 1900), which is what the human dot is specified to mean: 'the move the strongest human model plays'. Not a placeholder — it is the ceiling of the available nets. Maia-3 conditions on raw Elo to ~2600 and would raise this, but it is an optional dependency and the dot must degrade to unknown without it rather than silently dropping to a weaker net.",
+
+  "goal_by_rating": [[0, 25], [1200, 50], [1600, 100], [2000, 200]],
+  "_comment_goal_by_rating": "PLACEHOLDER. The coverage goal a player starts with, as [rating from, once in this many games]. Weaker players meet more different replies and play fewer moves by heart, so a shorter book that is finished beats a long one that never is. The player can change it.",
+
+  "own_games_min": 5,
+  "_comment_own_games_min": "PLACEHOLDER. When Lichess cannot be asked, the player's own games say what opponents play here, from this many games on.",
+
+  "chesscom_to_lichess": [[400, 400], [1000, 300], [1500, 220], [2000, 120], [2500, 20]],
+  "_comment_chesscom_to_lichess": "PLACEHOLDER. Points to add to a Chess.com rating to find the same players on Lichess, as [Chess.com rating, points], read off in between. Players with accounts on both sites report gaps of this size; it was not measured here. It only picks which rating group the win rates come from, and the player can choose another.",
+
+  "session_moves": 20,
+  "_comment_session_moves": "PLACEHOLDER. Moves in a recommended practice session: about five minutes.",
+
+  "session_new": 8,
+  "_comment_session_new": "PLACEHOLDER. New moves taught in one session. More than that and the first ones are gone again by the end."
 }

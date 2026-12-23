@@ -725,6 +725,7 @@ CREATE TABLE IF NOT EXISTS opening_edges (
     role        TEXT NOT NULL DEFAULT 'mine',
     note        TEXT,
     signals     TEXT,
+    child_key   TEXT,                          -- the position the move leads to
     created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (node_id) REFERENCES opening_nodes(id),
@@ -732,6 +733,20 @@ CREATE TABLE IF NOT EXISTS opening_edges (
 );
 CREATE INDEX IF NOT EXISTS idx_opening_edges_node
     ON opening_edges(user_id, node_id);
+
+-- How far a repertoire should reach, and whose games the win rates come from.
+CREATE TABLE IF NOT EXISTS opening_settings (
+    user_id     INTEGER PRIMARY KEY REFERENCES users(id),
+    goal        INTEGER,                       -- cover what comes up once in this many games
+    rating      INTEGER                        -- on Lichess's scale; null follows the player's games
+);
+
+-- Games whose opening moves already counted as practice of the repertoire.
+CREATE TABLE IF NOT EXISTS opening_games_seen (
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    game_id     TEXT NOT NULL,
+    PRIMARY KEY (user_id, game_id)
+);
 
 -- Lichess explorer answers, cached so a position costs the network once. Keyed
 -- by corpus + position + the query parameters that change the answer (rating

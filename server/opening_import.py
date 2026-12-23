@@ -1,57 +1,386 @@
-"""Paste a PGN, get a repertoire.
+"""Bring a repertoire in from anywhere: a file, a paste, a Lichess study.
 
-The builder is a move-at-a-time tool, and a repertoire you already have — a
-Lichess study chapter, a Chessbook export, a chapter of notes, or just a line
-you typed — should not have to be re-clicked to get in. This walks a PGN into
-the authored tree.
+Every opening tool can give its lines as text, and most of them as PGN. This
+reads PGN with variations and comments, bare move lists ("1. e4 c5 2. Nf3",
+"e4 c5 Nf3", "e2e4 c7c5"), one line or many, with or without a title in front,
+and lines that begin from a FEN.
 
-**Variations are the point, not an extra.** A repertoire PGN is a tree, and its
-branches live in the RAV parentheses: `1.e4 c5 2.Nf3 (2.Nc3 Nc6) d6` is three
-decisions, not one line with decoration. Importing only the mainline would throw
-away most of what a repertoire PGN carries, so the walk recurses through every
-variation and each node becomes an edge.
+* **Variations are branches.** ``1.e4 c5 2.Nf3 (2.Nc3 Nc6) d6`` is three
+  decisions, and a repertoire keeps most of its content in the brackets.
+* **Comments become notes**, without the arrows and clock marks tools hide in
+  them.
+* **A move of yours marked as a mistake is left out.** Authors write
+  ``(4. Nxe5?? Nxe5)`` to explain a trap, not to recommend it.
+* **What cannot be read is counted, never fatal.** Five games of which one is
+  broken bring in four.
 
-Three limits, all of them about a paste being hostile by accident rather than by
-malice:
-
-* ``max_plies`` stops a full game from filing forty plies of middlegame as
-  opening theory.
-* ``max_moves`` caps the whole import, because a deeply nested study can hold
-  thousands of nodes and every one of them is two SQLite writes.
-* Illegal or unparseable input is **skipped and counted**, never fatal. A paste
-  of five games where one is malformed should import four and say so.
-
-The result is a report, not a bare count, and it counts ``decisions``
-separately from ``added``. Roles are *derived* from whose turn it is, so a
-repertoire pasted into the wrong side still imports cleanly — every move simply
-lands as an opponent reply and none of it is ever drilled. That is the real
-wrong-colour symptom and it is otherwise completely silent, so the report says
-so rather than reporting a cheerful success.
+Whose repertoire it is has to be known, because it decides which moves are
+drilled. Lichess writes it in the study; otherwise :func:`guess_color` reads it
+off the shape, since a repertoire gives its owner one move and the opponent
+several. The player confirms it before anything is saved.
 """
 
 from __future__ import annotations
 
 import io
+import re
 import sqlite3
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Iterator
+from typing import Any
 
 import chess
 import chess.pgn
 
 from core.repertoire import BLACK, WHITE
+from pipeline.lichess_explorer import request_headers
 from server import openings_build
+from server.openings_build import NewMove
 
-#: Depth cap, in plies. Same reasoning and same number as the mined repertoire's
-#: ``max_plies``: past 8 moves a side it stops being an opening decision.
-MAX_PLIES = 16
+#: Half-moves kept of each line: 20 moves a side. Model games run on for ever.
+MAX_PLIES = 40
+#: Moves saved from one import, and games read from one text.
+MAX_MOVES = 6000
+MAX_GAMES = 300
+MAX_NOTE = 2000
 
-#: Hard ceiling on one import. A nested study can carry thousands of nodes and
-#: each is an INSERT; this keeps a paste bounded without a timeout.
-MAX_MOVES = 600
+#: Fetches a study as text. Tests put a fake here.
+FETCH_TEXT: Callable[[str], str] | None = None
 
-#: How many games to read out of one paste.
-MAX_GAMES = 20
+_STUDY = re.compile(r"^\s*(?:https?://)?lichess\.org/study/(\w{8})(?:/(\w{8}))?\S*\s*$")
+_HIDDEN = re.compile(r"\[%[^\]]*\]")
+_NUMBER = re.compile(r"\d+\s*\.(?:\s*\.\s*\.|\.\.)?|\d+…")
+_MOVE = re.compile(
+    r"^(?:[KQRBNkqrbn♔-♟]?[a-h]?[1-8]?[x:]?[a-h][1-8](?:=?[QRBNqrbn])?|[a-h][1-8]-?[a-h][1-8]=?[qrbn]?"
+    r"|[Oo0]-[Oo0](?:-[Oo0])?)[+#]?[!?]*$"
+)
+_FEN = re.compile(r"([1-8pnbrqkPNBRQK]+(?:/[1-8pnbrqkPNBRQK]+){7} [wb] (?:[KQkq]+|-) (?:[a-h][36]|-)(?: \d+ \d+)?)")
+_FIGURINES = str.maketrans("♔♕♖♗♘♚♛♜♝♞", "KQRBNKQRBN", "♙♟")
+#: Marks a move as bad: ?, ?? and ?!
+_BAD = {2, 4, 6}
+
+
+class ImportProblem(ValueError):
+    """Nothing could be read, with the reason to show."""
+
+
+@dataclass
+class Chapter:
+    """One game or line: its moves, parents before children."""
+
+    name: str
+    start: str
+    eco: str | None = None
+    orientation: str | None = None
+    #: ``(fen, uci, moves before it, note, marked as a mistake)``
+    moves: list[tuple[str, str, tuple[str, ...], str | None, bool]] = field(default_factory=list)
+    too_deep: int = 0
+    unreadable: int = 0
+
+    @property
+    def main(self) -> list[str]:
+        line: tuple[str, ...] = ()
+        for _, uci, before, _, _ in self.moves:
+            if before == line:
+                line = (*line, uci)
+        return list(line)
+
+
+# --------------------------------------------------------------------------- #
+# Reading                                                                      #
+# --------------------------------------------------------------------------- #
+
+
+def fetch_study(url: str) -> str | None:
+    """The study behind a Lichess link as PGN, or ``None`` when it is no such link."""
+
+    match = _STUDY.match(url)
+    if match is None:
+        return None
+    study, chapter = match.groups()
+    path = f"{study}/{chapter}" if chapter else study
+    try:
+        return (FETCH_TEXT or _fetch)(f"https://lichess.org/api/study/{path}.pgn")
+    except urllib.error.HTTPError as exc:
+        raise ImportProblem(
+            "Lichess does not let anyone read this study. Make it public or unlisted, "
+            "or download its PGN and paste that here."
+            if exc.code in (401, 403, 404) else f"Lichess answered with an error ({exc.code})."
+        ) from exc
+    except (OSError, TimeoutError) as exc:
+        raise ImportProblem(
+            "Lichess could not be reached. Download the study's PGN and paste it here."
+        ) from exc
+
+
+def _fetch(url: str) -> str:
+    request = urllib.request.Request(url, headers=request_headers(accept="application/x-chess-pgn"))
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return response.read(4_000_000).decode("utf-8", "replace")
+
+
+def read(text: str, *, max_plies: int = MAX_PLIES) -> list[Chapter]:
+    """Every chapter in a text. Raises :class:`ImportProblem` when there is none."""
+
+    text = text.replace("\r\n", "\n").replace("\ufeff", "").translate(_FIGURINES)
+    chapters: list[Chapter] = []
+    if re.search(r'^\s*\[\w+\s+"', text, re.MULTILINE):
+        chapters = _read_pgn(text, max_plies)
+    else:
+        for name, fen, moves in _bare_lines(text):
+            found = _read_line(name, fen, moves, max_plies)
+            if found.moves or found.unreadable:
+                chapters.append(found)
+    if not any(c.moves for c in chapters):
+        raise ImportProblem(
+            "No moves found in that text. It reads PGN, or plain lines such as “1. e4 c5 2. Nf3”."
+        )
+    return chapters
+
+
+def _read_pgn(text: str, max_plies: int) -> list[Chapter]:
+    stream, chapters = io.StringIO(text), []
+    while len(chapters) < MAX_GAMES:
+        try:
+            game = chess.pgn.read_game(stream)
+        except (ValueError, RuntimeError):
+            break
+        if game is None:
+            break
+        try:
+            board = game.board()
+        except ValueError:
+            chapters.append(Chapter("Unreadable position", chess.STARTING_FEN, unreadable=1))
+            continue
+        chapters.append(_from_game(game, board, len(chapters) + 1, max_plies))
+    return chapters
+
+
+def _from_game(game: chess.pgn.Game, board: chess.Board, number: int, max_plies: int) -> Chapter:
+    tags = {k: v for k, v in game.headers.items() if v and v not in ("?", "*", "????.??.??")}
+    event = tags.get("Event", "")
+    players = " – ".join(filter(None, (tags.get("White"), tags.get("Black"))))
+    chapter = Chapter(
+        # Lichess calls a chapter "Study: Chapter", which says more than its opening.
+        name=tags.get("ChapterName") or (event if ": " in event else "") or tags.get("Opening")
+        or event or players or f"Line {number}",
+        start=board.fen(), eco=tags.get("ECO"),
+        orientation=str(tags.get("Orientation", "")).lower() or None,
+        unreadable=len(game.errors),
+    )
+    # A deep study would overflow Python's stack if this called itself.
+    todo = [(game, board, ())]
+    while todo:
+        node, here, before = todo.pop()
+        later = []
+        for child in node.variations:
+            if len(before) >= max_plies:
+                chapter.too_deep += 1
+                continue
+            chapter.moves.append((
+                here.fen(), child.move.uci(), before, _note(child.comment), bool(child.nags & _BAD)
+            ))
+            after = here.copy(stack=False)
+            after.push(child.move)
+            later.append((child, after, (*before, child.move.uci())))
+        todo.extend(reversed(later))
+    return chapter
+
+
+def _note(comment: str) -> str | None:
+    clean = re.sub(r"\s+", " ", _HIDDEN.sub(" ", comment)).strip()
+    return clean[:MAX_NOTE] or None
+
+
+def _bare_lines(text: str) -> list[tuple[str, str, str]]:
+    """``(title, starting FEN, moves)`` for every line in a text without PGN tags."""
+
+    found: list[list[str]] = []
+    title = ""
+    for raw in text.splitlines():
+        row = raw.strip().strip("•*-–—|").strip()
+        if not row:
+            title = ""
+            continue
+        fen = chess.STARTING_FEN
+        if match := _FEN.search(row):
+            fen, row = match[1], (row[: match.start()] + " " + row[match.end():]).strip()
+        head, moves = _split_title(row)
+        if not moves:
+            if fen != chess.STARTING_FEN:
+                found.append([head or title, fen, ""])
+            else:
+                title = head
+            continue
+        number = _NUMBER.match(moves)
+        carries_on = (
+            found and not head and fen == chess.STARTING_FEN
+            and ((number and not re.match(r"1\s*\.(?!\s*\.)", moves)) or _open(found[-1][2]) or not found[-1][2])
+        )
+        if carries_on:
+            found[-1][2] += f" {moves}"
+        else:
+            found.append([head or title, fen, moves])
+    return [(name, fen, moves) for name, fen, moves in found if moves][:MAX_GAMES]
+
+
+def _open(moves: str) -> bool:
+    return moves.count("(") > moves.count(")") or moves.count("{") > moves.count("}")
+
+
+def _split_title(row: str) -> tuple[str, str]:
+    """A title in front of the moves, such as ``Italian Game: 1. e4 e5``."""
+
+    words = row.split()
+    for index, word in enumerate(words):
+        bare = _NUMBER.sub("", word)
+        if _NUMBER.match(word) and (bare or index + 1 < len(words)):
+            following = bare or _NUMBER.sub("", words[index + 1])
+            if _MOVE.match(following.strip("(){},;")) or following.startswith(("(", "{")):
+                return " ".join(words[:index]).strip(" :,-–—"), " ".join(words[index:])
+        elif _MOVE.match(bare) and all(
+            _MOVE.match(_NUMBER.sub("", w) or "e4") for w in words[index:index + 3]
+        ):
+            return " ".join(words[:index]).strip(" :,-–—"), " ".join(words[index:])
+    return row.strip(" :,-–—"), ""
+
+
+def _read_line(name: str, fen: str, moves: str, max_plies: int) -> Chapter:
+    if "(" in moves or "{" in moves:
+        game = chess.pgn.read_game(io.StringIO(
+            moves if fen == chess.STARTING_FEN else f'[SetUp "1"]\n[FEN "{fen}"]\n\n{moves}'
+        ))
+        if game is not None and game.variations:
+            chapter = _from_game(game, game.board(), 1, max_plies)
+            chapter.name = name
+            return chapter
+    board = chess.Board(fen)
+    chapter = Chapter(name=name, start=board.fen())
+    before: tuple[str, ...] = ()
+    for word in _NUMBER.sub(" ", moves).replace(",", " ").split():
+        if word in ("1-0", "0-1", "1/2-1/2", "½-½", "*"):
+            break
+        move = _move(board, word.rstrip("!?"))
+        if move is None:
+            chapter.unreadable += 1
+            break  # what follows no longer fits the position
+        if len(before) >= max_plies:
+            chapter.too_deep += 1
+            continue
+        bad = word.endswith(("?", "?!"))
+        chapter.moves.append((board.fen(), move.uci(), before, None, bad))
+        before = (*before, move.uci())
+        board.push(move)
+    return chapter
+
+
+def _move(board: chess.Board, word: str) -> chess.Move | None:
+    plain = word.replace("0", "O").replace("o-o", "O-O").replace(":", "x")
+    for text in (plain, plain[:1].upper() + plain[1:]):
+        try:
+            return board.parse_san(text)
+        except ValueError:
+            continue
+    try:
+        return board.parse_uci(word.replace("-", "").replace("=", "").lower())
+    except ValueError:
+        return None
+
+
+# --------------------------------------------------------------------------- #
+# Whose repertoire is it                                                       #
+# --------------------------------------------------------------------------- #
+
+
+def guess_color(chapters: list[Chapter]) -> str | None:
+    """The side that always has one move where the other has several."""
+
+    choices: dict[str, set[str]] = {}
+    last = {WHITE: 0, BLACK: 0}
+    names = " ".join(c.name for c in chapters).lower()
+    for chapter in chapters:
+        for fen, uci, _, _, bad in chapter.moves:
+            if not bad:
+                choices.setdefault(" ".join(fen.split()[:4]), set()).add(uci)
+        if chapter.main:
+            board = chess.Board(chapter.start)
+            for uci in chapter.main:
+                board.push_uci(uci)
+            last[BLACK if board.turn == chess.WHITE else WHITE] += 1
+    extra = {WHITE: 0, BLACK: 0}
+    for key, moves in choices.items():
+        extra[WHITE if key.split()[1] == "w" else BLACK] += len(moves) - 1
+    if extra[WHITE] != extra[BLACK]:
+        return WHITE if extra[WHITE] < extra[BLACK] else BLACK
+    for color in (WHITE, BLACK):
+        if re.search(rf"\b(for|as|with) {color}\b", names):
+            return color
+    # Lines are written up to the move worth remembering.
+    if last[WHITE] != last[BLACK]:
+        return WHITE if last[WHITE] > last[BLACK] else BLACK
+    return None
+
+
+# --------------------------------------------------------------------------- #
+# Preview and import                                                           #
+# --------------------------------------------------------------------------- #
+
+
+def preview(
+    connection: sqlite3.Connection, user_id: int, text: str, *, max_plies: int = MAX_PLIES
+) -> dict[str, Any]:
+    """What an import would do, per chapter, without saving anything."""
+
+    chapters = read(fetch_study(text) or text, max_plies=max_plies)
+    guess = guess_color(chapters)
+    saved = {c: _saved(connection, user_id, c) for c in (WHITE, BLACK)}
+    rows = []
+    for index, chapter in enumerate(chapters):
+        own = chapter.orientation if chapter.orientation in (WHITE, BLACK) else None
+        # Lichess writes "white" for studies nobody turned round, so a clear
+        # shape beats it.
+        color = guess if own != BLACK and guess else own or guess
+        rows.append({
+            "index": index, "name": chapter.name, "color": color, "moves": len(chapter.moves),
+            "start": chapter.start, "main": chapter.main,
+            "too_deep": chapter.too_deep, "unreadable": chapter.unreadable,
+            "sides": {c: _compare(chapter, c, saved[c]) for c in (WHITE, BLACK)},
+        })
+    return {"chapters": rows, "color": guess}
+
+
+def _saved(connection: sqlite3.Connection, user_id: int, color: str) -> dict[str, dict[str, str]]:
+    out: dict[str, dict[str, str]] = {}
+    for row in connection.execute(
+        "SELECT n.fen_key, e.uci, e.san FROM opening_edges e "
+        "JOIN opening_nodes n ON n.id = e.node_id WHERE e.user_id = ? AND n.color = ?",
+        (user_id, color),
+    ):
+        out.setdefault(row["fen_key"], {})[row["uci"]] = row["san"]
+    return out
+
+
+def _compare(chapter: Chapter, color: str, saved: Mapping[str, Mapping[str, str]]) -> dict[str, Any]:
+    new = yours = 0
+    clashes = []
+    for fen, uci, before, _, bad in chapter.moves:
+        mine = (fen.split()[1] == "w") == (color == WHITE)
+        if mine and bad:
+            continue
+        here = saved.get(" ".join(fen.split()[:4]), {})
+        if uci in here:
+            continue
+        new += 1
+        yours += mine
+        if mine and here:
+            board = chess.Board(fen)
+            clashes.append({
+                "path": list(before), "yours": list(here.values()),
+                "theirs": board.san(chess.Move.from_uci(uci)),
+            })
+    return {"new": new, "yours": yours, "clashes": clashes[:20], "clash_count": len(clashes)}
 
 
 @dataclass
@@ -62,240 +391,111 @@ class ImportReport:
     already: int = 0
     skipped_depth: int = 0
     skipped_illegal: int = 0
+    skipped_mistakes: int = 0
+    kept_yours: int = 0
     truncated: bool = False
     openings: list[str] = field(default_factory=list)
-    errors: list[str] = field(default_factory=list)
+    #: The moves that are new, to take the whole import back with.
+    edge_ids: list[int] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
-        return {
-            "games": self.games,
-            "added": self.added,
-            "decisions": self.decisions,
-            "already": self.already,
-            "skipped_depth": self.skipped_depth,
-            "skipped_illegal": self.skipped_illegal,
-            "truncated": self.truncated,
-            "openings": self.openings,
-            "errors": self.errors,
-            "message": self.message(),
-        }
+        return {**self.__dict__, "message": self.message()}
 
     def message(self) -> str:
-        if self.errors and not self.added and not self.already:
-            return self.errors[0]
-        if not self.games:
-            return "No games found in that PGN."
-        if not self.added and self.already:
-            return f"Every move in that PGN was already in your book ({self.already})."
         if not self.added:
-            return "Nothing in that PGN could be added to your book."
-        parts = [f"Added {self.added} move{'' if self.added == 1 else 's'}"]
-        if not self.decisions:
-            # Roles are DERIVED from whose turn it is, so a repertoire pasted
-            # into the wrong side still imports — every move just lands as an
-            # opponent reply and none of it is ever drilled. That is the actual
-            # wrong-colour symptom, and it is otherwise completely silent.
-            parts.append(
-                "none of them yours — if that is your own repertoire, "
-                "import it as the other colour"
+            return (
+                f"Every move was already in your repertoire ({self.already})." if self.already
+                else "Nothing in that text could be added."
             )
-        if self.already:
-            parts.append(f"{self.already} already there")
-        if self.skipped_depth:
-            parts.append(f"{self.skipped_depth} past the depth limit")
-        if self.skipped_illegal:
-            parts.append(f"{self.skipped_illegal} illegal")
+        parts = [f"Added {self.added} move{'' if self.added == 1 else 's'}, {self.decisions} of them yours"]
+        if not self.decisions:
+            # A repertoire filed under the wrong colour saves cleanly and is
+            # then never practised, which nobody would notice.
+            parts = [f"Added {self.added} moves but none of them yours. If this is your own "
+                     "repertoire, import it as the other colour"]
+        for count, words in (
+            (self.already, "were already there"),
+            (self.kept_yours, "left out because you play something else there"),
+            (self.skipped_mistakes, "marked as mistakes and left out"),
+            (self.skipped_depth, "past the depth limit"),
+            (self.skipped_illegal, "could not be read"),
+        ):
+            if count:
+                parts.append(f"{count} {words}")
         if self.truncated:
-            parts.append("stopped at the import cap")
+            parts.append(f"stopped at {MAX_MOVES} moves")
         return " · ".join(parts) + "."
 
 
-def read_games(pgn_text: str, *, max_games: int = MAX_GAMES) -> Iterator[chess.pgn.Game]:
-    """Yield parsed games from a paste, stopping at ``max_games``.
-
-    ``read_game`` returns ``None`` at end of input, and raises on some malformed
-    input rather than returning; both end the iteration cleanly.
-    """
-
-    stream = io.StringIO(pgn_text)
-    for _ in range(max_games):
-        try:
-            game = chess.pgn.read_game(stream)
-        except Exception:  # noqa: BLE001 — a bad paste ends the read, not the request
-            return
-        if game is None:
-            return
-        yield game
-
-
-def _walk(
-    node: chess.pgn.GameNode,
-    board: chess.Board,
-    *,
-    path: list[str],
-    depth: int,
-    max_plies: int,
-    on_move: Any,
-    budget: list[int],
-) -> None:
-    """Depth-first through the mainline *and* every variation.
-
-    ``board`` is mutated and restored around each branch rather than copied:
-    a study with a few thousand nodes copies a lot of boards otherwise, and the
-    push/pop pair is exact.
-    """
-
-    for child in node.variations:
-        if budget[0] <= 0:
-            return
-        move = child.move
-        if move is None:
-            continue
-        if depth >= max_plies:
-            on_move(None, None, None, "depth")
-            continue
-        if move not in board.legal_moves:
-            on_move(None, None, None, "illegal")
-            continue
-
-        on_move(board.fen(), move.uci(), list(path), None)
-        budget[0] -= 1
-
-        board.push(move)
-        path.append(move.uci())
-        _walk(
-            child,
-            board,
-            path=path,
-            depth=depth + 1,
-            max_plies=max_plies,
-            on_move=on_move,
-            budget=budget,
-        )
-        path.pop()
-        board.pop()
-
-
-def import_pgn(
+def import_text(
     connection: sqlite3.Connection,
     user_id: int,
+    text: str,
     *,
-    color: str,
-    pgn_text: str,
+    color: str | None = None,
+    colors: Mapping[int, str | None] | None = None,
     max_plies: int = MAX_PLIES,
     max_moves: int = MAX_MOVES,
+    keep_mine: bool = False,
 ) -> ImportReport:
-    """Walk a PGN into the authored tree for ``color``.
+    """Save chapters. ``colors`` gives a chapter's side, and ``None`` leaves it out.
 
-    Every node becomes an edge, mainline and variation alike, and
-    ``openings_build.add_edge`` derives whose move each one is — so a paste of a
-    full game correctly files White's moves as decisions and Black's as replies
-    being covered (or the reverse), without the caller having to say.
+    With ``keep_mine`` a position that already has a move of the player's keeps
+    only that one, and what followed the other move is left out with it.
     """
 
+    chapters = read(fetch_study(text) or text, max_plies=max_plies)
     report = ImportReport()
-    if color not in (WHITE, BLACK):
-        report.errors.append(f"unknown colour: {color!r}")
-        return report
-    if not pgn_text.strip():
-        report.errors.append("Paste a PGN first.")
-        return report
-
-    budget = [max(1, int(max_moves))]
-    seen: set[tuple[str, str]] = set()
-
-    for game in read_games(pgn_text):
-        report.games += 1
-        try:
-            board = game.board()
-        except Exception:  # noqa: BLE001 — a broken [FEN] header
-            report.skipped_illegal += 1
+    wanted: dict[str, list[NewMove]] = {WHITE: [], BLACK: []}
+    saved = {c: _saved(connection, user_id, c) for c in (WHITE, BLACK)} if keep_mine else {}
+    seen: set[tuple[str, str, str]] = set()
+    guess = guess_color(chapters)
+    for index, chapter in enumerate(chapters):
+        side = colors[index] if colors and index in colors else color or guess
+        report.skipped_illegal += chapter.unreadable
+        if side is None:
             continue
-
-        # A study chapter's own name is the most useful opening label we get;
-        # the ECO/Opening headers are often absent on hand-written repertoires.
-        name = (
-            game.headers.get("Opening")
-            or game.headers.get("Event")
-            or game.headers.get("White")
-            or None
-        )
-        eco = game.headers.get("ECO") or None
-        if name and name not in report.openings and name != "?":
-            report.openings.append(str(name))
-
-        def record(
-            fen: str | None,
-            uci: str | None,
-            path: list[str] | None,
-            skip: str | None,
-        ) -> None:
-            if skip == "depth":
-                report.skipped_depth += 1
-                return
-            if skip == "illegal":
-                report.skipped_illegal += 1
-                return
-            if fen is None or uci is None:
-                return
-            key = (fen, uci)
-            if key in seen:
-                return
-            seen.add(key)
-            try:
-                existing = openings_build.find_node(
-                    connection, user_id, color=color, fen=fen
-                )
-                had = (
-                    {e["uci"] for e in openings_build.load_edges(
-                        connection, user_id, int(existing["id"])
-                    )}
-                    if existing is not None
-                    else set()
-                )
-                openings_build.add_edge(
-                    connection,
-                    user_id,
-                    color=color,
-                    fen=fen,
-                    uci=uci,
-                    path_uci=path or [],
-                    opening_name=str(name) if name and name != "?" else None,
-                    opening_eco=str(eco) if eco and eco != "?" else None,
-                )
-                if uci in had:
-                    report.already += 1
-                else:
-                    report.added += 1
-                    board_at = chess.Board(fen)
-                    if (board_at.turn == chess.WHITE) == (color == WHITE):
-                        report.decisions += 1
-            except ValueError:
-                report.skipped_illegal += 1
-            except sqlite3.Error as exc:
-                report.errors.append(str(exc))
-
-        _walk(
-            game,
-            board,
-            path=[],
-            depth=0,
-            max_plies=max_plies,
-            on_move=record,
-            budget=budget,
-        )
-        if budget[0] <= 0:
-            report.truncated = True
-            break
-
+        report.games += 1
+        report.skipped_depth += chapter.too_deep
+        if chapter.name and chapter.name not in report.openings:
+            report.openings.append(chapter.name)
+        dropped: list[tuple[str, ...]] = []
+        for fen, uci, before, note, bad in chapter.moves:
+            if any(before[: len(d)] == d for d in dropped):
+                continue
+            key = " ".join(fen.split()[:4])
+            if (fen.split()[1] == "w") == (side == WHITE):
+                here = saved.get(side, {}).get(key, {})
+                if bad:
+                    report.skipped_mistakes += 1
+                    dropped.append((*before, uci))
+                    continue
+                if here and uci not in here:
+                    report.kept_yours += 1
+                    dropped.append((*before, uci))
+                    continue
+            if (side, key, uci) in seen:
+                continue
+            if len(seen) >= max_moves:
+                report.truncated = True
+                break
+            seen.add((side, key, uci))
+            path = before if chapter.start == chess.STARTING_FEN else ()
+            wanted[side].append(NewMove(
+                fen, uci, path, note, opening_name=chapter.name or None, opening_eco=chapter.eco
+            ))
+    for side, moves in wanted.items():
+        for done in openings_build.add_moves(connection, user_id, color=side, moves=moves):
+            if done["new"]:
+                report.added += 1
+                report.decisions += done["role"] == openings_build.MINE
+                report.edge_ids.append(done["edge_id"])
+            else:
+                report.already += 1
     return report
 
 
 __all__ = [
-    "MAX_GAMES",
-    "MAX_MOVES",
-    "MAX_PLIES",
-    "ImportReport",
-    "import_pgn",
-    "read_games",
+    "MAX_GAMES", "MAX_MOVES", "MAX_PLIES", "Chapter", "ImportProblem", "ImportReport",
+    "fetch_study", "guess_color", "import_text", "preview", "read",
 ]
