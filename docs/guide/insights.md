@@ -16,7 +16,8 @@ Original specification: [`Insights.md`](../../Insights.md).
 | `narrative` | `insights_narrative.py` | verdict, why you lose, how you win |
 | `study_plan` | `study_plan.py` | what to do about it |
 | `game_explorer` | `insights_pro.build_game_facts` | one row per game |
-| games view | `insights_games.py` | plain facts: repeated positions, missed chances |
+| `games_view` | `insights_games.py` | plain facts: repeated positions, missed chances, where the free rating points went |
+| `answers` | `insights_answers.py` | the player's questions, each with a straight answer |
 
 ## Findings: the one list of claims about the player
 
@@ -33,6 +34,18 @@ Original specification: [`Insights.md`](../../Insights.md).
 
 `build_game_facts` turns `sparkline` to White's side before sampling, because `review_moves.win_prob` belongs to the mover. The browser test compares the page's totals with the server's.
 
+## The questions (`insights_answers.py`, `frontend/insights/answers.js`)
+
+The first page of a report answers twelve questions: what makes me lose, opening or middlegame or endgame, certain openings, tactics, endgames, positions I keep losing, Black or White, sharp or quiet, time, won games, their mistakes, tilt.
+
+- **It measures nothing.** Each answer reads the findings that can settle it and the facts in `games_view`, so it cannot disagree with the pages below it. A new question needs a finding first.
+- **Every question is always answered**, also with "not settled yet" or "not enough games". A question left out would read as "no problem there".
+- "No" needs the same bar as the story's ruled-out list: the most it could plausibly cost is under `RULED_OUT_COST`, or it is a clear strength. Nothing found is not a "no".
+- `worth` is a finding's cost through `rating_difference`, never above the whole. Answers overlap, so worths do not add up.
+- **What does add up is `games_view.free_points`**: the headline's `elo_left_on_board`, shared out over the moves that lost it and cut four ways (part of the game, what went wrong, how you stood, colour). A move is in one part of each cut. "What went wrong" takes the first that fits: short of time, moved too fast, missed a tactic, then the kind of position. These are facts about these games, so they need no level.
+- `recurring` lists positions met in three or more games that went badly; of a chain met in the same games only the deepest. Each links to its place in the Openings builder.
+- "Too fast" is under half the player's usual time **in that game** (`findings.is_rushed`), so bullet and rapid can be mixed.
+
 ## Words
 
 Verdict, Why, How and the plan may not use the terms in `BANNED_JARGON`; tests check every string. Times of day use the player's time zone (`server/when.py`), and a date without a time has no hour.
@@ -41,7 +54,9 @@ Verdict, Why, How and the plan may not use the terms in `BANNED_JARGON`; tests c
 
 Pure over the blob (`server/study_plan.py`); saving and ticking off live in `study_progress.py` (`/api/study-plan`).
 
-- **Two kinds of block.** Facts (your mistakes, your lost games) need no evidence level. Everything else needs a `clear` finding. A `maybe` goes to `watching` with the number of games that would settle it.
+- **Three kinds of block.** Facts (your mistakes, your lost games) need no evidence level. Findings need a `clear` one. A `maybe` goes to `watching` with the number of games that would settle it. The **base** (`BASE`: openings, puzzles, endgames) is in every plan with at least `BASE_SHARE` of the week; without a finding it makes no claim about the player and says only what happened.
+- **`program` names the exact drill** for every part of every session of every week, taking turns through a block's drills. Openings, puzzles and own mistakes are cut small and spread over the week; endgames and calculation get longer sittings (`CHUNK_MINUTES`).
+- **The daily check-in hands the sessions out** (`study_progress.next_session`, [`daily.md`](daily.md)). Finishing the day ticks the session off.
 - Hours are a budget: blocks share them by cost, and what does not fit is dropped. Habits cost no study time.
 - **The gain is a range.** The low end counts only clear findings at their smallest likely cost. Every block names the number it should move, so the next report can check it.
 - How much an hour of study returns is an assumption, and the payload says so.
@@ -71,7 +86,7 @@ the whole reason they were added.
 
 ## Pages (`frontend/insights/`)
 
-The tab opens on one summary with a first action (`app.js`). From there: the story (`postmortem.js`), the plan (`studyplan.js`), the film (`cinema.js`, `cinema-film.js`) and the Deep Dive. Each full-screen page returns falsy for an address that is not its own, and closes the others before it locks scrolling. `#insights-root > *` sets `position: relative` with ID weight, so each overlay needs its own `position: fixed` rule with that weight. A run in progress is picked up again after a reload.
+The tab opens on one summary with a first action (`app.js`), then the rating left on the board and the questions (`answers.js`). From there: the story (`postmortem.js`), the plan (`studyplan.js`), the film (`cinema.js`, `cinema-film.js`) and the Deep Dive. Each full-screen page returns falsy for an address that is not its own, and closes the others before it locks scrolling. `#insights-root > *` sets `position: relative` with ID weight, so each overlay needs its own `position: fixed` rule with that weight. A run in progress is picked up again after a reload.
 
 - **The Forge** (`#insights-forge`) is what a run looks like *while it computes*: a
   determinate ring, a stage line, a step rail, and a card per analyzed game. It narrates

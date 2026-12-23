@@ -13,13 +13,24 @@ from collections.abc import Sequence
 from statistics import median
 from typing import Any
 
-from core.grading import EXCELLENT_MAX, MISTAKE_MIN
+from core.grading import EXCELLENT_MAX, MISTAKE_MIN, is_blunder
 from core.repertoire import position_key
-from server.findings import CRITICAL_VOLATILITY, PIECES, Game, Move, is_backward, moved_piece
+from server.findings import (
+    CRITICAL_VOLATILITY, PIECES, QUIET_VOLATILITY, WINNING_WIN_PROB, Game, Move, is_backward,
+    is_rushed, moved_piece,
+)
 
 EXAMPLES = 8
 #: Holding this much of the point counts as still being in the game.
 STILL_IN_IT = 0.45
+
+#: A position has to come up in this many games before its results are shown.
+RECUR_GAMES = 3
+#: Before this ply everybody shares positions; after it nobody does.
+RECUR_FIRST_PLY, RECUR_LAST_PLY = 6, 40
+#: Scoring no more than this from a position counts as going badly.
+#: PLACEHOLDER, like the three above.
+RECUR_SCORE = 0.25
 
 
 def _spot(game: Game, move: Move, **extra: Any) -> dict[str, Any]:
@@ -199,6 +210,154 @@ def repeats(games: Sequence[Game]) -> list[dict[str, Any]]:
     return rows[:20]
 
 
+def recurring(games: Sequence[Game]) -> list[dict[str, Any]]:
+    """Positions met in several games that went badly, the costliest first.
+
+    Games that share a position share every one before it too, so of a chain of
+    positions met in the same games only the last is listed.
+    """
+
+    met: dict[tuple[str, str], dict[str, tuple[int, int]]] = defaultdict(dict)
+    for index, game in enumerate(games):
+        if game.fact.get("points") is None:
+            continue
+        color = str(game.fact.get("user_color"))
+        for at, move in enumerate(game.moves):
+            if move.ply > RECUR_LAST_PLY:
+                break
+            if move.ply >= RECUR_FIRST_PLY and move.fen:
+                met[color, position_key(move.fen)].setdefault(str(game.fact["game_id"]), (index, at))
+    deepest: dict[tuple[str, frozenset[str]], list[tuple[int, int]]] = {}
+    for (color, _), where in met.items():
+        if len(where) < RECUR_GAMES:
+            continue
+        group, spots = (color, frozenset(where)), list(where.values())
+        kept = deepest.get(group)
+        if kept is None or spots[0][1] > kept[0][1]:
+            deepest[group] = spots
+    rows = []
+    for spots in deepest.values():
+        facts = [games[index].fact for index, _ in spots]
+        score = sum(float(f["points"]) for f in facts) / len(facts)
+        if score > RECUR_SCORE:
+            continue
+        game, at = games[spots[0][0]], spots[0][1]
+        move = game.moves[at]
+        rows.append({
+            "fen": move.fen, "user_color": game.fact.get("user_color"), "ply": move.ply,
+            "line": [m.san for m in game.moves[:at]],
+            "moves": [m.uci for m in game.moves[:at]] if all(m.uci for m in game.moves[:at]) else None,
+            "opening": game.fact.get("opening_name"),
+            "n": len(facts),
+            "losses": sum(f["points"] == 0.0 for f in facts),
+            "wins": sum(f["points"] == 1.0 for f in facts),
+            "score": round(score, 3),
+            "games": [
+                {
+                    "game_id": games[index].fact.get("game_id"),
+                    "opponent": games[index].fact.get("opponent"),
+                    "ply": games[index].moves[spot].ply,
+                }
+                for index, spot in spots
+            ],
+        })
+    rows.sort(key=lambda r: (-(0.5 - r["score"]) * r["n"], -r["ply"]))
+    return rows[:EXAMPLES]
+
+
+def free_points(games: Sequence[Game], elo: dict[str, Any]) -> dict[str, Any]:
+    """Where the rating left on the board was lost, cut four ways.
+
+    ``elo`` is the headline estimate; this shares the same recoverable points out
+    over the moves that lost them, in proportion to what each cost. Every cut
+    adds up to the whole, and a move is in exactly one part of each cut.
+    """
+
+    total = elo.get("points")
+    parts: dict[str, dict[str, dict[str, Any]]] = {cut: {} for cut in CUTS}
+    for game in games:
+        points = game.fact.get("points")
+        if points is None or points >= 1.0:
+            continue
+        mine = [m for m in game.moves if m.mine]
+        findable = any(m.findability is not None for m in mine)
+        # The same moves the headline counts (``_elo_left_on_board``).
+        lost = [
+            m for m in mine
+            if ((m.findability or 0) > 60 if findable else is_blunder(m.loss)) and m.loss > 0
+        ]
+        pool = sum(m.loss for m in lost)
+        if not pool:
+            continue
+        taken = min(1.0 - float(points), pool / 100.0)
+        for move in lost:
+            for cut, name in CUTS.items():
+                part = parts[cut].setdefault(name(game, move), {"share": 0.0, "games": set(), "spots": []})
+                part["share"] += taken * move.loss / pool
+                part["games"].add(game.fact.get("game_id"))
+                part["spots"].append(_spot(game, move))
+    whole = sum(p["share"] for p in parts["phase"].values())
+    cuts = []
+    for cut, found in parts.items():
+        order = sorted(found, key=lambda k: -found[k]["share"])
+        shares = [found[k]["share"] / whole if whole else 0.0 for k in order]
+        worth = _whole_parts(shares, total) if total else [None] * len(order)
+        cuts.append({
+            "id": cut,
+            "parts": [
+                {
+                    "id": key, "share": round(share, 4), "points": value,
+                    # Points of winning chances a game: what a study plan tracks.
+                    "per_game": round(100 * found[key]["share"] / len(games), 2),
+                    "moves": len(found[key]["spots"]), "games": len(found[key]["games"]),
+                    "examples": sorted(found[key]["spots"], key=lambda s: -s["cost"])[:3],
+                }
+                for key, share, value in zip(order, shares, worth, strict=True)
+            ],
+        })
+    return {"points": total, "basis": elo.get("basis"), "games": elo.get("games"), "cuts": cuts}
+
+
+def _whole_parts(shares: Sequence[float], total: int) -> list[int]:
+    """Whole numbers that add up to ``total`` (largest remainder)."""
+
+    raw = [s * total for s in shares]
+    out = [int(r) for r in raw]
+    for i in sorted(range(len(raw)), key=lambda i: out[i] - raw[i])[: total - sum(out)]:
+        out[i] += 1
+    return out
+
+
+def _moment_kind(game: Game, move: Move) -> str:
+    """Why a move went wrong, as far as the board and the clock can tell. The
+    first that fits: a tactic missed in time trouble is a clock problem."""
+
+    if move.clock is not None and move.clock < game.low_clock:
+        return "clock"
+    if is_rushed(game, move):
+        return "rushed"
+    if move.tags:
+        return "tactic"
+    if move.volatility is None:
+        return "between"
+    if move.volatility >= CRITICAL_VOLATILITY:
+        return "sharp"
+    return "quiet" if move.volatility <= QUIET_VOLATILITY else "between"
+
+
+def _standing(game: Game, move: Move) -> str:
+    chance = 0.5 if move.win_prob is None else move.win_prob
+    return "winning" if chance > WINNING_WIN_PROB else "worse" if chance < 1 - WINNING_WIN_PROB else "level"
+
+
+CUTS = {
+    "phase": lambda game, move: move.phase,
+    "moment": _moment_kind,
+    "standing": _standing,
+    "color": lambda game, move: str(game.fact.get("user_color")),
+}
+
+
 def repertoire_gap(
     connection: sqlite3.Connection, user_id: int | None, games: Sequence[Game]
 ) -> dict[str, Any] | None:
@@ -268,6 +427,7 @@ def steering(games: Sequence[Game]) -> dict[str, Any]:
 
 
 __all__ = [
-    "first_slips", "missed_chances", "piece_habits", "repeats", "repertoire_gap",
+    "first_slips", "free_points", "missed_chances", "piece_habits", "recurring", "repeats",
+    "repertoire_gap",
     "slide_start", "steering", "time_use",
 ]

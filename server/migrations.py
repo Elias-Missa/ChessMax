@@ -206,6 +206,10 @@ def _daily_plan(connection: sqlite3.Connection) -> None:
     ))
 
 
+def _daily_study(connection: sqlite3.Connection) -> None:
+    add_columns(connection, "daily_sessions", (("study", "TEXT"),))
+
+
 def _unusable_rows(connection: sqlite3.Connection) -> None:
     """Free the space of a cache and an index that nothing can use any more."""
 
@@ -267,6 +271,7 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (15, "chosen daily phases", _daily_plan),
     (16, "engine cache by version", _unusable_rows),
     (17, "where each repertoire move leads", _repertoire_links),
+    (18, "daily sessions from the study plan", _daily_study),
 )
 
 

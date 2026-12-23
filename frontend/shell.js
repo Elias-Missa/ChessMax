@@ -39,7 +39,7 @@ const APPS = {
       "/static/insights/app.js", "/static/insights/postmortem.js",
       // cinema.js publishes what cinema-film.js needs, so the order matters.
       "/static/insights/cinema.js", "/static/insights/cinema-film.js",
-      "/static/insights/studyplan.js",
+      "/static/insights/studyplan.js", "/static/insights/answers.js",
     ],
     show: (route) => window.__insightsSetActive(true, route.path),
     hide: () => window.__insightsSetActive(false),

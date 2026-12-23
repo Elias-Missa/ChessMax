@@ -574,6 +574,7 @@ CREATE TABLE IF NOT EXISTS daily_sessions (
     active_phase   TEXT,                       -- whose clock is running
     plan           TEXT,                       -- JSON phase keys; NULL is all of them
     phases_total   INTEGER NOT NULL DEFAULT 5, -- how many of them that day had
+    study          TEXT,                       -- JSON: the study-plan session it is, if any
     started_at     TIMESTAMP,
     completed_at   TIMESTAMP,
     created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

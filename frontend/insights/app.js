@@ -476,7 +476,7 @@
 
   // ── Dashboard shell ─────────────────────────────────────────────────────
 
-  function openDashboard() {
+  function openDashboard(section) {
     if (!dashboard || !currentMetrics) return;
     if (isStale(currentMetrics)) { rebuildRun(); return; }
     if (window.__postmortemClose) window.__postmortemClose({ silent: true });
@@ -486,6 +486,7 @@
     // synchronously — a rAF here never fires in a backgrounded tab, which left
     // the report blank until the next interaction.
     void dashboard.offsetWidth;
+    if (typeof section === "string") selectSection(section);
     renderDashboard();
   }
 
@@ -547,8 +548,12 @@
   // The handler is assigned per-run (open vs rebuild) in updateLauncher.
   if (openBtn) openBtn.onclick = () => openStory("verdict");
   if (planBtn) planBtn.onclick = openPlan;
-  if (deepBtn) deepBtn.onclick = openDashboard;
+  if (deepBtn) deepBtn.onclick = () => openDashboard();
   if (dashClose) dashClose.addEventListener("click", closeDashboard);
+  $("insights-again").addEventListener("click", () => {
+    form.scrollIntoView({ block: "center" });
+    $("insights-username").focus({ preventScroll: true });
+  });
 
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
@@ -1871,10 +1876,11 @@
     playBtn.onclick = () => playReport();
     openBtn.onclick = () => openStory("verdict");
     planBtn.onclick = openPlan;
-    deepBtn.onclick = openDashboard;
+    deepBtn.onclick = () => openDashboard();
     showFirstAction(metrics, games);
     if (window.__insightsCinema) window.__insightsCinema.adopt(metrics, meta);
     if (window.__studyPlanAdopt) window.__studyPlanAdopt(metrics, meta);
+    if (window.__insightsAnswers) window.__insightsAnswers(metrics, meta);
   }
 
   /** The first drill of the first block in the plan: one thing to click. */

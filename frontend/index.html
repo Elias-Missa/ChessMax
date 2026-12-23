@@ -23,6 +23,7 @@
     <link rel="stylesheet" href="/static/insights/postmortem.css?v=story-3" />
     <link rel="stylesheet" href="/static/insights/cinema.css?v=film-1" />
     <link rel="stylesheet" href="/static/insights/studyplan.css?v=plan-1" />
+    <link rel="stylesheet" href="/static/insights/answers.css" />
     <link rel="stylesheet" href="/static/daily/styles.css?v=1" />
     <link rel="stylesheet" href="/static/today/styles.css" />
     <link rel="stylesheet" href="/static/openings/styles.css" />
@@ -1873,8 +1874,11 @@
             <button type="button" id="insights-plan" class="insights-deep-btn">Study plan</button>
             <button type="button" id="insights-open-deep" class="insights-deep-btn">All the numbers</button>
             <button type="button" id="insights-play" class="insights-deep-btn">▶ Play as a film</button>
+            <button type="button" id="insights-again" class="insights-deep-btn">New report</button>
           </nav>
         </section>
+
+        <div id="insights-answers" class="an-root hidden"></div>
 
         <form id="insights-form" class="insights-form" novalidate>
           <div class="insights-field">
@@ -2495,7 +2499,7 @@
          Only the opening-repertoire phase lives here, because nothing else in
          the app builds a repertoire from the player's own games. -->
     <div id="daily-root" class="hidden">
-      <!-- ── Check-in home: today, the five phases, the month ───────────── -->
+      <!-- ── Check-in home: today, its phases, the month ───────────── -->
       <section class="dy-view" id="daily-home">
         <header class="dy-hero">
           <div class="dy-hero-main">
@@ -2528,6 +2532,7 @@
           </div>
         </header>
 
+        <p class="dy-source" id="dySource"></p>
         <ol class="dy-phases" id="dyPhases" aria-label="Today's phases"></ol>
 
         <details class="dy-plan">

@@ -4,12 +4,20 @@ Every other Insights surface answers "what happened". This one answers "what do
 I do on Tuesday". Building it is pure over a computed metrics blob; saving one
 and ticking sessions off lives in ``server/study_progress.py``.
 
-**Two kinds of block, and only two.** *Facts*: positions you got wrong and games
-you lost are worth going over whatever the statistics say, so those two blocks
-need no evidence level. Everything else is a claim about how you play, and comes
-from ``server/findings.py``, the same ranked list the verdict and the leak board
-read. Only a ``clear`` finding earns study time. A ``maybe`` goes to
-``watching`` with the number of games that would settle it.
+**Three kinds of block.** *Facts*: positions you got wrong and games you lost are
+worth going over whatever the statistics say, so those two blocks need no
+evidence level. *Findings*: a claim about how you play comes from
+``server/findings.py``, the same ranked list the verdict and the leak board
+read, and only a ``clear`` one earns extra time. A ``maybe`` goes to
+``watching`` with the number of games that would settle it. *The base*:
+openings, puzzles and endgames are in every plan, because nobody improves on
+repairs alone. Without a clear finding their block makes no claim; it says what
+happened in these games and gets the time that cost earns.
+
+**Sessions are short, and mixed.** Things to remember (openings, tactics, your
+own mistakes) are cut small and spread over the week; an endgame or a
+calculation needs a longer sitting. ``program`` names the exact drill for every
+session of every week, and the daily check-in hands them out one at a time.
 
 **Hours are a budget, not a wish list.** Blocks share the week in proportion to
 what they cost the player; what does not fit is dropped.
@@ -35,7 +43,7 @@ from urllib.parse import urlencode
 from server.findings import by_id, leaks, tactic_label
 from server.insights_pro import rating_difference
 
-PLAN_SCHEMA = "plan-2"
+PLAN_SCHEMA = "plan-3"
 
 DEFAULT_HOURS_PER_WEEK = 5.0
 DEFAULT_WEEKS = 4
@@ -50,6 +58,20 @@ MIN_GAMES = 6
 MIN_BLOCK_HOURS = 0.5
 #: Nothing gets more than this share of the week, unless there is little else.
 MAX_BLOCK_SHARE = 0.45
+#: In every plan, with or without a finding about it.
+BASE = ("openings", "tactics", "endgames")
+#: The least of the week each of them gets. PLACEHOLDER: enough to come back most
+#: days, and it leaves more than half the week for what the games ask for.
+BASE_SHARE = 0.15
+#: Games with an endgame in them before endgames join the base.
+MIN_ENDGAMES = 3
+
+#: The longest piece of one block in a session, in minutes. Memory work sticks
+#: when it is short and frequent. PLACEHOLDER, as is the session length.
+CHUNK_MINUTES = {"openings": 10, "tactics": 15, "mistakes": 15}
+DEFAULT_CHUNK_MINUTES = 30
+SESSION_HOURS = 0.75
+MIN_SESSIONS, MAX_SESSIONS = 2, 6
 
 # ── The effort model ─────────────────────────────────────────────────────────
 #
@@ -113,13 +135,13 @@ def _pace_ceiling(rating: float | None, weeks: int, total_hours: float) -> float
 #: ``phase:*`` is split by phase below.
 BLOCK_OF = {
     "phase:opening": "openings", "opening": "openings", "color": "openings",
-    "tactic": "tactics",
+    "tactic": "tactics", "tactics": "tactics",
     "phase:endgame": "endgames", "ending": "endgames", "conversion": "endgames",
-    "phase:middlegame": "middlegame", "centre": "middlegame", "window": "middlegame",
+    "quiet": "middlegame", "phase:middlegame": "middlegame", "centre": "middlegame", "window": "middlegame",
     "piece": "middlegame", "captures": "middlegame", "backward": "middlegame",
     "punish": "calculation", "critical": "calculation",
     "blunders": "blunders",
-    "clock": "clock", "time_allocation": "clock",
+    "clock": "clock", "rushed": "clock", "time_allocation": "clock",
     "tilt": "mental", "late_session": "mental", "daypart": "mental",
 }
 CHAPTERS = {
@@ -272,6 +294,14 @@ def target_value(metrics: dict[str, Any], key: str) -> float | None:
         return _num(found["value"]) if found else None
     if key == "blunders_per_100":
         return _num((headline.get("error_rates") or {}).get("blunders_per_100"))
+    if key.startswith("given:"):
+        # Points given away in one part of the game, or for one reason.
+        _, cut, part = key.split(":")
+        cuts = ((metrics.get("games_view") or {}).get("free_points") or {}).get("cuts") or []
+        parts = next((c["parts"] for c in cuts if c["id"] == cut), None)
+        if not parts:
+            return None
+        return next((_num(p.get("per_game")) for p in parts if p["id"] == part), 0.0)
     if key == "loss_per_game":
         return _num((headline.get("loss") or {}).get("total_per_game"))
     return None
@@ -392,6 +422,98 @@ def _losses_block(metrics: dict[str, Any], games: int) -> dict[str, Any] | None:
     )
 
 
+# ── The base: openings, puzzles and endgames in every plan ───────────────────
+
+_BASE_PART = {
+    "openings": ("phase", "opening", "in the opening"),
+    "tactics": ("moment", "tactic", "by missing tactics"),
+    "endgames": ("phase", "endgame", "in endgames"),
+}
+
+
+def _base_block(block_id: str, metrics: dict[str, Any]) -> dict[str, Any] | None:
+    cut, part, words = _BASE_PART[block_id]
+    key = f"given:{cut}:{part}"
+    cost = target_value(metrics, key)
+    facts = metrics.get("game_explorer") or []
+    view = metrics.get("games_view") or {}
+    evidence: dict[str, Any] = {"given_away": cost}
+    if block_id == "openings":
+        title = "Know your first moves"
+        gap = view.get("repertoire") or {}
+        if gap.get("games_reached"):
+            why = (
+                f"You left the moves you saved in {gap['games_left']} of {gap['games_reached']} "
+                "games. A few minutes every session keeps them in memory."
+            )
+            evidence |= {"left": gap["games_left"], "reached": gap["games_reached"]}
+        else:
+            why = (
+                "You have no saved moves that these games reached. Save one answer to every "
+                "common reply, then a few minutes every session keeps them in memory."
+            )
+    elif block_id == "tactics":
+        title = "Puzzles, a little every session"
+        tags = [t for t in (metrics.get("missed_tactics") or {}).get("tags") or [] if t.get("n")]
+        why = "Short and often is what makes patterns stick."
+        if tags:
+            why += (
+                f" In these games you missed {tactic_label(str(tags[0]['tag']))} most, so those "
+                "come first."
+            )
+            evidence["missed"] = tags[0]["n"]
+    else:
+        reached = [f for f in facts if f.get("endgame_type")]
+        if len(reached) < MIN_ENDGAMES:
+            return None
+        title = "Endgames against an opponent"
+        lost = sum(f.get("points") == 0.0 for f in reached)
+        why = (
+            f"{len(reached)} of your {len(facts)} games reached an endgame and you lost {lost} "
+            "of those."
+        )
+        evidence |= {"reached": len(reached), "lost": lost}
+    drills = _base_drills(block_id, metrics)
+    return _block(
+        block_id, title=title, why=why, impact=cost or 0.0, impact_low=0.0, drills=drills,
+        target=_metric_target(
+            metrics, key, f"points of winning chances given away a game {words}", 0.7
+        ) if cost else {
+            "key": key, "unit": "points", "better": "lower", "start": None, "goal": None,
+            "text": "Keep it up: you gave nothing away here in this report.",
+        },
+        evidence=evidence,
+    )
+
+
+def _base_drills(block_id: str, metrics: dict[str, Any]) -> list[dict[str, Any]]:
+    if block_id == "openings":
+        out = _opening_drills([], metrics)
+        if not ((metrics.get("games_view") or {}).get("repertoire") or {}).get("games_reached"):
+            # Nothing saved, so there is nothing to check the games against yet.
+            out = [_drill(
+                "trainer", "Build your repertoire",
+                "The gaps your opponents reach most often come first.",
+                minutes=15, route="/openings/build",
+            ), *[d for d in out if d["route"] != "/openings/games"]]
+        return out
+    if block_id == "tactics":
+        tags = [str(t["tag"]) for t in (metrics.get("missed_tactics") or {}).get("tags") or [] if t.get("n")]
+        return [_drill(
+            "trainer", "Mixed puzzles",
+            "Not knowing which tactic it is, or whether there is one, is the exercise.",
+            minutes=15, route="/puzzles",
+        )] + [
+            _drill(
+                "trainer", f"Puzzles on {tactic_label(tag)} only",
+                "Short and often beats long and rare for patterns.",
+                minutes=15, route=_link("/puzzles", theme=PUZZLE_THEMES[tag]),
+            )
+            for tag in tags[:2] if tag in PUZZLE_THEMES
+        ]
+    return _endgame_drills([], metrics)
+
+
 # ── Blocks from findings ─────────────────────────────────────────────────────
 
 
@@ -465,6 +587,13 @@ def _tactic_drills(found: list[dict[str, Any]], metrics: dict[str, Any]) -> list
     out = []
     items = (metrics.get("practice_flags") or {}).get("items") or []
     for finding in found[:3]:
+        if finding["id"] == "tactics":
+            out.append(_drill(
+                "trainer", "Mixed puzzles",
+                "Not knowing which tactic it is, or whether there is one, is the exercise.",
+                minutes=15, route="/puzzles",
+            ))
+            continue
         tag = finding["id"].split(":", 1)[1]
         theme = PUZZLE_THEMES.get(tag)
         if theme:
@@ -598,6 +727,14 @@ _DRILLS = {
 }
 
 
+def drills_for(
+    block_id: str, found: list[dict[str, Any]], metrics: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """What to do about these findings, all of one block."""
+
+    return _DRILLS[block_id](found, metrics)
+
+
 def _watching(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
@@ -641,13 +778,20 @@ def _allocate(blocks: list[dict[str, Any]], hours_per_week: float, weeks: int) -
     span = sum(weight.values())
     hours = {b["id"]: hours_per_week * weight[b["id"]] / span for b in kept}
 
+    floor = {
+        b["id"]: max(MIN_BLOCK_HOURS, hours_per_week * BASE_SHARE if b["id"] in BASE else 0.0)
+        for b in kept
+    }
+    if sum(floor.values()) > hours_per_week:
+        floor = dict.fromkeys(floor, MIN_BLOCK_HOURS)
+
     # Water-fill: clamp to [floor, cap], hand the slack back to whatever is
     # still between the two bounds. Converges in a couple of passes for the
     # handful of blocks a plan ever has.
     for _ in range(6):
-        clamped = {k: min(cap, max(MIN_BLOCK_HOURS, v)) for k, v in hours.items()}
+        clamped = {k: min(cap, max(floor[k], v)) for k, v in hours.items()}
         slack = hours_per_week - sum(clamped.values())
-        free = [k for k, v in clamped.items() if MIN_BLOCK_HOURS < v < cap]
+        free = [k for k, v in clamped.items() if floor[k] < v < cap]
         if abs(slack) < 0.01 or not free:
             hours = clamped
             break
@@ -727,22 +871,23 @@ def _projection(
 def _schedule(blocks: list[dict[str, Any]], hours_per_week: float) -> list[dict[str, Any]]:
     """Turn weekly hours into named sessions you could actually sit down to.
 
-    Work is cut into chunks of at most half an hour and dealt largest-first
-    across the sessions, so no session is one long grind and none is five
-    minutes.
+    Work is cut into chunks (``CHUNK_MINUTES``) and dealt largest-first across
+    the sessions, one block to a session where that is possible, so no session is
+    one long grind and memory work comes back on as many days as it can.
     """
 
     study = [b for b in blocks if b["kind"] == "study" and b["hours_per_week"] > 0]
     if not study:
         return []
-    count = max(2, min(5, int(round(hours_per_week / 1.25)) or 2))
+    count = max(MIN_SESSIONS, min(MAX_SESSIONS, round(hours_per_week / SESSION_HOURS)))
 
     chunks: list[dict[str, Any]] = []
     for b in study:
         left = _minutes(b["hours_per_week"])
+        size = CHUNK_MINUTES.get(b["id"], DEFAULT_CHUNK_MINUTES)
         while left > 0:
-            take = min(30, left)
-            if left - take < 10:
+            take = min(size, left)
+            if left - take < size / 2:
                 take = left
             chunks.append({"block": b["id"], "title": b["title"], "minutes": take})
             left -= take
@@ -752,7 +897,9 @@ def _schedule(blocks: list[dict[str, Any]], hours_per_week: float) -> list[dict[
         {"label": f"Session {i + 1}", "minutes": 0, "items": []} for i in range(count)
     ]
     for chunk in chunks:
-        target = min(sessions, key=lambda s: s["minutes"])
+        target = min(sessions, key=lambda s: (
+            any(i["block"] == chunk["block"] for i in s["items"]), s["minutes"],
+        ))
         # Two chunks of one block landing in the same session are one sitting,
         # not two — listing the same title twice reads as a scheduling bug.
         same = next((i for i in target["items"] if i["block"] == chunk["block"]), None)
@@ -761,7 +908,41 @@ def _schedule(blocks: list[dict[str, Any]], hours_per_week: float) -> list[dict[
         else:
             target["items"].append(dict(chunk))
         target["minutes"] += chunk["minutes"]
+    for session in sessions:
+        session["items"].sort(key=lambda i: _ORDER.index(i["block"]))
     return [s for s in sessions if s["items"]]
+
+
+#: Within a session: recall first, while fresh; your own games last.
+_ORDER = ("openings", "tactics", "calculation", "endgames", "middlegame", "mistakes", "losses")
+
+
+def program(plan: dict[str, Any]) -> list[list[list[int]]]:
+    """``[week][session][item]`` -> which of that block's drills it is.
+
+    Drills take turns from session to session, so week three is not week one
+    again. A block's trainer drills come first; its games only when it has
+    nothing else, because a game is looked at once.
+    """
+
+    pools = {}
+    for block in plan.get("blocks") or []:
+        drills = block.get("drills") or []
+        kinds = "trainer" if any(d["kind"] == "trainer" for d in drills) else "review"
+        pools[block["id"]] = [i for i, d in enumerate(drills) if d["kind"] == kinds]
+    turn: dict[str, int] = defaultdict(int)
+    weeks = []
+    for _ in range(int(plan.get("weeks") or 0)):
+        sessions = []
+        for session in plan.get("schedule") or []:
+            row = []
+            for item in session["items"]:
+                pool = pools.get(item["block"]) or [0]
+                row.append(pool[turn[item["block"]] % len(pool)])
+                turn[item["block"]] += 1
+            sessions.append(row)
+        weeks.append(sessions)
+    return weeks
 
 
 # ── Public API───────────────────────────────────────────────────────────────
@@ -805,6 +986,7 @@ def build_study_plan(
         "habits": [],
         "watching": [],
         "schedule": [],
+        "program": [],
         "arc": [],
         "projection": None,
         "games": games,
@@ -828,13 +1010,7 @@ def build_study_plan(
             grouped[block_id].append(finding)
     blocks = [b for b in (_mistakes_block(metrics, games), _losses_block(metrics, games)) if b]
     blocks += [_finding_block(k, found, metrics) for k, found in grouped.items()]
-    if not blocks:
-        base["reason"] = (
-            "Nothing in this window is costing you enough to build a plan around. "
-            "Play more games and run it again."
-        )
-        return base
-
+    blocks += [b for k in BASE if k not in grouped and (b := _base_block(k, metrics))]
     blocks = _allocate(blocks, hours_per_week, weeks)
     blocks.sort(key=lambda b: (b["kind"] != "study", -b["impact"]))
     projection = _projection(blocks, pro.get("headline") or {}, weeks)
@@ -852,6 +1028,7 @@ def build_study_plan(
         "projection": projection,
         "total_hours": round(sum(b["hours_per_week"] for b in study) * weeks, 2),
     })
+    base["program"] = program(base)
     return base
 
 

@@ -463,26 +463,27 @@ button.sp-drill:hover { border-color: rgba(232, 165, 61, 0.4); background: #2226
 
 .sp-session-head {
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
+  gap: 0.55rem;
+  align-items: center;
   margin-bottom: 0.5rem;
 }
 
-.sp-session-head b { font-size: 0.85rem; }
+.sp-session-head b { font-size: 0.95rem; }
 
 .sp-session-head span {
+  margin-left: auto;
   font-size: 0.75rem;
   color: var(--sp-amber-hi);
   font-variant-numeric: tabular-nums;
 }
 
-.sp-session ul { list-style: none; display: grid; gap: 0.2rem; }
+.sp-session ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.2rem; }
 
 .sp-session li {
   display: flex;
   justify-content: space-between;
   gap: 0.7rem;
-  font-size: 0.79rem;
+  font-size: 0.88rem;
   color: var(--sp-dim);
 }
 
@@ -491,6 +492,13 @@ button.sp-drill:hover { border-color: rgba(232, 165, 61, 0.4); background: #2226
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
+
+#studyplan .sp-session .sp-item { background: none; border: 0; padding: 4px 0; font: inherit; text-align: left; color: inherit; min-width: 0; }
+#studyplan .sp-session button.sp-item { cursor: pointer; color: var(--sp-fg, #eef1f3); }
+#studyplan .sp-session button.sp-item:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sp-session .sp-item i { font-style: normal; color: var(--sp-mute); margin-right: 0.35rem; }
+.sp-session li { align-items: baseline; }
+.sp-wrap > .sp-card .sp-sessions { grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); }
 
 .sp-weeks { display: grid; gap: 0.5rem; }
 

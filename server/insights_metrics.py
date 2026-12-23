@@ -21,6 +21,7 @@ from server import insights_games, when
 from server.findings import tactic_label
 from server.game_identity import game_url
 from server.reviews import ensure_graded
+from server.insights_answers import build_answers
 from server.insights_narrative import build_narrative, ensure_narrative
 from server.study_plan import build_study_plan, ensure_study_plan
 from server.insights_trend import compute_run_trend, record
@@ -33,7 +34,7 @@ from server.insights_pro import (
 
 #: Raise this whenever a stored report would come out differently. A run made by
 #: an older version is measured again, from its stored reviews, when it is opened.
-METRICS_VERSION = 3
+METRICS_VERSION = 4
 
 PRACTICE_DELTA_W = MISTAKE_MIN
 PRACTICE_FINDABILITY_MIN = 60
@@ -106,6 +107,7 @@ def compute_tier1_metrics(
         "ai_coach_takeaways": [],
         "narrative": {},
         "study_plan": {},
+        "answers": None,
         "pro": {
             "headline": {},
             "move_quality": {},
@@ -227,6 +229,10 @@ def compute_tier1_metrics(
             "missed_chances": insights_games.missed_chances(games),
             "pieces": insights_games.piece_habits(games),
             "repeats": insights_games.repeats(games),
+            "recurring": insights_games.recurring(games),
+            "free_points": insights_games.free_points(
+                games, pro["headline"]["elo_left_on_board"]
+            ),
             "repertoire": insights_games.repertoire_gap(
                 connection, owner["id"] if owner else None, games
             ),
@@ -238,6 +244,7 @@ def compute_tier1_metrics(
     # and stored at the default budget. The dedicated endpoint rebuilds it for
     # any other hours/weeks the player picks — same function, no re-analysis.
     payload["study_plan"] = build_study_plan(payload)
+    payload["answers"] = build_answers(payload)
     return payload
 
 

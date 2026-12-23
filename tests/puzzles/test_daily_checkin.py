@@ -117,7 +117,7 @@ def test_today_creates_five_pending_phases_in_running_order(tmp_path: Path) -> N
 
     body = client.get(f"/api/daily/today?day={DAY}").json()
 
-    assert [p["key"] for p in body["phases"]] == list(daily.PHASE_KEYS)
+    assert [p["key"] for p in body["phases"]] == list(daily.USUAL_KEYS)
     assert {p["status"] for p in body["phases"]} == {"pending"}
     assert body["phases_done"] == 0
     assert body["complete"] is False
@@ -346,7 +346,7 @@ def test_the_player_chooses_phases_and_length(tmp_path: Path) -> None:
     assert [(p["key"], p["target_seconds"]) for p in body["phases"]] == [
         ("puzzles", 300), ("review", 300),
     ]
-    assert body["phases_total"] == 2 and body["minutes"] == 10 and len(body["all_phases"]) == 5
+    assert body["phases_total"] == 2 and body["minutes"] == 10 and len(body["all_phases"]) == 7
     for key in ("puzzles", "review"):
         body = client.post(
             f"/api/daily/phase/{key}/finish", json={"day": DAY, "seconds": 60}

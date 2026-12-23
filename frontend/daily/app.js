@@ -1,6 +1,6 @@
-// Daily check-in — five timed phases, and a monthly calendar.
+// Daily check-in — timed phases, and a monthly calendar.
 //
-// The tab is a **conductor**. Four of its five phases hand off to modes that
+// The tab is a **conductor**. All but one of its phases hand off to modes that
 // already exist (`/puzzles`, `/training/endgame`, `/training/mistakes`,
 // `/game-review`), so the only thing that has to survive leaving this tab is
 // the clock — which is why the HUD is appended to <body> rather than living
@@ -203,10 +203,6 @@
   async function goToPhase(key) {
     const phase = phaseByKey(key);
     if (!phase) return;
-    if (key === "openings") {
-      navigate("/openings/practice");
-      return;
-    }
     if (key === "review" && phase.payload && phase.payload.game_id) {
       void window.ChessMax.openReview(phase.payload.game_id, phase.payload.ply || 1);
       return;
@@ -344,6 +340,7 @@
       ? "You can miss one day a week without losing the streak. This week’s is unused."
       : "This week’s free day is used. The next one comes on Monday.";
     renderPlan();
+    renderSource();
 
     const primary = $("dyPrimary");
     if (s.complete) {
@@ -411,6 +408,7 @@
   function phaseNote(phase) {
     if (phase.key !== "review" || !phase.payload) return "";
     const p = phase.payload;
+    if (p.label) return ""; // the study plan already names it
     const white = escapeHtml(p.white_name || "White");
     const black = escapeHtml(p.black_name || "Black");
     const at = p.ply ? ` · opens at ${escapeHtml(p.san || "the miss")}` : "";
@@ -435,8 +433,39 @@
       <input type="checkbox" name="phase" value="${p.key}"${chosen.has(p.key) ? " checked" : ""} />
       ${escapeHtml(p.title)}</label>`).join("");
     for (const radio of $("dyPlan").querySelectorAll("[name=minutes]")) {
-      radio.checked = Number(radio.value) === s.minutes;
+      radio.checked = Number(radio.value) === s.length;
     }
+  }
+
+  /** Where today comes from: the study plan, or the player's own choice. */
+  function renderSource() {
+    const s = state.session;
+    const swap = (study, text) => `<button type="button" data-study="${study}">${text}</button>`;
+    const begun = s.seconds_total > 0 || s.phases.some((p) => p.status !== "pending");
+    let html;
+    if (s.study) {
+      html = `Session ${s.study.session} of ${s.study.sessions} in week ${s.study.week} of ${s.study.weeks} of your
+        <a href="/insights">study plan</a>. Finish it and it is ticked off there. ${begun ? "" : swap(false, "Choose my own phases")}`;
+    } else if (!s.has_study_plan) {
+      html = 'Follow a <a href="/insights">study plan</a> and each day here is its next session, with the drills your own games call for.';
+    } else if (!s.from_study_plan) {
+      html = `These are your own phases. ${swap(true, "Take the days from my study plan")}`;
+    } else {
+      html = begun ? "Your study plan takes over from tomorrow." : "This week’s study plan sessions are all done, so this is your usual check-in.";
+    }
+    $("dySource").innerHTML = html;
+  }
+
+  async function onSource(event) {
+    const link = event.target.closest("a");
+    if (link) { event.preventDefault(); navigate(link.getAttribute("href")); return; }
+    const button = event.target.closest("[data-study]");
+    if (!button) return;
+    try {
+      applySession(await api("/api/daily/source", {
+        method: "PUT", body: { day: state.day, study: button.dataset.study === "true" },
+      }));
+    } catch (error) { $("dyHeroNote").textContent = error.message; }
   }
 
   async function onPlanChange() {
@@ -606,6 +635,7 @@
     );
 
     $("dyPlan").addEventListener("change", () => void onPlanChange());
+    $("dySource").addEventListener("click", (e) => void onSource(e));
     setInterval(tick, 1000);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") void flush();

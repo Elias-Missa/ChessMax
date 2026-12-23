@@ -21,7 +21,8 @@ const daily = async () => {
   const done = day.phases.map((p) => (
     `<li class="${p.status === "done" ? "is-done" : ""}">${escapeHtml(p.title)}</li>`)).join("");
   const minutes = Math.round(day.target_total / 60);
-  return `<h2>Daily check-in</h2>
+  return `<h2>${day.study ? "Today’s study session" : "Daily check-in"}</h2>
+    ${day.study ? `<p class="td-note">Session ${day.study.session} of ${day.study.sessions}, week ${day.study.week} of your plan</p>` : ""}
     <p>${day.complete ? "Done for today. Come back tomorrow."
     : `${day.phases_done} of ${day.phases_total} parts done, about ${minutes} minutes in all.`}</p>
     <ol class="td-phases">${done}</ol>

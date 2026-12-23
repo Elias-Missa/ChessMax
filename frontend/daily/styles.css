@@ -200,6 +200,15 @@
 #daily-root .dy-plan label { align-items: center; display: flex; gap: 0.4rem; min-height: 32px; }
 #daily-root .dy-plan p { color: var(--dy-dim); font-size: 0.875rem; margin: 0.75rem 0 0; }
 
+#daily-root .dy-source { color: var(--dy-dim); margin: 1.25rem 0 0; line-height: 1.5; }
+#daily-root .dy-source button {
+  background: none; border: 0; color: inherit; cursor: pointer; font: inherit; padding: 6px 0;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+#daily-root .dy-source button:hover { color: #fff; }
+#daily-root .dy-source a { color: #57e83f; }
+#daily-root .dy-source + .dy-phases { margin-top: 0.9rem; }
+
 /* ── Phase list ───────────────────────────────────────────────────────── */
 
 #daily-root .dy-phases {

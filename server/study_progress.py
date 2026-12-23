@@ -12,7 +12,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
-from server.study_plan import target_value
+from server.study_plan import program, target_value
 
 #: Where the answers for each block end up: table, time column, extra condition.
 _PRACTICE = "card_id IN (SELECT id FROM practice_cards WHERE kind = '{}')"
@@ -85,6 +85,52 @@ def set_session(
             )
 
 
+def week_of(row: sqlite3.Row) -> int:
+    """The week of the plan it is now, from 1. Past the last one when it is over."""
+
+    begun = datetime.strptime(row["started_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - begun).days // 7 + 1
+
+
+def next_session(connection: sqlite3.Connection, user_id: int) -> dict[str, Any] | None:
+    """The first session of this week that is not done, with its exact drills.
+
+    ``None`` without a plan, when the week is finished, or when the plan is over.
+    """
+
+    row = active(connection, user_id)
+    if row is None:
+        return None
+    plan, week = json.loads(row["plan"]), week_of(row)
+    schedule = plan.get("schedule") or []
+    if week > int(row["weeks"]) or not schedule:
+        return None
+    done = {
+        int(r[0]) for r in connection.execute(
+            "SELECT session FROM study_sessions WHERE plan_id = ? AND week = ?", (row["id"], week)
+        )
+    }
+    number = next((n for n in range(1, len(schedule) + 1) if n not in done), None)
+    if number is None:
+        return None
+    blocks = {b["id"]: b for b in plan["blocks"]}
+    picks = (plan.get("program") or program(plan))[week - 1][number - 1]
+    return {
+        "plan_id": int(row["id"]), "week": week, "weeks": int(row["weeks"]),
+        "session": number, "sessions": len(schedule),
+        "items": [
+            {
+                "block": item["block"], "title": item["title"], "minutes": item["minutes"],
+                **{
+                    k: blocks[item["block"]]["drills"][pick].get(k)
+                    for k in ("label", "detail", "route", "game_id", "ply")
+                },
+            }
+            for item, pick in zip(schedule[number - 1]["items"], picks, strict=True)
+        ],
+    }
+
+
 def drill_count(connection: sqlite3.Connection, user_id: int, block: str, since: str) -> int | None:
     """Answers given since the plan began, or ``None`` where nothing counts them."""
 
@@ -147,11 +193,12 @@ def progress(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]
         )
     ]
     report = _later_report(connection, row)
-    begun = datetime.strptime(row["started_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
-    days = (datetime.now(timezone.utc) - begun).days
+    week = week_of(row)
+    if not plan.get("program"):  # saved before drills were named per session
+        plan["program"] = program(plan)
     return {
         "id": row["id"], "run_id": row["run_id"], "started_at": row["started_at"],
-        "week": min(int(row["weeks"]), days // 7 + 1), "over": days >= 7 * int(row["weeks"]),
+        "week": min(int(row["weeks"]), week), "over": week > int(row["weeks"]),
         "sessions_done": done, "sessions_total": len(plan.get("schedule") or []) * int(row["weeks"]),
         "blocks": [
             {
@@ -170,4 +217,4 @@ def progress(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]
     }
 
 
-__all__ = ["active", "drill_count", "progress", "set_session", "start", "stop"]
+__all__ = ["active", "drill_count", "next_session", "progress", "set_session", "start", "stop"]

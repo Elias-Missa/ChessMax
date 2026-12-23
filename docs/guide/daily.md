@@ -2,21 +2,28 @@
 
 ## Check-in (`server/daily.py`, `frontend/daily/`)
 
-Tab `/daily`. Up to five timed phases in a fixed order —
-**opening repertoire → puzzles → Endgame Arena → puzzles from your games → one
-loss, reviewed** — plus a monthly calendar and a streak.
+Tab `/daily`. Timed phases in a fixed order — **opening repertoire → puzzles →
+forced lines → Endgame Arena → hold a level position → puzzles from your games →
+one loss, reviewed** — plus a monthly calendar and a streak. Forced lines and
+holding a level position are not in the usual day (`Phase.usual`).
 
-**It is a conductor, not a sixth trainer.** Four of the five phases hand off to
-modes that already exist (`/puzzles`, `/training/endgame`, `/training/mistakes`,
-`/game-review`); `server/daily.py` owns only what those modes cannot answer —
+**It is a conductor, not another trainer.** The phases hand off to modes that
+already exist; `server/daily.py` owns only what those modes cannot answer —
 which phase you are on, how long you have been in it, and whether today counts.
-Each `Phase` carries the route it hands off to, so adding a sixth is one entry
-in `PHASES` and a row that `_ensure_phase_rows` backfills onto days that already
-exist.
+Each `Phase` carries the route it hands off to and the study-plan block it is
+the daily form of, so adding one is one entry in `PHASES` and a row that
+`_ensure_phase_rows` backfills onto days that already exist.
 
-**The player picks the phases and the length** (10, 25 or 45 minutes;
-`PUT /api/daily/plan`). The plan is copied onto the day when it starts, so a
-later change never rewrites the past.
+**Following a study plan, a day is that plan's next session**
+(`study_progress.next_session` → `daily.set_study`): its phases, minutes and
+exact drills, stored on `daily_sessions.study`. Finishing the day ticks the
+session off in the plan, and undoing a phase takes the tick back. When this
+week's sessions are done the day is the usual one again. `PUT /api/daily/source`
+switches between the plan and the player's own choice.
+
+**Otherwise the player picks the phases and the length** (10, 25 or 45 minutes;
+`PUT /api/daily/plan`). Either way the choice is copied onto the day. A day may
+still change until something is done in it (`daily.untouched`), and never after.
 
 **The target is not a cap.** Nothing stops at it and nothing past it is
 discarded. A phase ends when the player says so, but not before `MIN_SECONDS`

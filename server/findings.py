@@ -24,7 +24,8 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from statistics import fmean
+from functools import cached_property
+from statistics import fmean, median
 from typing import Any
 
 from core.grading import MISTAKE_MIN, is_blunder
@@ -82,6 +83,7 @@ class Move:
     best_uci: str | None
     best_san: str | None
     fen: str | None
+    findability: int | None = None
 
     @property
     def number(self) -> int:
@@ -93,6 +95,27 @@ class Game:
     fact: dict[str, Any]
     moves: list[Move]
     low_clock: float
+
+    @cached_property
+    def usual_seconds(self) -> dict[bool, float | None]:
+        """Median thinking time a move, for the player (``True``) and the opponent.
+
+        ``None`` under ten timed moves. Pace is judged against the same game, so
+        bullet and rapid can be mixed.
+        """
+
+        out: dict[bool, float | None] = {}
+        for mine in (True, False):
+            times = [m.spent for m in self.moves if m.mine == mine and m.spent is not None and not m.book]
+            out[mine] = max(0.5, median(times)) if len(times) >= 10 else None
+        return out
+
+
+def is_rushed(game: Game, move: Move) -> bool:
+    """Played in under half the usual time for that side in that game."""
+
+    usual = game.usual_seconds[move.mine]
+    return usual is not None and move.spent is not None and move.spent < usual / 2
 
 
 def read_moves(rows: Sequence[Any], user_color: str) -> list[Move]:
@@ -120,6 +143,7 @@ def read_moves(rows: Sequence[Any], user_color: str) -> list[Move]:
             spent=None if row["time_spent"] is None else float(row["time_spent"]),
             book=bool(row["is_book"]), tags=tuple(map(str, tags)) if isinstance(tags, list) else (),
             best_uci=best.get("uci"), best_san=best.get("san"), fen=detail.get("fen_before"),
+            findability=None if row["findability"] is None else int(row["findability"]),
         ))
     return out
 
@@ -182,6 +206,13 @@ def move_checks(games: Sequence[Game]) -> list[MoveCheck]:
             "in sharp positions", "forced", "critical",
         ),
         MoveCheck(
+            "quiet",
+            lambda g, i: g.moves[i].volatility is not None
+            and g.moves[i].volatility <= QUIET_VOLATILITY,
+            "You lose ground in quiet positions", "Solid when nothing is happening",
+            "in quiet positions", "evalhold", "critical",
+        ),
+        MoveCheck(
             "punish", _after_mistake,
             "Opponents' mistakes go unpunished", "You punish mistakes",
             "right after an opponent's mistake", "mistakes", "critical",
@@ -191,6 +222,16 @@ def move_checks(games: Sequence[Game]) -> list[MoveCheck]:
             lambda g, i: g.moves[i].clock is not None and g.moves[i].clock < g.low_clock,
             "Time trouble costs you points", "Good in time trouble",
             "with under a tenth of your starting time left", "forced", "time", rate=False,
+        ),
+        MoveCheck(
+            "rushed", lambda g, i: is_rushed(g, g.moves[i]),
+            "Moving too fast costs you points", "Your quick moves are good ones",
+            "on moves played in under half your usual time", "mistakes", "time", rate=False,
+        ),
+        MoveCheck(
+            "tactics", lambda g, i: bool(g.moves[i].tags),
+            "Missed tactics cost you more than they should", "You see tactics well",
+            "on missed tactics", "puzzles", "critical", rate=False,
         ),
         MoveCheck(
             "blunders", lambda g, i: is_blunder(g.moves[i].loss),
@@ -654,6 +695,6 @@ def by_id(findings: Sequence[dict[str, Any]], finding_id: str) -> dict[str, Any]
 
 __all__ = [
     "CRITICAL_VOLATILITY", "Game", "Move", "QUIET_VOLATILITY", "WINNING_WIN_PROB",
-    "build_findings", "by_id", "daypart", "is_backward", "leaks", "moved_piece", "read_moves", "residual", "strengths",
+    "build_findings", "by_id", "daypart", "is_backward", "is_rushed", "leaks", "moved_piece", "read_moves", "residual", "strengths",
     "tactic_label",
 ]

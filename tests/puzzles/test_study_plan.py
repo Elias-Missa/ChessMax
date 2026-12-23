@@ -513,3 +513,93 @@ def test_a_saved_plan_counts_sessions_drills_and_the_next_report(tmp_path) -> No
 
     assert client.delete("/api/study-plan").json() == {"active": None}
     assert client.get("/api/study-plan").json() == {"active": None}
+
+
+# ── One programme: the base, the sessions, and the daily check-in ────────────
+
+
+def test_openings_puzzles_and_endgames_are_in_every_plan(metrics: dict) -> None:
+    stored = json.loads(json.dumps(metrics))
+    stored["pro"]["findings"] = []
+    plan = build_study_plan(stored, hours_per_week=5)
+    hours = {b["id"]: b["hours_per_week"] for b in plan["blocks"]}
+    assert set(hours) == {"mistakes", "losses", "openings", "tactics", "endgames"}
+    assert min(hours[k] for k in ("openings", "tactics", "endgames")) >= 0.75
+    # Without a finding a block makes no claim, so it carries none.
+    assert not any("findings" in b["evidence"] for b in plan["blocks"])
+
+
+def test_the_program_names_a_real_drill_for_every_part_of_every_session(metrics: dict) -> None:
+    plan = build_study_plan(metrics, hours_per_week=8, weeks=3)
+    blocks = {b["id"]: b for b in plan["blocks"]}
+    assert len(plan["program"]) == 3
+    given: dict[str, set[int]] = {}
+    for week in plan["program"]:
+        for session, picks in zip(plan["schedule"], week, strict=True):
+            for item, pick in zip(session["items"], picks, strict=True):
+                drill = blocks[item["block"]]["drills"][pick]
+                assert drill["route"] or drill["game_id"], item
+                given.setdefault(item["block"], set()).add(pick)
+    assert len(given["losses"]) > 1  # another loss each time, not the same one
+
+
+def test_memory_work_is_spread_over_the_week(metrics: dict) -> None:
+    plan = build_study_plan(metrics, hours_per_week=5)
+    days = sum(any(i["block"] == "openings" for i in s["items"]) for s in plan["schedule"])
+    assert days >= 4
+
+
+def test_the_daily_check_in_is_the_next_session_and_ticks_it_off(tmp_path) -> None:
+    client, path = _client(tmp_path)
+    run_id = _stored_run(path)
+    usual = client.get("/api/daily/today").json()
+    assert usual["study"] is None and usual["has_study_plan"] is False
+
+    plan = client.post("/api/study-plan", json={"run_id": run_id}).json()["active"]["plan"]
+    first = plan["schedule"][0]
+    today = client.get("/api/daily/today").json()
+    assert (today["study"]["week"], today["study"]["session"]) == (1, 1)
+    assert today["target_total"] == first["minutes"] * 60
+    assert len(today["phases"]) == len(first["items"])
+
+    for phase in today["phases"]:
+        client.post(f"/api/daily/phase/{phase['key']}/start", json={})
+        done = client.post(f"/api/daily/phase/{phase['key']}/finish", json={"seconds": 90})
+    assert done.json()["complete"] is True
+    ticked = client.get("/api/study-plan").json()["active"]["sessions_done"]
+    assert [(t["week"], t["session"]) for t in ticked] == [(1, 1)]
+
+    # Undoing the day undoes the tick; the finished day itself never changes.
+    client.post(f"/api/daily/phase/{today['phases'][0]['key']}/reopen", json={})
+    assert client.get("/api/study-plan").json()["active"]["sessions_done"] == []
+    assert client.get("/api/daily/today").json()["study"]["session"] == 1
+
+
+def test_a_day_that_has_not_begun_follows_the_choice_of_source(tmp_path) -> None:
+    client, path = _client(tmp_path)
+    client.post("/api/study-plan", json={"run_id": _stored_run(path)})
+    assert client.get("/api/daily/today").json()["study"]
+    own = client.put("/api/daily/plan", json={"phases": ["puzzles"], "minutes": 10}).json()
+    assert own["study"] is None and [p["key"] for p in own["phases"]] == ["puzzles"]
+    assert own["from_study_plan"] is False
+    back = client.put("/api/daily/source", json={"study": True}).json()
+    assert back["study"]["session"] == 1
+
+    client.delete("/api/study-plan")
+    left = client.get("/api/daily/today").json()
+    assert left["study"] is None and [p["key"] for p in left["phases"]] == ["puzzles"]
+
+
+def test_a_loss_in_the_plan_opens_that_game(tmp_path) -> None:
+    client, path = _client(tmp_path)
+    started = client.post("/api/study-plan", json={"run_id": _stored_run(path)}).json()["active"]
+    with_loss = next(
+        i for i, s in enumerate(started["plan"]["schedule"])
+        if any(item["block"] == "losses" for item in s["items"])
+    )
+    for session in range(1, with_loss + 1):
+        client.post("/api/study-plan/session", json={"week": 1, "session": session})
+    assert client.get("/api/daily/today").json()["study"]["session"] == with_loss + 1
+    body = client.post("/api/daily/phase/review/start", json={}).json()
+    review = next(p for p in body["phases"] if p["key"] == "review")
+    assert review["payload"]["game_id"] and review["payload"]["ply"]

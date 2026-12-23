@@ -266,7 +266,7 @@
     const study = plan.blocks || [];
     const habits = plan.habits || [];
     return `<div class="sp-wrap">
-      ${showActive ? progressHtml() : heroHtml()}
+      ${showActive ? progressHtml() + scheduleHtml() : heroHtml()}
       <section>
         <div class="sp-head"><h2>What to work on</h2>
           <span>${study.length} block${study.length === 1 ? "" : "s"} ·
@@ -279,7 +279,7 @@
         <div class="sp-blocks">${habits.map((b) => blockHtml(b)).join("")}</div>
       </section>` : ""}
       ${showActive ? "" : watchingHtml()}
-      <div class="sp-cols">${scheduleHtml()}${arcHtml()}</div>
+      ${showActive ? arcHtml() : `<div class="sp-cols">${scheduleHtml()}${arcHtml()}</div>`}
     </div>`;
   }
 
@@ -302,11 +302,11 @@
       <div>
         <p class="eyebrow">${plan.weeks} weeks · ${hrs(plan.hours_per_week)} a week</p>
         <h1>${gain ? `Worth <b class="sp-worth">${gain}</b> rating points` : "Here is what to work on"}</h1>
-        <p>Every block comes from your own games. ${escapeHtml(p.note || "")}</p>
+        <p>Built from your own games. ${escapeHtml(p.note || "")}</p>
         <div class="sp-meta">${chips}</div>
       </div>
       <div class="sp-start">
-        <p>Follow it and you can tick off each session. Your next report shows whether you reached the targets.</p>
+        <p>Follow it and Daily gives you one session a day, with these exact drills. Your next report shows whether you reached the targets.</p>
         <button type="button" class="sp-follow" data-sp="follow" data-focus="follow">Follow this plan</button>
         ${active ? `<button type="button" class="sp-link" data-sp="mine">Back to the plan you are following</button>` : ""}
       </div>
@@ -329,9 +329,10 @@
         <p class="eyebrow">Started ${escapeHtml(since)}</p>
         <h1>${active.over ? "The weeks are up" : `Week ${active.week} of ${active.plan.weeks}`}</h1>
         <div class="sp-progress" role="img" aria-label="${done} of ${total} sessions done"><i style="width:${share}%"></i></div>
-        <p>${done} of ${total} sessions done.${active.over ? " Make a new report to see what changed, then start the next plan from it." : ""}</p>
+        <p>${done} of ${total} sessions done. Each day in Daily is the next one.${active.over ? " Make a new report to see what changed, then start the next plan from it." : ""}</p>
       </div>
       <div class="sp-start">
+        ${active.over ? "" : `<button type="button" class="sp-follow" data-sp="today">Do today's session</button>`}
         <p>${active.compared_with
           ? "The targets below are checked against your newest report."
           : "Make a new report with the same settings in a week or two, and the targets below are checked against it."}</p>
@@ -414,6 +415,10 @@
         + ev("Blunders per 100 moves", one(e.blunders_per_100));
     } else if (b.id === "losses") {
       out = (e.by_phase || []).map((p) => ev(`Began in the ${p.phase}`, `${p.n} of ${e.found}`)).join("");
+    } else if (!e.findings) {
+      out = ev("Given away a game", one(e.given_away))
+        + ev("Left your moves", e.reached && isNum(e.left) ? `${e.left} of ${e.reached} games` : null)
+        + ev("Lost", isNum(e.lost) ? `${e.lost} of ${e.reached}` : null);
     } else {
       // Yours next to what the rest of your play predicts, always as a pair.
       out = (e.findings || []).map((f) =>
@@ -442,20 +447,26 @@
     </${el}>`;
   }
 
-  function titleFor(blockId) {
-    const plan = shown();
-    const all = (plan.blocks || []).concat(plan.habits || []);
-    const found = all.find((b) => b.id === blockId);
-    return found ? found.title : blockId;
+  /** One line of a session: the exact drill, and a way to start it. */
+  function itemHtml(item, pick) {
+    const block = shown().blocks.find((b) => b.id === item.block) || {};
+    const d = (block.drills || [])[pick];
+    const text = `<i>${escapeHtml(block.chapter || "")}</i> ${escapeHtml(d ? d.label : item.title)}`;
+    if (!d || !(d.route || d.game_id)) return `<li><span class="sp-item">${text}</span><span>${mins(item.minutes)}</span></li>`;
+    return `<li><button type="button" class="sp-item" data-drill="${escapeHtml(d.kind)}"${d.route ? ` data-route="${escapeHtml(d.route)}"` : ""}${
+      d.game_id ? ` data-game="${escapeHtml(d.game_id)}" data-ply="${d.ply}"` : ""}>${text}</button><span>${mins(item.minutes)}</span></li>`;
   }
 
   function scheduleHtml() {
     const sessions = shown().schedule || [];
     if (!sessions.length) return "";
     const done = new Set(showActive ? active.sessions_done.filter((s) => s.week === week).map((s) => s.session) : []);
-    const picker = showActive ? `<label class="sp-week-pick">Week
-      <select data-focus="week">${Array.from({ length: active.plan.weeks }, (_, i) =>
-        `<option value="${i + 1}"${i + 1 === week ? " selected" : ""}>${i + 1}</option>`).join("")}</select></label>` : "";
+    const { weeks, program = [] } = shown();
+    if (week > weeks) week = weeks;
+    const picker = `<label class="sp-week-pick">Week
+      <select data-focus="week">${Array.from({ length: weeks }, (_, i) =>
+        `<option value="${i + 1}"${i + 1 === week ? " selected" : ""}>${i + 1}</option>`).join("")}</select></label>`;
+    const picks = program[week - 1] || [];
     return `<section class="sp-card">
       <div class="sp-head"><h2>${showActive ? "Your sessions" : "A week of it"}</h2>
         <span>${sessions.length} sessions · ${hrs(shown().hours_per_week)}</span>${picker}</div>
@@ -465,8 +476,7 @@
           ${showActive
             ? `<label class="sp-session-head"><input type="checkbox" data-tick="${i + 1}" data-focus="tick-${i + 1}"${done.has(i + 1) ? " checked" : ""}>${head}</label>`
             : `<div class="sp-session-head">${head}</div>`}
-          <ul>${(s.items || []).map((x) =>
-            `<li>${escapeHtml(titleFor(x.block))}<span>${mins(x.minutes)}</span></li>`).join("")}</ul>
+          <ul>${(s.items || []).map((x, j) => itemHtml(x, (picks[i] || [])[j])).join("")}</ul>
         </div>`;
       }).join("")}</div>
     </section>`;
@@ -496,6 +506,7 @@
     overlay.querySelectorAll("[data-sp]").forEach((btn) => {
       btn.onclick = {
         close: () => close(), print: () => window.print(), follow, stop: stopFollowing,
+        today: () => { close({ silent: true }); window.__shellNavigate("/daily"); },
         mine: () => { showActive = true; render(); }, report: () => { showActive = false; render(); },
       }[btn.dataset.sp];
     });

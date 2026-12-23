@@ -1,6 +1,6 @@
-"""Daily check-in: five timed phases, one session per day, one calendar.
+"""Daily check-in: timed phases, one session per day, one calendar.
 
-The check-in is a **conductor, not a sixth trainer**. Four of its five phases
+The check-in is a **conductor, not another trainer**. All but one of its phases
 are modes that already exist and already own their state; this module owns only
 the questions those modes cannot answer — which phase you are on today, how long
 you have spent in it, and whether today counts. Each phase carries the route it
@@ -12,8 +12,10 @@ Two rules shape everything here:
   nothing stops at it and nothing is discarded past it. A phase ends when the
   player says it ends, but only counts after ``MIN_SECONDS``: a streak of days
   ticked off unopened would say nothing.
-* **The player picks the phases and the length.** The plan is copied onto the
-  day when it starts, so changing it later never rewrites the past.
+* **The player picks the phases and the length**, or lets the study plan do it.
+  Following a plan, a day is that plan's next session: its phases, its minutes
+  and its exact drills, and finishing the day ticks the session off. Either way
+  the choice is copied onto the day, so changing it later never rewrites the past.
 * **The day is the player's day, not the server's.** The client sends its local
   date because only it knows the timezone. The value is clamped to ±1 day of
   UTC so a wrong clock cannot mint a week of streak, which is the only abuse
@@ -65,6 +67,10 @@ class Phase:
     route: str
     #: Which existing mode this hands off to, for the UI's own labelling.
     mode: str
+    #: The study-plan block this phase is the daily form of.
+    block: str
+    #: Part of a day nobody has made choices about.
+    usual: bool = True
 
 
 PHASES: tuple[Phase, ...] = (
@@ -75,6 +81,7 @@ PHASES: tuple[Phase, ...] = (
         "costing you the most.",
         route="/openings/practice",
         mode="repertoire",
+        block="openings",
     ),
     Phase(
         key="puzzles",
@@ -83,6 +90,16 @@ PHASES: tuple[Phase, ...] = (
         "played.",
         route="/puzzles",
         mode="puzzles",
+        block="tactics",
+    ),
+    Phase(
+        key="calculation",
+        title="Forced lines",
+        blurb="Calculate to the end of the line before you move.",
+        route="/training/forced",
+        mode="forced",
+        block="calculation",
+        usual=False,
     ),
     Phase(
         key="endgame",
@@ -91,6 +108,16 @@ PHASES: tuple[Phase, ...] = (
         "it hard.",
         route="/training/endgame",
         mode="endgame",
+        block="endgames",
+    ),
+    Phase(
+        key="middlegame",
+        title="Hold a level position",
+        blurb="Quiet positions with nothing forced in them. Do not lose ground.",
+        route="/training/eval-hold",
+        mode="evalhold",
+        block="middlegame",
+        usual=False,
     ),
     Phase(
         key="mistakes",
@@ -98,6 +125,7 @@ PHASES: tuple[Phase, ...] = (
         blurb="Your own missed wins and blunders, replayed as puzzles.",
         route="/training/mistakes",
         mode="mistakes",
+        block="mistakes",
     ),
     Phase(
         key="review",
@@ -105,10 +133,13 @@ PHASES: tuple[Phase, ...] = (
         blurb="A game you lost, opened at the move it turned.",
         route="/game-review",
         mode="review",
+        block="losses",
     ),
 )
 
 PHASE_KEYS: tuple[str, ...] = tuple(p.key for p in PHASES)
+USUAL_KEYS: tuple[str, ...] = tuple(p.key for p in PHASES if p.usual)
+PHASE_OF_BLOCK: dict[str, str] = {p.block: p.key for p in PHASES}
 PHASE_BY_KEY: dict[str, Phase] = {p.key: p for p in PHASES}
 
 
@@ -162,7 +193,7 @@ def clean_plan(raw: Any) -> tuple[list[str], int]:
     chosen = raw.get("phases")
     keys = [k for k in PHASE_KEYS if isinstance(chosen, list) and k in chosen]
     minutes = raw.get("minutes")
-    return keys or list(PHASE_KEYS), minutes if minutes in LENGTHS else DEFAULT_LENGTH
+    return keys or list(USUAL_KEYS), minutes if minutes in LENGTHS else DEFAULT_LENGTH
 
 
 def set_plan(
@@ -181,6 +212,48 @@ def set_plan(
         (round(minutes * 60 / len(keys)), int(session_id)),
     )
     _resync(connection, session_id)
+
+
+def set_study(connection: sqlite3.Connection, session_id: int, study: dict[str, Any]) -> None:
+    """Make a day this study-plan session (``study_progress.next_session``)."""
+
+    items = {PHASE_OF_BLOCK[i["block"]]: i for i in study["items"] if i["block"] in PHASE_OF_BLOCK}
+    set_plan(connection, session_id, [k for k in PHASE_KEYS if k in items], DEFAULT_LENGTH)
+    for key, item in items.items():
+        connection.execute(
+            "UPDATE daily_phase_runs SET target_seconds = ? WHERE session_id = ? AND phase = ?",
+            (int(item["minutes"]) * 60, int(session_id), key),
+        )
+    connection.execute(
+        "UPDATE daily_sessions SET study = ? WHERE id = ?",
+        (json.dumps({**study, "items": items}), int(session_id)),
+    )
+    connection.commit()
+
+
+def leave_study(
+    connection: sqlite3.Connection, session_id: int, keys: Sequence[str], minutes: int
+) -> None:
+    """Back to the player's own phases."""
+
+    connection.execute("UPDATE daily_sessions SET study = NULL WHERE id = ?", (int(session_id),))
+    set_plan(connection, session_id, keys, minutes)
+
+
+def study_of(connection: sqlite3.Connection, session_id: int) -> dict[str, Any] | None:
+    stored = connection.execute(
+        "SELECT study FROM daily_sessions WHERE id = ?", (int(session_id),)
+    ).fetchone()["study"]
+    return json.loads(stored) if stored else None
+
+
+def untouched(connection: sqlite3.Connection, session_id: int) -> bool:
+    """Nothing was done or skipped in it yet, so it may still change."""
+
+    return connection.execute(
+        "SELECT 1 FROM daily_phase_runs WHERE session_id = ? "
+        "AND (seconds_spent > 0 OR status != 'pending') LIMIT 1", (int(session_id),),
+    ).fetchone() is None
 
 
 def get_or_create_session(
@@ -218,7 +291,7 @@ def _ensure_phase_rows(
 ) -> None:
     """Idempotently create the phase rows a session is missing.
 
-    Separate from session creation so adding a sixth phase later fills itself
+    Separate from session creation so adding a phase later fills itself
     in on an existing day rather than leaving that day permanently short of
     one step it can never complete.
     """
@@ -257,7 +330,7 @@ def phase_rows(
     stored = connection.execute(
         "SELECT plan FROM daily_sessions WHERE id = ?", (int(session_id),)
     ).fetchone()["plan"]
-    plan = json.loads(stored) if stored else PHASE_KEYS
+    plan = json.loads(stored) if stored else USUAL_KEYS
     # In the order the check-in runs, not the order SQLite hands them back.
     return [rows[key] for key in PHASE_KEYS if key in rows and key in plan]
 
@@ -409,6 +482,11 @@ def _resync(connection: sqlite3.Connection, session_id: int) -> None:
     done = sum(1 for r in rows if str(r["status"]) == DONE)
     total = sum(int(r["seconds_spent"] or 0) for r in rows)
     complete = bool(rows) and done == len(rows)
+    before = connection.execute(
+        "SELECT completed_at, study FROM daily_sessions WHERE id = ?", (int(session_id),)
+    ).fetchone()
+    if before["study"] and complete != (before["completed_at"] is not None):
+        _tick_study(connection, json.loads(before["study"]), complete)
     connection.execute(
         """
         UPDATE daily_sessions
@@ -422,6 +500,21 @@ def _resync(connection: sqlite3.Connection, session_id: int) -> None:
     connection.commit()
 
 
+def _tick_study(connection: sqlite3.Connection, study: dict[str, Any], done: bool) -> None:
+    """A finished day is a finished session of the plan; undoing one undoes both."""
+
+    where = (study["plan_id"], study["week"], study["session"])
+    if done:
+        connection.execute(
+            "INSERT OR IGNORE INTO study_sessions (plan_id, week, session, done_at) "
+            "SELECT id, ?2, ?3, CURRENT_TIMESTAMP FROM study_plans WHERE id = ?1", where,
+        )
+    else:
+        connection.execute(
+            "DELETE FROM study_sessions WHERE plan_id = ? AND week = ? AND session = ?", where
+        )
+
+
 # --------------------------------------------------------------------------- #
 # Serialization                                                                #
 # --------------------------------------------------------------------------- #
@@ -431,6 +524,7 @@ def session_payload(
     connection: sqlite3.Connection, session: sqlite3.Row
 ) -> dict[str, Any]:
     rows = phase_rows(connection, int(session["id"]))
+    study = study_of(connection, int(session["id"]))
     phases = []
     for row in rows:
         spec = PHASE_BY_KEY[str(row["phase"])]
@@ -438,12 +532,14 @@ def session_payload(
             payload = json.loads(row["payload"]) if row["payload"] else None
         except (json.JSONDecodeError, TypeError):
             payload = None
+        item = study["items"].get(spec.key) if study else None
         phases.append(
             {
                 "key": spec.key,
                 "title": spec.title,
-                "blurb": spec.blurb,
-                "route": spec.route,
+                # The plan's reason for it, and its exact drill.
+                "blurb": f"{item['title']}. {item['label']}." if item else spec.blurb,
+                "route": (item and item["route"]) or spec.route,
                 "mode": spec.mode,
                 "status": str(row["status"]),
                 "seconds_spent": int(row["seconds_spent"] or 0),
@@ -466,6 +562,7 @@ def session_payload(
         "seconds_total": sum(p["seconds_spent"] for p in phases),
         "target_total": sum(p["target_seconds"] for p in phases),
         "minimum_seconds": MIN_SECONDS,
+        "study": study and {k: study[k] for k in ("week", "weeks", "session", "sessions")},
         "active_phase": active,
         "next_phase": next(
             (p["key"] for p in phases if p["status"] in (PENDING, ACTIVE)), None

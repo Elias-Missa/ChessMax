@@ -25,6 +25,25 @@ test("make a report, act on it, and follow its plan", async ({ page }) => {
     await expect(page.locator("#insights-run-list button")).toHaveCount(1);
   });
 
+  await test.step("every question is answered, down to the move it rests on", async () => {
+    await expect(page.locator(".an-q")).toHaveCount(12);
+    const why = page.locator('.an-q[data-q="why"]');
+    await expect(why).toHaveAttribute("open", "");
+    await expect(why).toContainText(/You (lost \d of|did not lose)/);
+    // Seven games cannot settle anything about a habit, and the page says so.
+    await expect(page.locator('.an-q[data-q="tilt"] .an-verdict')).toHaveText("Not enough games");
+    const total = Number(await page.locator(".an-big").innerText());
+    for (const name of ["By part of the game", "By how you stood"]) {
+      await page.getByRole("button", { name }).click();
+      const parts = await page.locator(".an-part-pts b").allInnerTexts();
+      expect(parts.reduce((sum, n) => sum + Number(n), 0)).toBe(total);
+    }
+    await page.locator(".an-part").first().click();
+    await page.locator(".an-spots button").first().click();
+    await expect(page).toHaveURL(/\/game-review\?game=.*ply=/);
+    await page.goto("/insights");
+  });
+
   await test.step("filters narrow the numbers and can be cleared", async () => {
     await page.locator("#insights-open-deep").click();
     const games = page.locator(".kpi").first();
@@ -51,6 +70,14 @@ test("make a report, act on it, and follow its plan", async ({ page }) => {
     await expect(page.locator(".sp-hero")).toContainText(/1 of \d+ sessions done/);
     await page.reload();
     await expect(page.locator("[data-tick]").first()).toBeChecked();
+    await page.getByRole("button", { name: "Do today's session" }).click();
+    await expect(page.locator("#dySource")).toContainText(/Session 2 of \d in week 1 of 4/);
+    await page.getByRole("button", { name: "Choose my own phases" }).click();
+    await expect(page.locator("#dySource")).toContainText("your own phases");
+    await page.getByRole("button", { name: "Take the days from my study plan" }).click();
+    await expect(page.locator("#dySource")).toContainText("Session 2");
+    await page.goto("/insights");
+    await page.locator("#insights-plan").click();
     await page.getByRole("button", { name: "Stop this plan" }).click();
     await expect(page.getByRole("button", { name: "Follow this plan" })).toBeVisible();
   });
