@@ -28,13 +28,14 @@ from typing import Any
 
 from chess_vol.game_review import move_accuracy
 from core.clocks import low_clock_seconds
+from core.evaluation import win_prob_cp
 from core.grading import INACCURACY_MIN, MISTAKE_MIN, is_blunder
 from server import when
 from server.findings import (
     CRITICAL_VOLATILITY, MOVE_WINDOWS, QUIET_VOLATILITY, WINNING_WIN_PROB, Game,
     build_findings, by_id, daypart, leaks, read_moves, strengths,
 )
-from server.game_shape import game_shape
+from server.game_shape import game_shape, lost_on_time
 from server.insights_games import slide_start
 
 # ── Thresholds ────────────────────────────────────────────────────────────────
@@ -377,6 +378,11 @@ def build_game_facts(
             for m in all_moves
             if m["win_prob"] is not None
         ]
+        # How it stood in the final position: after the last move, not before it.
+        ended = traj[-1] if traj else None
+        last_eval = parse_detail(all_moves[-1]["detail"]).get("eval_after_cp") if all_moves else None
+        if last_eval is not None:
+            ended = win_prob_cp(int(last_eval))
         if len(traj) > 20:
             step = len(traj) / 20.0
             sparkline = [round(traj[int(i * step)], 3) for i in range(20)]
@@ -442,6 +448,8 @@ def build_game_facts(
             "result": result,
             "outcome": outcome,
             "points": points,
+            "lost_on_time": outcome == "loss" and lost_on_time(row["pgn"]),
+            "end_win_prob": None if ended is None else ended if color == "white" else 1.0 - ended,
             "expected_points": expected_score(user_rating, opp_rating),
             "accuracy": float(row["accuracy"]) if row["accuracy"] is not None else _mean(accuracies),
             "eco": (row["eco"] or "").strip() or "Unknown",

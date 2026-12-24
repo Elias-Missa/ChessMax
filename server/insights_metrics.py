@@ -34,7 +34,7 @@ from server.insights_pro import (
 
 #: Raise this whenever a stored report would come out differently. A run made by
 #: an older version is measured again, from its stored reviews, when it is opened.
-METRICS_VERSION = 4
+METRICS_VERSION = 5
 
 PRACTICE_DELTA_W = MISTAKE_MIN
 PRACTICE_FINDABILITY_MIN = 60
@@ -226,6 +226,8 @@ def compute_tier1_metrics(
         "games_view": {
             "first_slips": insights_games.first_slips(games),
             "time_use": insights_games.time_use(games),
+            "clock_race": insights_games.clock_race(games),
+            "tactics": insights_games.tactics(games),
             "missed_chances": insights_games.missed_chances(games),
             "pieces": insights_games.piece_habits(games),
             "repeats": insights_games.repeats(games),

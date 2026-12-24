@@ -27,7 +27,7 @@ _TAG_NAMES = {
     "deflection": "a deflection",
 }
 #: Material, in pawns, below which a line is not worth calling a win.
-_MIN_GAIN = 2
+MIN_GAIN = 2
 
 
 @dataclass(frozen=True)
@@ -70,6 +70,12 @@ def read_line(board: chess.Board, sans: Sequence[str]) -> LineFacts | None:
     return LineFacts(sans[0], None, gain, takes, undefended) if played else None
 
 
+def is_tactic(facts: LineFacts | None) -> bool:
+    """Whether a line mates or wins material."""
+
+    return facts is not None and (facts.mate_in is not None or facts.gain >= MIN_GAIN)
+
+
 def _balance(board: chess.Board, side: chess.Color) -> int:
     return sum(
         value * (len(board.pieces(kind, side)) - len(board.pieces(kind, not side)))
@@ -94,7 +100,7 @@ def allowed(board_after: chess.Board, reply: Sequence[str]) -> str | None:
             f"It allows {facts.first}, which is mate." if facts.mate_in == 1
             else f"It allows mate in {facts.mate_in}, starting with {facts.first}."
         )
-    if facts.gain < _MIN_GAIN or facts.takes is None:
+    if facts.gain < MIN_GAIN or facts.takes is None:
         return None
     kind, square = facts.takes
     if facts.undefended and board_after.piece_type_at(square) == kind and "x" in facts.first:
@@ -110,7 +116,7 @@ def missed(board: chess.Board, best: Sequence[str], tags: Sequence[str] = ()) ->
         return None
     if facts.mate_in:
         return f"{facts.first} was mate" + (f" in {facts.mate_in}." if facts.mate_in > 1 else ".")
-    if facts.gain >= _MIN_GAIN:
+    if facts.gain >= MIN_GAIN:
         how = next((_TAG_NAMES[t] for t in tags if t in _TAG_NAMES), None)
         return f"{facts.first} would win {_amount(facts.gain)}" + (f" with {how}." if how else ".")
     return None

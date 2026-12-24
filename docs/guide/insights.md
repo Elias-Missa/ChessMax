@@ -44,6 +44,8 @@ The first page of a report answers twelve questions: what makes me lose, opening
 - `worth` is a finding's cost through `rating_difference`, never above the whole. Answers overlap, so worths do not add up.
 - **What does add up is `games_view.free_points`**: the headline's `elo_left_on_board`, shared out over the moves that lost it and cut four ways (part of the game, what went wrong, how you stood, colour). A move is in one part of each cut. "What went wrong" takes the first that fits: short of time, moved too fast, missed a tactic, then the kind of position. These are facts about these games, so they need no level.
 - `recurring` lists positions met in three or more games that went badly; of a chain met in the same games only the deepest. Each links to its place in the Openings builder.
+- **A tactic is read from the stored engine lines, not from its name** (`findings.Move.tactic`): a mistake `missed` one when the best line won material or mated, and `allowed` one when the answer did. The named tags (fork, pin ...) fire only when beyond doubt, on about 3% of mistakes in one real 165-game report, so they can say which kind but never "no".
+- `clock_race` compares both clocks at the same move of the same games. Losses on time come from the game's `Termination`; how many were lost anyway is judged on the final position.
 - "Too fast" is under half the player's usual time **in that game** (`findings.is_rushed`), so bullet and rapid can be mixed.
 
 ## Words

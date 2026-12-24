@@ -23,11 +23,14 @@ from __future__ import annotations
 import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from statistics import fmean, median
 from typing import Any
 
+import chess
+
+from core.coach import LineFacts, is_tactic, read_line
 from core.grading import MISTAKE_MIN, is_blunder
 from server.evidence import (
     CLEAR, EARLY, MAYBE, Estimate, compare_groups, compare_with_zero, jackknife, with_levels,
@@ -84,6 +87,9 @@ class Move:
     best_san: str | None
     fen: str | None
     findability: int | None = None
+    #: For a mistake: ``missed`` when the best line won material or mated,
+    #: ``allowed`` when the answer to it did, else ``None``.
+    tactic: str | None = None
 
     @property
     def number(self) -> int:
@@ -118,8 +124,29 @@ def is_rushed(game: Game, move: Move) -> bool:
     return usual is not None and move.spent is not None and move.spent < usual / 2
 
 
+def _line(detail: dict[str, Any]) -> LineFacts | None:
+    lines = detail.get("top_lines") or []
+    fen, best = detail.get("fen_before"), (lines[0] or {}) if lines else {}
+    if not fen or not best.get("pv_san"):
+        return None
+    try:
+        return read_line(chess.Board(fen), best["pv_san"])
+    except ValueError:
+        return None
+
+
+def _tactic(detail: dict[str, Any], after: dict[str, Any] | None) -> str | None:
+    """Read from the stored engine lines, so it covers every mistake. The named
+    tags (fork, pin ...) are kept for the few that are beyond doubt."""
+
+    if is_tactic(_line(detail)):
+        return "missed"
+    return "allowed" if after and is_tactic(_line(after)) else None
+
+
 def read_moves(rows: Sequence[Any], user_color: str) -> list[Move]:
     out = []
+    previous: dict[str, Any] = {}
     for row in rows:
         try:
             detail = json.loads(row["detail"]) if row["detail"] else {}
@@ -145,6 +172,12 @@ def read_moves(rows: Sequence[Any], user_color: str) -> list[Move]:
             best_uci=best.get("uci"), best_san=best.get("san"), fen=detail.get("fen_before"),
             findability=None if row["findability"] is None else int(row["findability"]),
         ))
+        # A mistake is only understood with the answer to it, which is this row.
+        if len(out) > 1 and out[-2].loss >= MISTAKE_MIN:
+            out[-2] = replace(out[-2], tactic=_tactic(previous, detail))
+        previous = detail
+    if out and out[-1].loss >= MISTAKE_MIN:
+        out[-1] = replace(out[-1], tactic=_tactic(previous, None))
     return out
 
 
@@ -229,9 +262,9 @@ def move_checks(games: Sequence[Game]) -> list[MoveCheck]:
             "on moves played in under half your usual time", "mistakes", "time", rate=False,
         ),
         MoveCheck(
-            "tactics", lambda g, i: bool(g.moves[i].tags),
-            "Missed tactics cost you more than they should", "You see tactics well",
-            "on missed tactics", "puzzles", "critical", rate=False,
+            "tactics", lambda g, i: g.moves[i].tactic is not None,
+            "Tactics cost you more than they should", "Tactics cost you less than your opponents",
+            "on moves that miss or allow a tactic", "puzzles", "critical", rate=False,
         ),
         MoveCheck(
             "blunders", lambda g, i: is_blunder(g.moves[i].loss),

@@ -14,6 +14,7 @@ means what they think it means.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import chess
@@ -121,6 +122,13 @@ def board_at_ply(pgn: Any, ply: int) -> chess.Board | None:
     for uci in line.moves[:int(ply) - 1]:
         board.push_uci(uci)
     return board
+
+
+def lost_on_time(pgn: Any) -> bool:
+    """Chess.com writes "somebody won on time", Lichess "Time forfeit"."""
+
+    how = re.search(r'\[Termination "([^"]*)"', str(pgn or ""))
+    return how is not None and re.search(r"\btime\b", how[1], re.IGNORECASE) is not None
 
 
 def game_shape(

@@ -33,7 +33,7 @@ from server.findings import MIN_GAMES, by_id, tactic_label
 from server.game_shape import ENDGAME_LABELS
 from server.insights_narrative import RULED_OUT_COST
 from server.insights_pro import rating_difference
-from server.study_plan import block_of, drills_for
+from server.study_plan import block_of, clock_text, drills_for
 
 PHASES = ("opening", "middlegame", "endgame")
 EXAMPLES = 3
@@ -44,7 +44,7 @@ CUT_TITLES = {
 }
 PART_LABELS = {
     "opening": "Opening", "middlegame": "Middlegame", "endgame": "Endgame",
-    "clock": "Short of time", "rushed": "Moved too fast", "tactic": "Missed a tactic",
+    "clock": "Short of time", "rushed": "Moved too fast", "tactic": "Missed or allowed a tactic",
     "sharp": "Slip in a sharp position", "quiet": "Slip in a quiet position",
     "between": "Slip in an ordinary position",
     "winning": "While winning", "level": "While about level", "worse": "While already worse",
@@ -52,7 +52,7 @@ PART_LABELS = {
 }
 MOMENT_WORDS = {
     "clock": "moves made short of time", "rushed": "moves played too fast",
-    "tactic": "tactics you missed", "sharp": "mistakes in sharp positions",
+    "tactic": "tactics you missed or allowed", "sharp": "mistakes in sharp positions",
     "quiet": "mistakes in quiet positions, where nothing seemed to be happening",
     "between": "mistakes in ordinary positions",
 }
@@ -392,15 +392,29 @@ def _tactics(report: _Report) -> dict[str, Any]:
         [*kinds, *([whole] if whole else [])],
         bad=lambda f: "Yes" if f is whole else f"Yes, {tactic_label(f['id'].split(':')[1])}",
         maybe=lambda f: "Maybe" if f is whole else f"Maybe {tactic_label(f['id'].split(':')[1])}",
-        good="You see tactics at least as well as the people you play.",
-        quiet="You miss about as many as the people you play, and no one kind stands out.",
+        good="They cost you no more than they cost the people you play.",
+        quiet="They cost you about as much as they cost the people you play.",
         few="Too few tactics came up in these games to say.",
     )
+    both = report.view.get("tactics") or {}
+    you, they = both.get("you") or {}, both.get("they") or {}
+    if you.get("mistakes") and they.get("mistakes"):
+        def share(side: dict[str, int]) -> int:
+            return round(100 * (side["missed"] + side["allowed"]) / side["mistakes"])
+
+        text += (
+            f" {share(you)}% of your {you['mistakes']} mistakes were tactics, against {share(they)}% of "
+            f"theirs: {you['missed']} times you missed a win of material or mate, and "
+            f"{you['allowed']} times you let one happen."
+        )
+        if verdict == "No":
+            # Being level with equal opponents is no reason to stop solving puzzles.
+            verdict = "No more than your opponents"
     missed = [t for t in (report.metrics.get("missed_tactics") or {}).get("tags") or [] if t.get("n")]
     if missed:
-        text += " You missed " + ", ".join(
+        text += " The ones with a clear name: " + ", ".join(
             f"{t['n']} {_one_or_more(tactic_label(str(t['tag'])), int(t['n']))}" for t in missed[:4]
-        ) + " in all."
+        ) + "."
     part = _part(report, "moment", "tactic")
     items = (report.metrics.get("practice_flags") or {}).get("items") or []
     tag = lead["id"].split(":")[1] if lead and ":" in lead["id"] else None
@@ -444,6 +458,30 @@ def _sharp(report: _Report) -> dict[str, Any]:
     )
 
 
+def _behind(race: dict[str, Any]) -> str:
+    """The move where the two clocks are furthest apart, whoever is ahead."""
+
+    at = max(race.get("at") or [], key=lambda r: abs(r["they"] - r["you"]), default=None)
+    if at is None:
+        return ""
+    return (
+        f" At move {at['move']} you usually have {clock_text(at['you'])} left and your opponent "
+        f"{clock_text(at['they'])}."
+    )
+
+
+def _low(race: dict[str, Any]) -> str:
+    low, flagged = race.get("low") or {}, int(race.get("lost_on_time") or 0)
+    text = ""
+    if int(low.get("games") or 0) >= MIN_GAMES:
+        text += f" You ran that low in {low['games']} games and scored {round(low['score'] * 100)}% in them."
+    if flagged:
+        lost = int(race.get("already_losing") or 0)
+        text += f" You lost {flagged} {'game' if flagged == 1 else 'games'} on time"
+        text += f"; in {lost} of them you were already losing." if lost else "."
+    return text
+
+
 def _time(report: _Report) -> dict[str, Any]:
     clock, rushed = by_id(report.findings, "clock"), by_id(report.findings, "rushed")
     spread = by_id(report.findings, "time_allocation")
@@ -463,6 +501,8 @@ def _time(report: _Report) -> dict[str, Any]:
         quiet="Your use of the clock does not stand out from your opponents'.",
         few="These games have too few clock times to say.",
     )
+    race = report.view.get("clock_race") or {}
+    text += _behind(race) + _low(race)
     use = report.view.get("time_use") or {}
     fast, slow = use.get("too_fast") or {}, use.get("too_slow") or {}
     if fast.get("n"):

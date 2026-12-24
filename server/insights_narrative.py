@@ -75,7 +75,7 @@ def ensure_narrative(metrics: dict[str, Any] | None) -> dict[str, Any] | None:
 SHAPE_LABELS = {
     "converted_then_lost": "Winning, then blundered",
     "cliff": "Even, then one blunder",
-    "scramble": "Lost on the clock",
+    "scramble": "Fell apart short of time",
     "never_in_it": "Never in the game",
     "bleed": "Lost slowly",
 }
@@ -83,7 +83,7 @@ SHAPE_LABELS = {
 SHAPE_CAPTIONS = {
     "converted_then_lost": "You had the game, then gave it back.",
     "cliff": "The position was fine until a single move ended it.",
-    "scramble": "The clock finished the game, not the opponent's ideas.",
+    "scramble": "Most of what you gave away went with little time left.",
     "never_in_it": "You were worse before the middlegame started.",
     "bleed": "No explosion — just a slow slide you never reversed.",
 }

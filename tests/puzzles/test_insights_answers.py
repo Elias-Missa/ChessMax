@@ -112,7 +112,7 @@ def game(game_id: str, points: float, moves: list[Move], color: str = "white") -
 
 def test_every_cut_of_the_free_points_adds_up() -> None:
     games = [
-        game("a", 0.0, [move(1, 40.0, phase="opening", tags=("fork",)), move(3, 30.0, clock=5.0)]),
+        game("a", 0.0, [move(1, 40.0, phase="opening", tactic="missed"), move(3, 30.0, clock=5.0)]),
         game("b", 0.5, [move(1, 90.0, phase="endgame", win_prob=0.9)], color="black"),
         game("won", 1.0, [move(1, 60.0)]),
     ]
@@ -152,3 +152,79 @@ def test_a_real_report_has_no_jargon_and_can_be_stored(tmp_path) -> None:
     assert len(texts) > 40
     for text in texts:
         assert not [t for t in BANNED_JARGON if t.lower() in text.lower()], text
+
+
+def test_a_tactic_is_read_from_the_engine_lines_and_not_from_its_name() -> None:
+    from server.findings import read_moves
+
+    def row(ply: int, mine: bool, fen: str, pv: list[str], loss: float) -> dict:
+        return {
+            "ply": ply, "is_user_move": mine, "san": pv[0], "delta_w": loss, "win_prob": 0.5,
+            "phase": "middlegame", "volatility": 50, "clock_remaining": 60, "time_spent": 3,
+            "is_book": 0, "tactic_tags": None, "findability": None,
+            "detail": json.dumps({"fen_before": fen, "top_lines": [{"uci": "a1a2", "san": pv[0], "pv_san": pv}]}),
+        }
+
+    hanging = "3qk3/8/8/8/8/8/3R4/4K3 {} - - 0 1"
+    quiet = "4k3/8/8/8/8/8/4P3/4K3 {} - - 0 1"
+    moves = read_moves([
+        row(1, True, hanging.format("w"), ["Rxd8+", "Kxd8"], 40.0),
+        row(2, False, quiet.format("b"), ["Kd7"], 40.0),
+        row(3, True, quiet.format("w"), ["Kd2"], 40.0),
+        row(4, False, hanging.format("b"), ["Qxd2+", "Kxd2"], 1.0),
+        row(5, True, quiet.format("w"), ["Kd2"], 40.0),
+        row(6, False, "3qk3/8/8/8/8/8/3R4/4K3 b - - 0 1", ["Qxd2+", "Kxd2"], 0.0),
+    ], "white")
+    # Taking a rook with the queen and losing the queen is not a win of material.
+    assert [m.tactic for m in moves] == ["missed", None, None, None, None, None]
+    moves = read_moves([
+        row(1, True, quiet.format("w"), ["Kd2"], 40.0),
+        row(2, False, "3rk3/8/8/8/8/8/3Q4/4K3 b - - 0 1", ["Rxd2", "Kxd2"], 0.0),
+    ], "white")
+    assert moves[0].tactic == "allowed"
+
+
+@pytest.mark.parametrize("header,expected", [
+    ("rival won on time", True), ("Time forfeit", True), ("rival won by checkmate", False),
+    ("rival won by resignation", False),
+])
+def test_a_loss_on_time_is_read_from_the_game(header: str, expected: bool) -> None:
+    from server.game_shape import lost_on_time
+
+    assert lost_on_time(f'[Event "x"]\n[Termination "{header}"]\n\n1. e4 0-1') is expected
+    assert lost_on_time(None) is False
+
+
+def test_the_clock_answer_compares_both_clocks_and_says_who_was_losing() -> None:
+    from server.insights_games import clock_race
+    from server.study_plan import _clock_drills
+
+    games = []
+    for i in range(10):
+        g = game(f"g{i}", 0.0, [
+            move(19, clock=500.0), move(20, clock=510.0), move(39, clock=300.0), move(40, clock=440.0),
+            move(41, clock=5.0),
+        ])
+        g.fact.update(lost_on_time=i < 4, end_win_prob=0.1 if i < 3 else 0.8)
+        games.append(g)
+    race = clock_race(games)
+    assert race["at"] == [
+        {"move": 10, "games": 10, "you": 500.0, "they": 510.0},
+        {"move": 20, "games": 10, "you": 300.0, "they": 440.0},
+    ]
+    assert (race["low"], race["lost_on_time"], race["already_losing"]) == ({"games": 10, "score": 0.0}, 4, 3)
+    text = ask(report(finding("clock"), clock_race=race), "time")["text"]
+    assert "At move 20 you usually have 5:00 left and your opponent 7:20." in text
+    assert "You lost 4 games on time; in 3 of them you were already losing." in text
+    assert _clock_drills([], {"games_view": {"clock_race": race}})[0]["label"] == (
+        "Look at your clock at move 20: have 7:20 left"
+    )
+
+
+def test_level_with_the_opponents_is_not_a_reason_to_stop_solving() -> None:
+    both = {"you": {"mistakes": 100, "missed": 12, "allowed": 30},
+            "they": {"mistakes": 90, "missed": 10, "allowed": 25}}
+    out = ask(report(finding("tactics", level="early", cost_at_most=1.0), tactics=both), "tactics")
+    assert out["verdict"] == "No more than your opponents"
+    assert "42% of your 100 mistakes were tactics, against 39% of theirs" in out["text"]
+    assert out["drill"]["route"] == "/puzzles"

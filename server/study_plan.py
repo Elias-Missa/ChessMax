@@ -684,10 +684,23 @@ def _blunder_drills(found: list[dict[str, Any]], metrics: dict[str, Any]) -> lis
     ]
 
 
+def clock_text(seconds: float) -> str:
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
 def _clock_drills(found: list[dict[str, Any]], metrics: dict[str, Any]) -> list[dict[str, Any]]:
     use = (metrics.get("games_view") or {}).get("time_use") or {}
     slow, fast = use.get("too_slow") or {}, use.get("too_fast") or {}
+    race = ((metrics.get("games_view") or {}).get("clock_race") or {}).get("at") or []
     out = []
+    # The first point where the player is a tenth behind: late enough to matter,
+    # early enough to still do something about it.
+    behind = next((r for r in race if r["you"] < 0.9 * r["they"]), None)
+    if behind:
+        out.append(_drill(
+            "rule", f"Look at your clock at move {behind['move']}: have {clock_text(behind['they'])} left",
+            f"That is what your opponents have. You usually have {clock_text(behind['you'])}.",
+        ))
     if slow.get("n"):
         out.append(_drill(
             "rule", "Do not think long over a quiet move",

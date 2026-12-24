@@ -16,8 +16,8 @@ from typing import Any
 from core.grading import EXCELLENT_MAX, MISTAKE_MIN, is_blunder
 from core.repertoire import position_key
 from server.findings import (
-    CRITICAL_VOLATILITY, PIECES, QUIET_VOLATILITY, WINNING_WIN_PROB, Game, Move, is_backward,
-    is_rushed, moved_piece,
+    CRITICAL_VOLATILITY, PIECES, QUIET_VOLATILITY, WINNING_WIN_PROB, Game, MIN_GAMES,
+    Move, is_backward, is_rushed, moved_piece,
 )
 
 EXAMPLES = 8
@@ -86,6 +86,56 @@ def first_slips(games: Sequence[Game]) -> dict[str, Any]:
         "median_move": median(r["move_no"] for r in rows) if rows else None,
         "by_phase": dict(by_phase),
         "games": rows[:40],
+    }
+
+
+def tactics(games: Sequence[Game]) -> dict[str, dict[str, int]]:
+    """How many mistakes missed or allowed a tactic, for both sides."""
+
+    out = {}
+    for side, mine in (("you", True), ("they", False)):
+        wrong = [m for g in games for m in g.moves if m.mine == mine and m.loss >= MISTAKE_MIN]
+        out[side] = {
+            "mistakes": len(wrong),
+            "missed": sum(m.tactic == "missed" for m in wrong),
+            "allowed": sum(m.tactic == "allowed" for m in wrong),
+        }
+    return out
+
+
+def clock_race(games: Sequence[Game]) -> dict[str, Any]:
+    """Who has more time as the game goes on, and what running low is worth.
+
+    ``at`` compares both clocks at the same move of the same games. ``None``
+    parts mean too few games got that far with their times recorded.
+    """
+
+    at = []
+    for number in (10, 20, 30, 40):
+        pairs = []
+        for game in games:
+            left = {m.mine: m.clock for m in game.moves if m.number == number}
+            if left.get(True) is not None and left.get(False) is not None:
+                pairs.append((left[True], left[False]))
+        if len(pairs) >= MIN_GAMES:
+            at.append({
+                "move": number, "games": len(pairs),
+                "you": median(p[0] for p in pairs), "they": median(p[1] for p in pairs),
+            })
+    low = [
+        g for g in games
+        if any(m.mine and m.clock is not None and m.clock < g.low_clock for m in g.moves)
+    ]
+    flagged = [g for g in games if g.fact.get("lost_on_time")]
+    ends = [g.fact.get("end_win_prob") for g in flagged]
+    return {
+        "at": at,
+        "low": {
+            "games": len(low),
+            "score": sum(float(g.fact["points"]) for g in low) / len(low) if low else None,
+        },
+        "lost_on_time": len(flagged),
+        "already_losing": sum(p is not None and p < 1 - WINNING_WIN_PROB for p in ends),
     }
 
 
@@ -336,7 +386,7 @@ def _moment_kind(game: Game, move: Move) -> str:
         return "clock"
     if is_rushed(game, move):
         return "rushed"
-    if move.tags:
+    if move.tactic:
         return "tactic"
     if move.volatility is None:
         return "between"
@@ -427,7 +477,7 @@ def steering(games: Sequence[Game]) -> dict[str, Any]:
 
 
 __all__ = [
-    "first_slips", "free_points", "missed_chances", "piece_habits", "recurring", "repeats",
+    "clock_race", "first_slips", "free_points", "missed_chances", "piece_habits", "recurring", "repeats",
     "repertoire_gap",
-    "slide_start", "steering", "time_use",
+    "slide_start", "steering", "tactics", "time_use",
 ]

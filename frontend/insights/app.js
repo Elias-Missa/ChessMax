@@ -1041,7 +1041,7 @@
 
   const LOSS_SHAPE = {
     cliff: "Even, then one blunder", converted_then_lost: "Winning, then blundered",
-    never_in_it: "Never in the game", bleed: "Lost slowly", scramble: "Lost on the clock",
+    never_in_it: "Never in the game", bleed: "Lost slowly", scramble: "Fell apart short of time",
   };
   const view = () => currentMetrics.games_view || {};
 
