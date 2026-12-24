@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from typing import Any
@@ -13,6 +14,8 @@ import chess.polyglot
 
 from core.cache import zobrist_key
 from core.evaluation import to_white
+
+logger = logging.getLogger("server.position_cache")
 
 #: Stands for an engine that does not say which version it is.
 ENGINE_VERSION = "stockfish"
@@ -185,15 +188,20 @@ class CachingEngine:
             self.misses += 1
         infos = self._inner.analyse(board, depth=depth, multipv=multipv)
         with self._lock:
-            put_features(
-                self._connection,
-                board,
-                depth=depth,
-                multipv=multipv,
-                features=infos_to_features(infos, board.turn),
-                engine_version=self.engine_version,
-                maia_version=self._maia_version,
-            )
+            try:
+                put_features(
+                    self._connection,
+                    board,
+                    depth=depth,
+                    multipv=multipv,
+                    features=infos_to_features(infos, board.turn),
+                    engine_version=self.engine_version,
+                    maia_version=self._maia_version,
+                )
+            except sqlite3.OperationalError:
+                # The answer is good; only remembering it failed.
+                self._connection.rollback()
+                logger.warning("position not cached", exc_info=True)
         return infos
 
     def __getattr__(self, name: str) -> Any:

@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import re
+import sqlite3
 import threading
 import uuid
 from collections.abc import Callable, Sequence
@@ -326,11 +327,17 @@ def analyze_and_store(
         if total <= 0:
             return
         frac = min(1.0, done / total)
-        connection.execute(
-            "UPDATE reviews SET progress = ?, updated_at = ? WHERE review_id = ?",
-            (frac * 0.9, _now_iso(), review_id),
-        )
-        connection.commit()
+        # A busy database may cost one step of the progress bar, never the review.
+        with cache_lock:
+            try:
+                connection.execute(
+                    "UPDATE reviews SET progress = ?, updated_at = ? WHERE review_id = ?",
+                    (frac * 0.9, _now_iso(), review_id),
+                )
+                connection.commit()
+            except sqlite3.OperationalError:
+                connection.rollback()
+                logger.warning("progress of review %s not written", review_id, exc_info=True)
         if on_progress:
             on_progress(frac * 0.9)
 

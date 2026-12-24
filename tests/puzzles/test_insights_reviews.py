@@ -125,6 +125,38 @@ def test_upsert_and_shallow_review(connection: sqlite3.Connection) -> None:
     assert again == review_id
 
 
+def test_a_busy_database_does_not_cost_the_review(tmp_path) -> None:
+    from server.db import connect, get_singleton_user
+
+    connection, other = connect(tmp_path / "busy.db"), connect(tmp_path / "busy.db")
+    connection.execute("PRAGMA busy_timeout = 1")
+    user_id = int(get_singleton_user(connection)["id"])
+    connection.commit()
+    game_id = pgn_san_hash(SHORT_PGN)
+    upsert_game(connection, game_id=game_id, source="pgn", pgn=SHORT_PGN, meta={})
+    review_id = create_pending_review(
+        connection, user_id=user_id, game_id=game_id, user_color="white", depth_tier="shallow",
+    )
+    held = []
+
+    def producer(*args, **kwargs):
+        if not held:  # another request starts writing during the first search
+            other.execute("BEGIN IMMEDIATE")
+        held.append(1)
+        return _producer(*args, **kwargs)
+
+    def on_progress(done: float) -> None:
+        if done >= 0.9 and other.in_transaction:
+            other.rollback()
+
+    analyze_and_store(
+        connection, review_id=review_id, pgn=SHORT_PGN, user_color="white",
+        depth_tier="shallow", engine=FakeEngine(producer=producer), on_progress=on_progress,
+    )
+    row = find_review(connection, user_id=user_id, game_id=game_id, depth_tier="shallow")
+    assert held and row["status"] == "complete"
+
+
 def test_tier1_metrics_taxonomy(connection: sqlite3.Connection) -> None:
     user_id = int(connection.execute("SELECT id FROM users").fetchone()["id"])
     game_id = "chesscom:test-metric"
