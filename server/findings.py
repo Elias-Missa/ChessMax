@@ -138,7 +138,7 @@ def _line(detail: dict[str, Any]) -> LineFacts | None:
         return None
 
 
-def _tactic(detail: dict[str, Any], after: dict[str, Any] | None) -> str | None:
+def tactic_of(detail: dict[str, Any], after: dict[str, Any] | None) -> str | None:
     """Read from the stored engine lines, so it covers every mistake. The named
     tags (fork, pin ...) are kept for the few that are beyond doubt."""
 
@@ -177,10 +177,10 @@ def read_moves(rows: Sequence[Any], user_color: str) -> list[Move]:
         ))
         # A mistake is only understood with the answer to it, which is this row.
         if len(out) > 1 and out[-2].loss >= MISTAKE_MIN:
-            out[-2] = replace(out[-2], tactic=_tactic(previous, detail))
+            out[-2] = replace(out[-2], tactic=tactic_of(previous, detail))
         previous = detail
     if out and out[-1].loss >= MISTAKE_MIN:
-        out[-1] = replace(out[-1], tactic=_tactic(previous, None))
+        out[-1] = replace(out[-1], tactic=tactic_of(previous, None))
     return out
 
 

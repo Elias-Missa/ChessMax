@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import sqlite3
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from server import practice
+from server import practice, threats
 from server.deps import current_user, get_connection
 from server.position_bank import random_positions
 
@@ -61,19 +61,22 @@ def build_practice_router(app: FastAPI) -> APIRouter:
     @router.get("/practice/next")
     def get_next(
         kind: list[str] = Query(default=[]),
+        tactics: Literal["allowed", "missed", "other"] | None = None,
         early: bool = False,
         connection: sqlite3.Connection = Depends(get_connection),
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, Any]:
         user_id = int(user["id"])
         _sync(connection, user_id)
-        card = practice.next_card(connection, user_id, kind or practice.KINDS, early=early)
+        if tactics is not None:
+            threats.sort_some(connection, user_id, app.state.analyze_fn)
+        card = practice.next_card(
+            connection, user_id, kind or practice.KINDS, early=early, tactics=tactics
+        )
         if card is None:
             return {"card": None, "summary": practice.summary(connection, user_id)}
-        with connection:
-            connection.execute("UPDATE practice_cards SET step = 0 WHERE id = ?", (card["id"],))
         return {
-            "card": practice.card_payload(card),
+            "card": practice.begin(connection, card, app.state.analyze_fn),
             "summary": practice.summary(connection, user_id),
         }
 

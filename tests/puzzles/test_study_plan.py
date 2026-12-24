@@ -600,7 +600,22 @@ def test_time_trouble_is_trained_on_the_clock(tmp_path) -> None:
     metrics["games_view"]["clock_race"] = {"at": [{"move": 20, "games": 9, "you": 200.0, "they": 300.0}]}
     for fact in metrics["game_explorer"]:
         fact["starting_time"] = 600.0
-    plan = build_study_plan(metrics)
+
+    # Nobody is given drills on a clock they did not ask for: the rule stays,
+    # and the time goes to tactics.
+    usual = build_study_plan(metrics)
+    asked = build_study_plan(metrics, focus={"clock": "normal"})
+    def hours(p): return {b["id"]: b["hours_per_week"] for b in p["blocks"]}
+    assert "clock" not in hours(usual) and hours(usual)["tactics"] == (
+        hours(asked)["tactics"] + hours(asked)["clock"]
+    )
+    habit = next(b for b in usual["habits"] if b["id"] == "clock")
+    assert {d["kind"] for d in habit["drills"]} == {"rule"} and habit["recovery"] == 0
+
+    assert "drills on the clock, which you have switched off" in usual["projection"]["note"]
+
+    client.put("/api/study-plan/focus", json={"focus": {"clock": "normal"}})
+    plan = asked
     connection.execute(
         "UPDATE insight_runs SET metrics = ?", (json.dumps({**metrics, "study_plan": plan}),)
     )
@@ -615,13 +630,52 @@ def test_time_trouble_is_trained_on_the_clock(tmp_path) -> None:
         today = client.get("/api/daily/today").json()
         assert today["rules"][0]["label"] == "Look at your clock at move 20: have 5:00 left"
         seen += [p["route"] for p in today["phases"] if p["key"] == "clock"]
-        client.put("/api/study-plan/session", json={"week": 1, "session": session, "done": True})
+        client.post("/api/study-plan/session", json={"week": 1, "session": session, "done": True})
     assert seen and set(seen) == {block["drills"][0]["route"]}
 
     # Moving too fast is not cured by a clock running down.
     metrics["pro"]["findings"] = [{**clock, "id": "rushed"}]
     hasty = build_study_plan(metrics)
     assert [b["id"] for b in hasty["habits"]] == ["clock"]
+
+
+def test_the_player_turns_parts_up_down_and_off(tmp_path) -> None:
+    client, path = _client(tmp_path)
+    run_id = _stored_run(path)
+    url = f"/api/insights/{run_id}/study-plan"
+    before = {p["id"]: p for p in client.get(url).json()["study_plan"]["mix"]}
+    client.post("/api/study-plan", json={"run_id": run_id})
+    client.post("/api/study-plan/session", json={"week": 1, "session": 1})
+
+    def put(**focus: str):
+        return client.put("/api/study-plan/focus", json={"focus": focus})
+
+    followed = put(openings="more", losses="off", tactics="less").json()["active"]
+    after = {p["id"]: p for p in followed["plan"]["mix"]}
+    assert after["openings"]["hours_per_week"] > before["openings"]["hours_per_week"]
+    assert after["losses"]["hours_per_week"] == 0 < before["losses"]["hours_per_week"]
+    # The plan being followed changes in place, and what was done stays done.
+    assert [s["session"] for s in followed["sessions_done"]] == [1]
+    assert "losses" not in {i["block"] for s in followed["plan"]["schedule"] for i in s["items"]}
+    # The report's own plan and later ones follow the same choice.
+    assert client.get(url).json()["study_plan"]["mix"] == followed["plan"]["mix"]
+    assert client.get(f"/api/insights/{run_id}").json()["metrics"]["study_plan"]["mix"] == followed["plan"]["mix"]
+
+    refused = put(**dict.fromkeys(before, "off"))
+    assert refused.status_code == 409 and "at least one" in refused.json()["detail"]
+    assert client.get("/api/study-plan").json()["active"]["plan"]["mix"] == followed["plan"]["mix"]
+    assert put(openings="twice").status_code == 422
+
+
+@pytest.mark.parametrize("hours", [1, 2, 3.5, 5, 12, 20])
+@pytest.mark.parametrize("focus", [
+    {}, {"openings": "more"}, {"tactics": "off", "clock": "more"}, {"mistakes": "less", "losses": "off"},
+])
+def test_no_choice_makes_the_week_longer(metrics: dict, hours: float, focus: dict) -> None:
+    plan = build_study_plan(metrics, hours_per_week=hours, focus=focus)
+    spent = sum(b["hours_per_week"] for b in plan["blocks"])
+    assert 0 < spent <= hours
+    assert all(b["hours_per_week"] >= 0.5 for b in plan["blocks"])
 
 
 def test_a_day_that_has_not_begun_follows_the_choice_of_source(tmp_path) -> None:

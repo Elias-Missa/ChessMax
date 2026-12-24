@@ -108,6 +108,17 @@ def allowed(board_after: chess.Board, reply: Sequence[str]) -> str | None:
     return f"It lets {facts.first} win {_amount(facts.gain)}."
 
 
+def does(board: chess.Board, line: Sequence[str]) -> str | None:
+    """What a tactical line does, for whoever is to move: "Nxe5 wins a piece."."""
+
+    facts = read_line(board, line)
+    if not is_tactic(facts):
+        return None
+    if facts.mate_in:
+        return f"{facts.first} is mate" + (f" in {facts.mate_in}." if facts.mate_in > 1 else ".")
+    return f"{facts.first} wins {_amount(facts.gain)}."
+
+
 def missed(board: chess.Board, best: Sequence[str], tags: Sequence[str] = ()) -> str | None:
     """What the best move would have done. ``board`` is before the move."""
 
@@ -158,4 +169,4 @@ def explain(
     return " ".join(p for p in parts if p)
 
 
-__all__ = ["LineFacts", "allowed", "explain", "missed", "read_line"]
+__all__ = ["LineFacts", "allowed", "does", "explain", "is_tactic", "missed", "read_line"]

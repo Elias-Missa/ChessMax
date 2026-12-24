@@ -1057,6 +1057,12 @@
 .btn-row > * { flex: 1 1 auto; }
 
 .chip-row { display: flex; flex-wrap: wrap; font-size: 0.86rem; gap: 0.4rem 1rem; }
+.set-row { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.set-row a {
+  border: 1px solid var(--border); border-radius: 999px; color: var(--muted);
+  font-size: 0.86rem; padding: 0.35rem 0.75rem; text-decoration: none;
+}
+.set-row a:hover, .set-row a[aria-current] { border-color: var(--accent); color: var(--text); }
 .chip-row input, .eg-toggle input { accent-color: var(--accent); }
 .chip-row span { color: var(--muted); }
 

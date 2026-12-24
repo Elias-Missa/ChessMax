@@ -85,7 +85,8 @@ def first_slips(games: Sequence[Game]) -> dict[str, Any]:
         "found": len(rows),
         "median_move": median(r["move_no"] for r in rows) if rows else None,
         "by_phase": dict(by_phase),
-        "games": rows[:40],
+        # The costliest, not all of them: count with "found".
+        "games": sorted(rows, key=lambda r: -float(r["cost"]))[:40],
     }
 
 

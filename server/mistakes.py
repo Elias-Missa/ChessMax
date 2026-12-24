@@ -144,6 +144,9 @@ class MistakePuzzle:
     time_class: str | None
     opponent: str | None
     caption: str
+    #: ``threats``: which set it belongs to, and the opponent's line when allowed.
+    tactic: str | None = None
+    threat: str | None = None
 
 
 # --------------------------------------------------------------------------- #

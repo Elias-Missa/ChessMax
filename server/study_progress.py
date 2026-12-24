@@ -12,7 +12,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
-from server.study_plan import program, target_value
+from server.study_plan import build_study_plan, clean_focus, program, target_value
 
 #: Where the answers for each block end up: table, time column, extra condition.
 _PRACTICE = "card_id IN (SELECT id FROM practice_cards WHERE kind = '{}')"
@@ -20,7 +20,13 @@ ACTIVITY: dict[str, tuple[tuple[str, str, str], ...]] = {
     "mistakes": (("practice_reviews", "answered_at", _PRACTICE.format("mistake")),),
     "losses": (("practice_reviews", "answered_at", _PRACTICE.format("review")),),
     "openings": (("repertoire_attempts", "timestamp", "1"),),
-    "tactics": (("attempts", "timestamp", "1"),),
+    "tactics": (
+        ("attempts", "timestamp", "1"),
+        ("practice_reviews", "answered_at",
+         "card_id IN (SELECT c.id FROM practice_cards c JOIN mistake_puzzles m "
+         "ON c.ref = CAST(m.id AS TEXT) WHERE c.kind = 'mistake' "
+         "AND m.tactic IN ('allowed', 'missed'))"),
+    ),
     "endgames": (("endgame_results", "created_at", "clock_seconds IS NULL"),),
     "clock": (("endgame_results", "created_at", "clock_seconds IS NOT NULL"),),
     "middlegame": (("hold_results", "timestamp", "mode = 'evalhold'"),),
@@ -55,6 +61,53 @@ def start(
             "VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
             (user_id, run_id, plan["hours_per_week"], plan["weeks"], json.dumps(plan), now),
         ).fetchone()[0])
+
+
+def focus_of(connection: sqlite3.Connection, user_id: int) -> dict[str, str]:
+    """How much of each part this player wants."""
+
+    row = connection.execute("SELECT study_focus FROM users WHERE id = ?", (user_id,)).fetchone()
+    return clean_focus(json.loads(row["study_focus"]) if row and row["study_focus"] else None)
+
+
+def set_focus(connection: sqlite3.Connection, user_id: int, focus: dict[str, str]) -> None:
+    """Save it, and rebuild the plan being followed from the same report.
+
+    Sessions already ticked stay ticked. Raises ``ValueError`` when the plan
+    cannot be rebuilt, and then nothing is saved.
+    """
+
+    focus = clean_focus({**focus_of(connection, user_id), **focus})
+    row = active(connection, user_id)
+    plan = None
+    if row is not None:
+        from server.insights_metrics import current_metrics
+
+        run = connection.execute(
+            "SELECT * FROM insight_runs WHERE run_id = ?", (row["run_id"],)
+        ).fetchone()
+        metrics = None if run is None else current_metrics(connection, run)
+        if metrics is None:
+            raise ValueError(
+                "The report behind this plan is gone. Make a new report and start its plan."
+            )
+        plan = build_study_plan(
+            metrics, hours_per_week=row["hours_per_week"], weeks=row["weeks"], focus=focus
+        )
+        if not plan["available"]:
+            raise ValueError(plan["reason"])
+    with connection:
+        connection.execute(
+            "UPDATE users SET study_focus = ? WHERE id = ?", (json.dumps(focus), user_id)
+        )
+        if plan is not None:
+            connection.execute(
+                "UPDATE study_plans SET plan = ? WHERE id = ?", (json.dumps(plan), row["id"])
+            )
+            connection.execute(
+                "DELETE FROM study_sessions WHERE plan_id = ? AND session > ?",
+                (row["id"], len(plan["schedule"])),
+            )
 
 
 def stop(connection: sqlite3.Connection, user_id: int) -> bool:
@@ -229,4 +282,7 @@ def progress(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]
     }
 
 
-__all__ = ["active", "drill_count", "next_session", "progress", "rules", "set_session", "start", "stop"]
+__all__ = [
+    "active", "drill_count", "focus_of", "next_session", "progress", "rules", "set_focus",
+    "set_session", "start", "stop",
+]

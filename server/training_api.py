@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends
 
 from server import practice, study_progress
 from server.deps import current_user, get_connection
+from server.insights_metrics import current_metrics
 
 #: mode -> count, successes and the newest time, all for one player.
 _RESULTS = {
@@ -26,6 +27,10 @@ _RESULTS = {
     "mistakes": "SELECT COUNT(*), SUM(r.remembered), MAX(r.answered_at) "
     "FROM practice_reviews r JOIN practice_cards c ON c.id = r.card_id "
     "WHERE c.kind = 'mistake' AND r.user_id = ?",
+    "threats": "SELECT COUNT(*), SUM(r.remembered), MAX(r.answered_at) "
+    "FROM practice_reviews r JOIN practice_cards c ON c.id = r.card_id "
+    "JOIN mistake_puzzles m ON c.ref = CAST(m.id AS TEXT) "
+    "WHERE c.kind = 'mistake' AND m.tactic = 'allowed' AND r.user_id = ?",
     "practice": "SELECT COUNT(*), SUM(remembered), MAX(answered_at) "
     "FROM practice_reviews WHERE user_id = ?",
     "playout": "SELECT COUNT(*), SUM(result = 'win'), MAX(timestamp) FROM playouts "
@@ -50,17 +55,19 @@ def recommended(connection: sqlite3.Connection, user_id: int) -> dict[str, dict[
         plan = json.loads(saved["plan"])
     else:
         row = connection.execute(
-            "SELECT json_extract(metrics, '$.study_plan') AS plan FROM insight_runs "
+            "SELECT * FROM insight_runs "
             "WHERE user_id = ? AND status = 'complete' AND metrics IS NOT NULL "
             "ORDER BY created_at DESC LIMIT 1",
             (user_id,),
         ).fetchone()
-        plan = json.loads(row["plan"]) if row and row["plan"] else {}
+        plan = ((current_metrics(connection, row) or {}).get("study_plan") or {}) if row else {}
     out: dict[str, dict[str, str]] = {}
     for block in plan.get("blocks") or []:
         for drill in block.get("drills") or []:
             route = str(drill.get("route") or "")
             mode = _ROUTE_MODE.get(route.split("?")[0])
+            if route.endswith("tactics=allowed"):
+                mode = "threats"
             if mode and mode not in out:
                 out[mode] = {"why": str(block.get("title") or ""), "route": route}
     return out

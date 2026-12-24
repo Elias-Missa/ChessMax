@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS users (
     lichess_username TEXT,
     timezone TEXT,
     settings TEXT,
+    study_focus TEXT,                        -- how much of each part the study plan gets
     is_dev INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -241,6 +242,9 @@ CREATE TABLE IF NOT EXISTS mistake_puzzles (
     time_class TEXT,
     opponent TEXT,
     caption TEXT,
+    tactic TEXT,                             -- allowed|missed|other; null until sorted
+    threat TEXT,                             -- the opponent's answer, UCI, when allowed
+    standing TEXT,                           -- the same threat before the move; '' for none
     solved INTEGER NOT NULL DEFAULT 0,
     attempts INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

@@ -6,6 +6,7 @@ import { untilText } from "./practice.js";
 const MODES = [
   ["practice", "/training/practice", "Practice", "Everything you missed, back when it is due.", 10],
   ["mistakes", "/training/mistakes", "Your Mistakes", "Positions from your own games, as puzzles.", 10],
+  ["threats", "/training/mistakes?tactics=allowed", "What Are They Threatening?", "Tactics that got through in your own games. Find them first, then stop them.", 10],
   ["endgame", "/training/endgame", "Endgame Arena", "Hold draws, convert wins and save losses.", 15],
   ["forced", "/training/forced", "Forced Lines", "Calculate the whole line before you move.", 10],
   ["evalhold", "/training/eval-hold", "Eval Hold", "Play solid moves in a row without a slip.", 10],

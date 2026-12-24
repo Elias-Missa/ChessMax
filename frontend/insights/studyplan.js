@@ -187,6 +187,14 @@
     try { take(await api("/api/study-plan", { method: "DELETE" })); } catch (error) { say(error.message); }
   }
 
+  /** Turn one part up, down or off. The server keeps it for every later plan. */
+  async function setFocus(part, value) {
+    try {
+      take(await api("/api/study-plan/focus", { method: "PUT", body: { focus: { [part]: value } } }));
+      await refetch();
+    } catch (error) { say(error.message); }
+  }
+
   async function tick(session, done) {
     try {
       take(await api("/api/study-plan/session", { method: "POST", body: { week, session, done } }));
@@ -261,12 +269,14 @@
     }
     if (!plan.available) {
       return `<div class="sp-empty"><h2>Not enough to plan from</h2>
-        <p>${escapeHtml(plan.reason || "There are too few games to say anything specific.")}</p></div>`;
+        <p>${escapeHtml(plan.reason || "There are too few games to say anything specific.")}</p></div>${
+          (plan.mix || []).length ? `<div class="sp-wrap">${mixHtml()}</div>` : ""}`;
     }
     const study = plan.blocks || [];
     const habits = plan.habits || [];
     return `<div class="sp-wrap">
       ${showActive ? progressHtml() + scheduleHtml() : heroHtml()}
+      ${mixHtml()}
       <section>
         <div class="sp-head"><h2>What to work on</h2>
           <span>${study.length} block${study.length === 1 ? "" : "s"} ·
@@ -281,6 +291,25 @@
       ${showActive ? "" : watchingHtml()}
       ${showActive ? arcHtml() : `<div class="sp-cols">${scheduleHtml()}${arcHtml()}</div>`}
     </div>`;
+  }
+
+  const FOCUS = [["off", "Off"], ["less", "Less"], ["normal", "Normal"], ["more", "More"]];
+
+  /** How the week is shared out, and the player's say in it. */
+  function mixHtml() {
+    const mix = shown().mix || [];
+    if (!mix.length) return "";
+    return `<section class="sp-card">
+      <div class="sp-head"><h2>Your week</h2><span>Turn a part up, down or off. The rest shares the time</span></div>
+      <div class="sp-mix">${mix.map((part) => `
+        <div class="sp-part${part.focus === "off" ? " is-off" : ""}" role="group" aria-label="${escapeHtml(part.name)}">
+          <b>${escapeHtml(part.name)}</b>
+          <span>${part.hours_per_week ? `${hrs(part.hours_per_week)} a week` : part.focus === "off" ? "Off" : "Does not fit this week"}</span>
+          <div class="sp-seg">${FOCUS.map(([value, label]) =>
+            `<button type="button" data-part="${escapeHtml(part.id)}" data-value="${value}" data-focus="mix-${escapeHtml(part.id)}-${value}"`
+            + ` aria-pressed="${value === part.focus}" class="${value === part.focus ? "is-on" : ""}">${label}</button>`).join("")}</div>
+        </div>`).join("")}</div>
+    </section>`;
   }
 
   /** "0 to 64": the honest answer, since no plan is worth one exact number. */
@@ -515,6 +544,9 @@
     });
     overlay.querySelectorAll("[data-weeks]").forEach((btn) => {
       btn.onclick = () => setBudget({ weeks: Number(btn.dataset.weeks) });
+    });
+    overlay.querySelectorAll("[data-part]").forEach((btn) => {
+      btn.onclick = () => setFocus(btn.dataset.part, btn.dataset.value);
     });
     overlay.querySelectorAll("[data-tick]").forEach((box) => {
       box.onchange = () => tick(Number(box.dataset.tick), box.checked);

@@ -226,6 +226,15 @@ def _arena_clock(connection: sqlite3.Connection) -> None:
     ))
 
 
+def _own_tactics(connection: sqlite3.Connection) -> None:
+    """Which mistakes were tactics, missed or allowed, and what the player studies."""
+
+    add_columns(connection, "mistake_puzzles", (
+        ("tactic", "TEXT"), ("threat", "TEXT"), ("standing", "TEXT"),
+    ))
+    add_columns(connection, "users", (("study_focus", "TEXT"),))
+
+
 def _unusable_rows(connection: sqlite3.Connection) -> None:
     """Free the space of a cache and an index that nothing can use any more."""
 
@@ -290,6 +299,7 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (18, "daily sessions from the study plan", _daily_study),
     (19, "reports on rated games only", _rated_reports),
     (20, "arena games on the clock", _arena_clock),
+    (21, "own tactics and study focus", _own_tactics),
 )
 
 

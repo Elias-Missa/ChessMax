@@ -13,11 +13,9 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
-import chess
-
 from core.evaluation import cp_for_win_prob
 from core.grading import MISTAKE_MIN, is_blunder
-from server import insights_games, when
+from server import insights_games, threats, when
 from server.findings import tactic_label
 from server.game_identity import game_url
 from server.reviews import ensure_graded
@@ -34,10 +32,12 @@ from server.insights_pro import (
 
 #: Raise this whenever a stored report would come out differently. A run made by
 #: an older version is measured again, from its stored reviews, when it is opened.
-METRICS_VERSION = 6
+METRICS_VERSION = 7
 
 PRACTICE_DELTA_W = MISTAKE_MIN
 PRACTICE_FINDABILITY_MIN = 60
+#: Positions one report keeps of each kind (tactics allowed, tactics missed, others).
+PRACTICE_SET = 40
 
 
 def load_run_rows(
@@ -678,20 +678,6 @@ def _eval_after(move: Any, detail: dict[str, Any], white_moved: bool) -> int | N
     return cp_for_win_prob(float(move["win_prob"]) - float(move["delta_w"]) / 100.0)
 
 
-def _line_uci(fen: Any, line: dict[str, Any]) -> list[str]:
-    """The engine's main line as UCI, as far as it can be replayed."""
-
-    out: list[str] = []
-    if fen:
-        board = chess.Board(str(fen))
-        for san in line.get("pv_san") or []:
-            try:
-                out.append(board.push_san(san).uci())
-            except ValueError:
-                break
-    return out or ([str(line["uci"])] if line.get("uci") else [])
-
-
 def _compute_practice_flags(
     game_rows: list[Any],
     moves_by_review: dict[str, list[Any]],
@@ -705,7 +691,7 @@ def _compute_practice_flags(
         meta = game_meta.get(rid)
         if meta is None:
             continue
-        for m in moves:
+        for m, answer in zip(moves, [*moves[1:], None]):
             if not m["is_user_move"]:
                 continue
             dw = float(m["delta_w"] or 0)
@@ -723,6 +709,9 @@ def _compute_practice_flags(
             lines = detail.get("top_lines") or []
             best = (lines[0] or {}) if lines else {}
             best_uci = best.get("uci")
+            tactic, threat = threats.of_details(
+                detail, _parse_detail(answer["detail"]) if answer is not None else None
+            )
             played_cp = _eval_after(m, detail, meta["user_color"] == "white")
             items.append({
                 "review_id": rid,
@@ -736,7 +725,9 @@ def _compute_practice_flags(
                 "move_uci": detail.get("move_uci"),
                 "best_uci": best_uci,
                 "best_san": best.get("san"),
-                "line": _line_uci(detail.get("fen_before"), best),
+                "line": threats.line_uci(detail.get("fen_before"), best),
+                "tactic": tactic,
+                "threat": threat,
                 "eval_before_cp": detail.get("eval_cp"),
                 "eval_played_cp": played_cp,
                 "tags": _json_list(m["tactic_tags"]),
@@ -752,10 +743,16 @@ def _compute_practice_flags(
             })
 
     items.sort(key=lambda x: -float(x["delta_w"]))
-    # Cap the practice set size shown/stored per run
-    items = items[:40]
+    room = dict.fromkeys(threats.SETS, PRACTICE_SET)
+    kept = []
+    for item in items:
+        if room[item["tactic"]]:
+            room[item["tactic"]] -= 1
+            kept.append(item)
+    items = kept
     return {
         "count": len(items),
+        "sets": {kind: PRACTICE_SET - left for kind, left in room.items()},
         "full_tier_sample": full_sample,
         "delta_w_threshold": PRACTICE_DELTA_W,
         "findability_min": PRACTICE_FINDABILITY_MIN,
@@ -827,7 +824,8 @@ def persist_practice_flags(
 
     connection.execute("DELETE FROM insight_flags WHERE run_id = ?", (run_id,))
     inserted = 0
-    for item in practice.get("items") or []:
+    # The queue shows the newest first, so the costliest go in last.
+    for item in reversed(practice.get("items") or []):
         fen = item.get("fen")
         best = item.get("best_uci")
         played = item.get("move_uci")
@@ -911,6 +909,8 @@ def insert_practice_puzzle(
             f"{float(item.get('delta_w') or 0):.0f} points of winning chances. "
             f"The move was {item.get('best_san') or best}."
         ),
+        tactic=item.get("tactic"),
+        threat=" ".join(item.get("threat") or []) or None,
     ))
 
 
@@ -928,7 +928,7 @@ def practice_from_reviews(
     run_id = _start_run(connection, user_id, username, datetime.now(timezone.utc), source)
     made = sum(
         insert_practice_puzzle(connection, user_id, run_id, item) is not None
-        for item in items
+        for item in reversed(items)
     )
     _update_run(
         connection, run_id, status="done", games_scanned=len(review_ids),
@@ -951,7 +951,7 @@ def current_metrics(connection: Any, run: Any) -> dict[str, Any] | None:
     except json.JSONDecodeError:
         return None
     zone = connection.execute(
-        "SELECT timezone FROM users WHERE id = ?", (run["user_id"],)
+        "SELECT timezone, study_focus FROM users WHERE id = ?", (run["user_id"],)
     ).fetchone()
     stale = stored.get("version") != METRICS_VERSION or (
         zone is not None and stored.get("timezone") != zone["timezone"]
@@ -959,7 +959,10 @@ def current_metrics(connection: Any, run: Any) -> dict[str, Any] | None:
     if stale and run["status"] == "complete":
         fresh = recompute_run_metrics(connection, run["run_id"], keep=stored)
         if fresh is not None:
-            return fresh
+            stored = fresh
+    if zone is not None and zone["study_focus"]:
+        # The stored copy is the plan for somebody who changed nothing.
+        stored["study_plan"] = build_study_plan(stored, focus=json.loads(zone["study_focus"]))
     return ensure_study_plan(ensure_narrative(stored))
 
 

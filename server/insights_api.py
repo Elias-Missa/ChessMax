@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from pipeline import chesscom
-from server import db
+from server import db, study_progress
 from server.deps import current_user, get_connection
 from server.insights_metrics import current_metrics
 from server.insights_run import ALL_TIME_CLASSES, run_insights
@@ -338,7 +338,10 @@ def build_insights_router(app: FastAPI) -> APIRouter:
                 status_code=409,
                 detail="This run has no metrics yet — wait for it to finish.",
             )
-        plan = build_study_plan(metrics, hours_per_week=hours_per_week, weeks=weeks)
+        plan = build_study_plan(
+            metrics, hours_per_week=hours_per_week, weeks=weeks,
+            focus=study_progress.focus_of(connection, int(user["id"])),
+        )
         return {"run_id": run_id, "study_plan": plan}
 
     @router.post("/insights/{run_id}/recompute")

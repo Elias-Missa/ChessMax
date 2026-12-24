@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import chess
 from fastapi.testclient import TestClient
 
 from server import db
@@ -204,6 +205,10 @@ def _install_fake_generate(client: TestClient) -> None:
         {"move": "f3g5", "eval": 300, "pv": ["f3g5", "d7d6"]},
         {"move": "f1c4", "eval": 120},
     ]
+    # Black's answer to the move played, which says whether it allowed a tactic.
+    after = chess.Board(FENS[MISTAKE_PLY])
+    after.push_uci("f1c4")
+    script[after.fen()] = [{"move": "g8f6", "eval": -120, "pv": ["g8f6"]}]
 
     def fake_generate(connection, **kw: Any) -> dict[str, int]:
         return generate_mistakes(

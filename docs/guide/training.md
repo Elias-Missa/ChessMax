@@ -17,6 +17,17 @@
 
 One spaced-repetition queue for missed puzzles, mistakes from games, repertoire moves and flagged positions. A mode adds a card and reports the answer; it does not keep a schedule of its own. The schedule is FSRS-5 with its published weights, not fitted to chess; `practice_reviews` keeps every answer for a refit. Cards export as text for Anki. "Your Mistakes" is the same queue limited to games.
 
+## Your own tactics (`server/threats.py`)
+
+Every mistake is in one set: `allowed` (the answer to it won material or mated), `missed` (the best move did) or `other`. The reading is the report's (`findings.tactic_of`), from stored engine lines; a mistake without a stored review is sorted by a short search when its set is opened. `/training/mistakes?tactics=allowed` opens one set.
+
+**An allowed tactic is asked in two steps**: play it for the opponent, then play a move that stops it. Both must be right for the card to count, and `practice_cards.step` is `ASKING` during the first.
+
+- `threat`: it was threatened before the player moved, so the turn is passed over. A search of that position finds the same move. The move played in the game is not shown.
+- `allows`: the player's own move made it possible, so that move is shown. This is the usual case: 118 of 175 in one real report, against 45 standing threats and 12 where the player was in check.
+
+A report keeps up to 40 positions of each set (`PRACTICE_SET`).
+
 ## Hold modes, Guess, Forced Lines (`server/modes.py`)
 
 Eval Hold and Defense Gym are one state machine. They judge by winning chances (`STRICTNESS`: 15, 10 or 5 points), not centipawns. Forced Lines accepts any line within tolerance. Guess asks for evaluation and sharpness.

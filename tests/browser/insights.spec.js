@@ -70,6 +70,14 @@ test("make a report, act on it, and follow its plan", async ({ page }) => {
     await expect(page.locator(".sp-hero")).toContainText(/1 of \d+ sessions done/);
     await page.reload();
     await expect(page.locator("[data-tick]").first()).toBeChecked();
+    const openings = page.getByRole("group", { name: "Openings" });
+    await openings.getByRole("button", { name: "Off" }).click();
+    await expect(openings.getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator('.sp-block[data-block="openings"]')).toHaveCount(0);
+    await openings.getByRole("button", { name: "More" }).click();
+    await expect(openings).toContainText("a week");
+    await expect(page.locator('.sp-block[data-block="openings"]')).toHaveCount(1);
+    await expect(page.locator("[data-tick]").first()).toBeChecked();
     await page.getByRole("button", { name: "Do today's session" }).click();
     await expect(page.locator("#dySource")).toContainText(/Session 2 of \d in week 1 of 4/);
     await page.getByRole("button", { name: "Choose my own phases" }).click();

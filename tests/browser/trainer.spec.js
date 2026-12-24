@@ -147,3 +147,28 @@ test("a guess is compared with the engine", async ({ page }) => {
   await page.locator("#guess-submit").click();
   await expect(page.locator("#guess-reveal")).toContainText("Actual:", { timeout: 30000 });
 });
+
+test("a tactic that got through is found for the opponent, then stopped", async ({ page }) => {
+  await page.request.post("/test/mistakes");
+  await page.goto("/training/mistakes?tactics=allowed");
+  const status = page.locator("#view-mistakes [data-el=status]");
+  const chip = page.locator("#view-mistakes .set-row a[aria-current]");
+  await expect(status).toContainText("look at White first. What are they threatening?");
+  await expect(page.locator("#topbar-tagline")).toContainText("What are they threatening?");
+  await expect(chip).toHaveText("What are they threatening? 2");
+  await move(page, "h5f7");
+  await expect(status).toHaveText("Right. Qxf7# is mate. Now play a move that stops it.");
+  await move(page, "g7g6");
+  await expect(status).toHaveText("Correct.");
+  await page.locator("#view-mistakes [data-el=next]").click();
+  await expect(status).toHaveText("You played g4 here. What does it allow? Play Black's answer.");
+  await move(page, "a7a6");
+  await expect(status).toHaveText("Missed.");
+  await expect(page.locator("#view-mistakes [data-el=feedback]")).toContainText("It allows Qh4# (green). Qh4# is mate.");
+  await page.locator("#view-mistakes [data-el=retry]").click();
+  await move(page, "d8h4");
+  await expect(status).toHaveText("That is the move.");
+  await page.locator("#view-mistakes .set-row a", { hasText: "Tactics you missed" }).click();
+  await expect(status).toHaveText("No missed tactic from your games yet.");
+  await expect(page).toHaveURL(/tactics=missed$/);
+});

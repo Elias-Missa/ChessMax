@@ -7,6 +7,7 @@ is replaced by the games in ``games.json``, played by ``demo_player``.
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
 import tempfile
 import urllib.parse
@@ -21,10 +22,13 @@ sys.path.insert(0, str(ROOT))
 
 import chess  # noqa: E402
 import uvicorn  # noqa: E402
+from fastapi import Depends  # noqa: E402
+from fastapi.routing import APIRoute  # noqa: E402
 
 from core import openings  # noqa: E402
 from pipeline.seed_demo import DEMO_POSITIONS, DemoPosition, seed_demo_positions  # noqa: E402
 from server import db, opening_cache  # noqa: E402
+from server.deps import current_user, get_connection  # noqa: E402
 from server.main import create_app  # noqa: E402
 
 POSITIONS = (
@@ -83,6 +87,36 @@ def explorer(url: str, _agent: str) -> dict:
     return {"moves": rows, "topGames": [], **{k: sum(r[k] for r in rows) for k in ("white", "draws", "black")}}
 
 
+#: One position where the player's move allows mate, one where mate is threatened.
+MISTAKES = (
+    ("rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2", "g2g4", "e2e4"),
+    ("r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3", "g8f6", "g7g6"),
+)
+
+
+def add_mistakes(
+    connection: sqlite3.Connection = Depends(get_connection),
+    user: sqlite3.Row = Depends(current_user),
+) -> dict[str, int]:
+    """Give the signed-in account the two mistakes, as a report would."""
+
+    run = connection.execute(
+        "INSERT INTO mistake_runs (user_id, chesscom_user, since_date) VALUES (?, 'x', '2026-01-01')",
+        (user["id"],),
+    ).lastrowid
+    for fen, played, best in MISTAKES:
+        side = fen.split()[1]
+        connection.execute(
+            "INSERT INTO mistake_puzzles (user_id, run_id, bucket, fen, side_to_move, user_color, "
+            "best_move, solution_moves, user_actual_move, eval_before_cp, eval_best_cp, "
+            "eval_played_cp, ply_number, opponent) "
+            "VALUES (?, ?, 'blunder', ?, ?, ?, ?, ?, ?, 0, 0, -9000, 1, 'a rival')",
+            (user["id"], run, fen, side, side, best, best, played),
+        )
+    connection.commit()
+    return {"added": len(MISTAKES)}
+
+
 def main() -> None:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
     with tempfile.TemporaryDirectory() as folder:
@@ -91,6 +125,7 @@ def main() -> None:
         connection = db.connect(database)
         seed_demo_positions(connection, POSITIONS)
         connection.close()
+        app.router.routes.insert(0, APIRoute("/test/mistakes", add_mistakes, methods=["POST"]))
         opening_cache.FETCH_JSON = explorer
         app.state.fetch_json = chesscom
         app.state.fetch_text = lambda *_args, **_kwargs: ""  # a Lichess account without games

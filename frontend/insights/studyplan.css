@@ -126,6 +126,15 @@
   font-weight: 600;
 }
 
+.sp-mix { display: grid; }
+.sp-part {
+  display: grid; grid-template-columns: minmax(8rem, 1fr) 8.5rem auto; align-items: center;
+  gap: 0.3rem 1rem; padding: 0.55rem 0; border-top: 1px solid var(--sp-line);
+}
+.sp-part b { font-size: 0.92rem; }
+.sp-part > span { font-size: 0.82rem; color: var(--sp-dim); }
+.sp-part.is-off b { color: var(--sp-mute); }
+
 .sp-print {
   border: 1px solid var(--sp-line);
   border-radius: 8px;
@@ -533,6 +542,9 @@ button.sp-drill:hover { border-color: rgba(232, 165, 61, 0.4); background: #2226
   .sp-title { flex: 1 1 60%; }
   .sp-controls { width: 100%; margin-left: 0; flex-wrap: wrap; }
   .sp-ctl > span { min-width: 3.6rem; }
+  .sp-part { grid-template-columns: minmax(0, 1fr) auto; }
+  .sp-part .sp-seg { grid-column: 1 / -1; }
+  .sp-part .sp-seg button { flex: 1; padding: 0.5rem 0.4rem; }
   .sp-scroll { padding: 1.1rem 0.8rem 4rem; }
 }
 

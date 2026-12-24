@@ -10,6 +10,16 @@ const KINDS = {
   puzzle: "Missed puzzle", mistake: "From your game", repertoire: "Your repertoire", review: "Saved in review",
 };
 
+/** Parts of "Your Mistakes", each with its own address. */
+const SETS = [
+  ["", "All"], ["allowed", "What are they threatening?"], ["missed", "Tactics you missed"], ["other", "Other mistakes"],
+];
+const SET_EMPTY = {
+  allowed: "No position from your games where a tactic got through yet.",
+  missed: "No missed tactic from your games yet.",
+  other: "Nothing here yet.",
+};
+
 /** "in 3 days", "in 10 minutes" */
 export function untilText(iso) {
   const minutes = Math.round((new Date(iso) - Date.now()) / 60000);
@@ -20,7 +30,7 @@ export function untilText(iso) {
 }
 
 function queueView(name, kinds, { tagline, about, empty }) {
-  const s = { card: null, chess: null, locked: true, lastMove: undefined, shapes: [], result: null, early: false };
+  const s = { card: null, chess: null, locked: true, lastMove: undefined, shapes: [], result: null, early: false, asking: null, set: "" };
   const root = el(`view-${name}`);
   root.innerHTML = `
     <div class="card mode-header-card">
@@ -29,6 +39,8 @@ function queueView(name, kinds, { tagline, about, empty }) {
     </div>
     ${kinds.length > 1 ? `<div class="card chip-row" data-el="kinds">${Object.entries(KINDS).map(([k, label]) => (
       `<label><input type="checkbox" value="${k}" checked /> ${label} <span data-count="${k}"></span></label>`)).join("")}</div>` : ""}
+    ${name === "mistakes" ? `<nav class="set-row" aria-label="Which mistakes">${SETS.map(([key, label]) => (
+      `<a href="/training/mistakes${key ? `?tactics=${key}` : ""}" data-set="${key}">${label} <span data-set-count></span></a>`)).join("")}</nav>` : ""}
     <div class="card" data-el="cardBox">
       <p class="mode-kind" data-el="kind"></p>
       <p class="mode-status" data-el="status" data-status>Loading…</p>
@@ -47,25 +59,50 @@ function queueView(name, kinds, { tagline, about, empty }) {
   const ui = Object.fromEntries(
     Array.from(root.querySelectorAll("[data-el]"), (node) => [node.dataset.el, node]),
   );
+  /** Beside the board, and above it: on a phone the panel is out of sight. */
+  const say = (text) => {
+    ui.status.textContent = text;
+    if (isShowing(name)) el("topbar-tagline").textContent = text;
+  };
   const chosen = () => (ui.kinds
     ? Array.from(ui.kinds.querySelectorAll("input:checked"), (box) => box.value) : kinds);
 
+  const query = () => {
+    const q = new URLSearchParams(chosen().map((k) => ["kind", k]));
+    if (s.set) q.set("tactics", s.set);
+    if (s.early) q.set("early", "true");
+    return q;
+  };
+
   function position() {
     if (!s.chess) return null;
-    const side = colorName(s.card.side_to_move);
+    // While the threat is asked, the player moves the opponent's pieces.
     return {
-      chess: s.chess, orientation: side, movable: s.locked ? null : side,
+      chess: s.chess, orientation: colorName(s.card.side_to_move),
+      movable: s.locked ? null : colorName(s.chess.turn()),
       lastMove: s.lastMove, shapes: s.shapes,
     };
   }
 
   function restart() {
-    s.chess = chessAt(s.card.fen);
-    Object.assign(s, { locked: false, lastMove: undefined, shapes: [], result: null });
+    const { ask } = s.card;
+    s.chess = chessAt(ask ? ask.fen : s.card.fen);
+    Object.assign(s, {
+      locked: false, lastMove: ask && ask.move_uci ? lastOf(ask.move_uci) : undefined,
+      shapes: [], result: null, asking: ask || null, retrying: null,
+    });
     ui.feedback.className = "feedback hidden";
+    if (ask) {
+      const them = s.card.side_to_move === "w" ? "Black" : "White";
+      say(ask.form === "threat"
+        ? `It is your move, but look at ${them} first. What are they threatening? Play their move.`
+        : `You played ${ask.move_san} here. What does it allow? Play ${them}'s answer.`);
+      buttons();
+      return;
+    }
     const n = s.card.moves_to_find;
-    ui.status.textContent = `${s.card.side_to_move === "w" ? "White" : "Black"} to move. ${
-      s.card.kind === "repertoire" ? "Play the move from your repertoire." : n > 1 ? `Find ${n} moves.` : "Find the move."}`;
+    say(`${s.card.side_to_move === "w" ? "White" : "Black"} to move. ${
+      s.card.kind === "repertoire" ? "Play the move from your repertoire." : n > 1 ? `Find ${n} moves.` : "Find the move."}`);
     buttons();
   }
 
@@ -81,20 +118,22 @@ function queueView(name, kinds, { tagline, about, empty }) {
   }
 
   async function next() {
-    const query = new URLSearchParams(chosen().map((k) => ["kind", k]));
-    if (s.early) query.set("early", "true");
-    const { card, summary } = await api(`/api/practice/next?${query}`);
+    const wanted = s.set;
+    const { card, summary } = await api(`/api/practice/next?${query()}`);
+    if (wanted !== s.set) return;  // another set was opened meanwhile
     s.card = card;
     counts(summary);
     if (card) {
       ui.kind.textContent = card.title || KINDS[card.kind];
       restart();
     } else {
-      const total = chosen().reduce((sum, k) => sum + summary.by_kind[k].total, 0);
+      const total = s.set ? summary.mistake_sets[s.set].total
+        : chosen().reduce((sum, k) => sum + summary.by_kind[k].total, 0);
       s.chess = null;
       ui.kind.textContent = "";
-      ui.status.textContent = !total ? empty
-        : `All caught up. ${summary.next_due_at ? `The next one is due ${untilText(summary.next_due_at)}.` : ""}`;
+      say(!total ? (SET_EMPTY[s.set] || empty)
+        : s.set ? "All caught up here. They come back when they are due."
+          : `All caught up. ${summary.next_due_at ? `The next one is due ${untilText(summary.next_due_at)}.` : ""}`);
       ui.feedback.className = "feedback hidden";
       buttons();
       ui.early.classList.toggle("hidden", !total);
@@ -103,7 +142,15 @@ function queueView(name, kinds, { tagline, about, empty }) {
   }
 
   function counts(summary) {
-    const waiting = chosen().reduce((n, k) => n + summary.by_kind[k].due + summary.by_kind[k].new, 0);
+    const all = summary.mistake_sets;
+    const waiting = s.set ? all[s.set].due + all[s.set].new
+      : chosen().reduce((n, k) => n + summary.by_kind[k].due + summary.by_kind[k].new, 0);
+    for (const link of root.querySelectorAll("[data-set]")) {
+      const { set } = link.dataset;
+      const part = set ? all[set] : summary.by_kind.mistake;
+      link.querySelector("span").textContent = String(part.due + part.new);
+      if (set === s.set) link.setAttribute("aria-current", "true"); else link.removeAttribute("aria-current");
+    }
     ui.due.textContent = `${waiting} to do`;
     for (const node of root.querySelectorAll("[data-count]")) {
       const k = summary.by_kind[node.dataset.count];
@@ -117,7 +164,7 @@ function queueView(name, kinds, { tagline, about, empty }) {
     if (!played) { refresh(); return; }
     sound(played);
     Object.assign(s, { locked: true, lastMove: lastOf(uci) });
-    ui.status.textContent = "Checking…";
+    say("Checking…");
     refresh();
     const { card } = s;
     let r;
@@ -125,19 +172,23 @@ function queueView(name, kinds, { tagline, about, empty }) {
       r = await api(`/api/practice/${card.card_id}/attempt`, { method: "POST", body: { move: uci } });
     } catch (error) {
       // The server starts a card from its first move, so the board does too.
-      await api(`/api/practice/next?kind=${card.kind}`).catch(() => {});
+      await api(`/api/practice/next?${query()}`).catch(() => {});
       restart();
-      ui.status.textContent = error.message;
+      say(error.message);
       refresh();
       return;
     }
     if (s.card !== card) return;
-    if (r.status === "continue") {
+    if (r.status === "continue" && r.threat) {
+      s.chess = chessAt(r.fen);
+      Object.assign(s, { locked: false, lastMove: undefined, shapes: [arrow(r.best_uci, "red")], asking: null });
+      say(`${r.alternative ? `That works too. The strongest was ${r.best_san}.` : "Right."} ${r.says || ""} Now play a move that stops it.`);
+    } else if (r.status === "continue") {
       await delay(REPLY_DELAY_MS);
       const reply = play(s.chess, r.reply_uci);
       if (reply) sound(reply);
       Object.assign(s, { locked: false, lastMove: lastOf(r.reply_uci) });
-      ui.status.textContent = "Right. Find the next move.";
+      say("Right. Find the next move.");
     } else {
       finish(r, uci);
     }
@@ -156,7 +207,9 @@ function queueView(name, kinds, { tagline, about, empty }) {
       s.chess = chessAt(r.position);
       s.lastMove = undefined;
       s.shapes = [arrow(r.best_uci, "green"), arrow(uci, "red")];
-      lines.push(`You played ${escapeHtml(r.played_san)} (red). The move was <strong>${escapeHtml(r.best_san)}</strong> (green).`);
+      lines.push(r.threat
+        ? `Not ${escapeHtml(r.played_san)} (red). ${r.form === "threat" ? "They were threatening" : "It allows"} <strong>${escapeHtml(r.best_san)}</strong> (green). ${escapeHtml(r.says || "")}`
+        : `You played ${escapeHtml(r.played_san)} (red). The move was <strong>${escapeHtml(r.best_san)}</strong> (green).`);
       if (r.game_move_uci && ![r.best_uci, uci].includes(r.game_move_uci)) {
         s.shapes.push(arrow(r.game_move_uci, "yellow"));
       }
@@ -168,7 +221,7 @@ function queueView(name, kinds, { tagline, about, empty }) {
     if (/^https:\/\//.test(r.game_url || "")) {
       lines.push(`<a href="${escapeHtml(r.game_url)}" target="_blank" rel="noopener">See the game</a>`);
     }
-    ui.status.textContent = solved ? "Correct." : "Missed.";
+    say(solved ? "Correct." : "Missed.");
     ui.feedback.className = `feedback ${solved ? "pass" : "fail"}`;
     ui.feedback.innerHTML = lines.map((l) => `<p>${l}</p>`).join("")
       + `<p class="hint">Back ${untilText(r.due_at)}.</p>`;
@@ -176,7 +229,7 @@ function queueView(name, kinds, { tagline, about, empty }) {
   }
 
   const report = (work) => async () => {
-    try { await work(); } catch (error) { ui.status.textContent = error.message; }
+    try { await work(); } catch (error) { say(error.message); }
   };
   ui.next.addEventListener("click", report(next));
   ui.skip.addEventListener("click", report(async () => {
@@ -192,7 +245,7 @@ function queueView(name, kinds, { tagline, about, empty }) {
     const { result } = s;
     s.chess = chessAt(result.position);
     Object.assign(s, { locked: false, lastMove: undefined, shapes: [], retrying: result });
-    ui.status.textContent = "Try it again.";
+    say("Try it again.");
     refresh();
   });
   ui.replay.addEventListener("click", async () => {
@@ -221,7 +274,7 @@ function queueView(name, kinds, { tagline, about, empty }) {
       s.lastMove = lastOf(uci);
       s.locked = true;
       s.retrying = null;
-      ui.status.textContent = right ? "That is the move." : "Not that one either.";
+      say(right ? "That is the move." : "Not that one either.");
       refresh();
       if (!right) {
         await delay(REPLY_DELAY_MS);
@@ -229,11 +282,13 @@ function queueView(name, kinds, { tagline, about, empty }) {
         Object.assign(s, { lastMove: undefined, shapes: [arrow(result.best_uci, "green")] });
       }
     },
-    async enter() {
+    async enter(given) {
       s.early = false;
+      const set = SETS.some(([key]) => key === given.get("tactics")) && name === "mistakes" ? given.get("tactics") : "";
+      if (set !== s.set) Object.assign(s, { set, card: null, chess: null, locked: true });
       s.retrying = null;
       if (ui.extra && name === "mistakes") await scanCard(ui.extra, next);
-      if (!s.card || s.result) await next();
+      if (!s.card || s.result) await next(); else say(ui.status.textContent);
     },
   });
 }

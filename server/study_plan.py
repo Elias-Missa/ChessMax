@@ -22,6 +22,10 @@ session of every week, and the daily check-in hands them out one at a time.
 **Hours are a budget, not a wish list.** Blocks share the week in proportion to
 what they cost the player; what does not fit is dropped.
 
+**The player has the last word.** ``focus`` turns any part up, down or off
+(``FOCUS``), after the split above is made. The clock starts switched off: its
+rules stay, and its hours go to tactics until the player turns it on.
+
 **The gain is a range.** Its low end counts only clear findings at the smallest
 cost their interval allows. Its high end counts every block, capped by what was
 measurably given away and by how fast anybody improves. How much an hour of
@@ -45,7 +49,7 @@ from server.findings import by_id, leaks, tactic_label
 from core.endgame import CLOCK_CHOICES
 from server.insights_pro import rating_difference
 
-PLAN_SCHEMA = "plan-3"
+PLAN_SCHEMA = "plan-4"
 
 DEFAULT_HOURS_PER_WEEK = 5.0
 DEFAULT_WEEKS = 4
@@ -94,6 +98,22 @@ STUDY_MODEL: dict[str, dict[str, float]] = {
     "calculation": {"ceiling": 0.35, "half_hours": 14.0},
     "clock": {"ceiling": 0.50, "half_hours": 6.0},
 }
+
+#: What the player can set for each part, and what it does to the hours.
+#: PLACEHOLDER factors: one step has to be felt, and none may empty the week.
+FOCUS = {"off": 0.0, "less": 0.5, "normal": 1.0, "more": 2.0}
+#: Drills on a running clock are asked for, not given. The rules cost nothing
+#: and stay, and the time goes to what the clock is short for.
+DEFAULT_FOCUS = {"clock": "off"}
+HOURS_GO_TO = {"clock": "tactics"}
+MIX_NAMES = {
+    "openings": "Openings", "tactics": "Tactics", "calculation": "Calculation",
+    "endgames": "Endgames", "clock": "Drills on the clock", "middlegame": "Middlegame",
+    "mistakes": "Your mistakes", "losses": "Your lost games",
+}
+
+#: Positions a set of the player's own needs before it is a drill.
+MIN_OWN_SET = 3
 
 #: Habits cost no study time — they are rules applied while playing. The clock is
 #: one only when there is nothing to drill (see ``_clock_drills``). They are
@@ -165,8 +185,18 @@ PUZZLE_THEMES = {
 }
 #: Lost lines that get their own drill.
 LINES = 2
+MISTAKES_COUNTED = 40
 #: Endgame types with a named study in the arena.
 ENDING_STUDY = {"rook": "lucena", "pawn": "opposition", "minor": "wrong_bishop"}
+
+
+def clean_focus(raw: Any) -> dict[str, str]:
+    """Every part with its setting, from whatever was stored or sent."""
+
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        k: raw[k] if raw.get(k) in FOCUS else DEFAULT_FOCUS.get(k, "normal") for k in STUDY_MODEL
+    }
 
 
 def _link(path: str, **query: Any) -> str:
@@ -391,7 +421,9 @@ def _mistakes_block(metrics: dict[str, Any], games: int) -> dict[str, Any] | Non
         lambda i: f"You played {i.get('san') or 'another move'} here.",
         limit=max(0, 3 - (len(drills) - bool(items))) or 1,
     )
-    cost = sum(float(i.get("delta_w") or 0) for i in items) / games
+    # The costliest ones, about what a week of this gets through. All of them
+    # would count again what the other blocks are for.
+    cost = sum(float(i.get("delta_w") or 0) for i in items[:MISTAKES_COUNTED]) / games
     return _block(
         "mistakes", title="Drill the misses from your own games first", why=why,
         impact=cost, impact_low=0.0, drills=drills,
@@ -412,7 +444,8 @@ def _losses_block(metrics: dict[str, Any], games: int) -> dict[str, Any] | None:
         return None
     middle = slips.get("median_move")
     losses = int(slips.get("losses") or 0)
-    which = f"all {losses}" if len(rows) == losses else f"{len(rows)} of your {losses}"
+    found = int(slips.get("found") or len(rows))
+    which = f"all {losses}" if found == losses else f"{found} of your {losses}"
     why = f"In {which} losses, one move started the slide."
     if middle:
         why += f" Half of them came by move {math.ceil(middle)}."
@@ -429,7 +462,7 @@ def _losses_block(metrics: dict[str, Any], games: int) -> dict[str, Any] | None:
             metrics, "loss_per_game", "points of winning chances given away a game", 0.9
         ),
         evidence={
-            "losses": slips.get("losses"), "found": len(rows), "median_move": middle,
+            "losses": slips.get("losses"), "found": found, "median_move": middle,
             "by_phase": [{"phase": p, "n": n} for p, n in phases],
         },
     )
@@ -469,11 +502,14 @@ def _base_block(block_id: str, metrics: dict[str, Any]) -> dict[str, Any] | None
         title = "Puzzles, a little every session"
         tags = [t for t in (metrics.get("missed_tactics") or {}).get("tags") or [] if t.get("n")]
         why = "Short and often is what makes patterns stick."
-        if tags:
+        you = (view.get("tactics") or {}).get("you") or {}
+        if you.get("allowed") or you.get("missed"):
             why += (
-                f" In these games you missed {tactic_label(str(tags[0]['tag']))} most, so those "
-                "come first."
+                f" In these games you let a tactic happen {_plural(you['allowed'], 'time')} and "
+                f"missed your own {_plural(you['missed'], 'time')}."
             )
+        if tags:
+            why += f" With a clear name, {tactic_label(str(tags[0]['tag']))} came up most."
             evidence["missed"] = tags[0]["n"]
     else:
         reached = [f for f in facts if f.get("endgame_type")]
@@ -513,11 +549,12 @@ def _base_drills(block_id: str, metrics: dict[str, Any]) -> list[dict[str, Any]]
         return out
     if block_id == "tactics":
         tags = [str(t["tag"]) for t in (metrics.get("missed_tactics") or {}).get("tags") or [] if t.get("n")]
-        return [_drill(
+        own = own_tactic_drills(metrics)
+        return own[:1] + [_drill(
             "trainer", "Mixed puzzles",
             "Not knowing which tactic it is, or whether there is one, is the exercise.",
             minutes=15, route="/puzzles",
-        )] + [
+        )] + own[1:] + [
             _drill(
                 "trainer", f"Puzzles on {tactic_label(tag)} only",
                 "Short and often beats long and rare for patterns.",
@@ -633,8 +670,30 @@ def _opening_drills(found: list[dict[str, Any]], metrics: dict[str, Any]) -> lis
     return out
 
 
+def own_tactic_drills(metrics: dict[str, Any]) -> list[dict[str, Any]]:
+    """The player's own tactics as drills, the larger set first."""
+
+    items = (metrics.get("practice_flags") or {}).get("items") or []
+    count = {k: sum(i.get("tactic") == k for i in items) for k in ("allowed", "missed")}
+    words = {
+        "allowed": (
+            "What are they threatening?",
+            "a tactic got through. Find it for your opponent, then play a move that stops it.",
+        ),
+        "missed": ("Tactics you missed", "a win of material or mate was there. Find it this time."),
+    }
+    return [
+        _drill(
+            "trainer", words[k][0],
+            f"{_plural(count[k], 'position')} from your games where {words[k][1]}",
+            minutes=15, route=_link("/training/mistakes", tactics=k), count=count[k],
+        )
+        for k in sorted(count, key=lambda k: -count[k]) if count[k] >= MIN_OWN_SET
+    ]
+
+
 def _tactic_drills(found: list[dict[str, Any]], metrics: dict[str, Any]) -> list[dict[str, Any]]:
-    out = []
+    out = own_tactic_drills(metrics)
     items = (metrics.get("practice_flags") or {}).get("items") or []
     for finding in found[:3]:
         if finding["id"] == "tactics":
@@ -835,22 +894,38 @@ def _watching(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # ── Budget, projection, schedule ─────────────────────────────────────────────
 
 
-def _allocate(blocks: list[dict[str, Any]], hours_per_week: float, weeks: int) -> list[dict[str, Any]]:
+def _without_drills(block: dict[str, Any]) -> dict[str, Any]:
+    """A part the player switched off that still has rules worth keeping."""
+
+    return {**block, "kind": "habit", "drills": [d for d in block["drills"] if d["kind"] == "rule"]}
+
+
+def _allocate(
+    blocks: list[dict[str, Any]], hours_per_week: float, weeks: int, focus: dict[str, str]
+) -> list[dict[str, Any]]:
     """Split the weekly budget across the study blocks, then drop what doesn't fit.
 
     Proportional to what each block costs the player, floored so nothing appears
     as a token fifteen minutes, and capped so one block cannot eat the week. If
     the floors do not fit in the budget the lowest-impact blocks are removed
     rather than everything being shaved — a plan with four things in it that
-    cannot be done is worse than a plan with two that can.
+    cannot be done is worse than a plan with two that can. What the player set
+    (``focus``) is applied to that split, so one step always changes something.
     """
 
-    study = [b for b in blocks if b["kind"] == "study"]
+    every = {b["id"]: b for b in blocks if b["kind"] == "study"}
     habits = [b for b in blocks if b["kind"] != "study"]
     for b in habits:
         b["recovery"] = _habit_recovery(b["id"], weeks)
-
-    if not study:
+    # A rule alone is not worth what the drills were, and nobody has measured
+    # what it is worth, so no gain is counted for a part that is switched off.
+    habits += [
+        _without_drills(b) for k, b in every.items()
+        if focus[k] == "off" and any(d["kind"] == "rule" for d in b["drills"])
+    ]
+    on = {k for k in every if focus[k] != "off"}
+    study = [b for k, b in every.items() if k in on or HOURS_GO_TO.get(k) in on]
+    if not on:
         return habits
 
     study.sort(key=lambda b: -b["impact"])
@@ -885,6 +960,15 @@ def _allocate(blocks: list[dict[str, Any]], hours_per_week: float, weeks: int) -
         share = slack / len(free)
         hours = {k: (v + share if k in free else v) for k, v in clamped.items()}
 
+    total = sum(hours.values())
+    for giver, heir in HOURS_GO_TO.items():
+        if giver in hours and giver not in on:
+            hours[heir] = hours.get(heir, 0.0) + hours.pop(giver)
+    kept = [every[k] for k in hours]
+    if any(focus[k] != "normal" for k in hours):
+        wanted = {k: v * FOCUS[focus[k]] for k, v in hours.items()}
+        hours = {k: max(MIN_BLOCK_HOURS, total * v / sum(wanted.values())) for k, v in wanted.items()}
+
     rounded = {k: _round_quarter(v) for k, v in hours.items()}
     # Several blocks rounded up together would be more than the player offered.
     while sum(rounded.values()) > hours_per_week:
@@ -901,7 +985,7 @@ def _allocate(blocks: list[dict[str, Any]], hours_per_week: float, weeks: int) -
 
 
 def _projection(
-    blocks: list[dict[str, Any]], headline: dict[str, Any], weeks: int
+    blocks: list[dict[str, Any]], headline: dict[str, Any], weeks: int, sure_but_off: str | None
 ) -> dict[str, Any]:
     elo = headline.get("elo_left_on_board") or {}
     record = headline.get("record") or {}
@@ -941,7 +1025,9 @@ def _projection(
         block["rating_gain"] = round(
             middle * float(block["impact"]) * float(block["recovery"]) / total
         )
-    if low < 1:
+    if sure_but_off:
+        why = f"No gain is counted for {sure_but_off.lower()}, which you have switched off."
+    elif low < 1:
         why = "The low end is zero because no weakness in these games is certain yet."
     else:
         why = "The low end counts only what these games show clearly."
@@ -1064,12 +1150,14 @@ def build_study_plan(
     *,
     hours_per_week: float = DEFAULT_HOURS_PER_WEEK,
     weeks: int = DEFAULT_WEEKS,
+    focus: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """The plan. Always the same shape; ``available`` is ``False`` with a stated
     reason when the window is too thin, because an invented plan is worse than
     none."""
 
     hours_per_week, weeks = _clamp_inputs(hours_per_week, weeks)
+    focus = clean_focus(focus)
     metrics = metrics or {}
     pro = metrics.get("pro") or {}
     games = len(metrics.get("game_explorer") or [])
@@ -1088,6 +1176,7 @@ def build_study_plan(
         "schedule": [],
         "program": [],
         "arc": [],
+        "mix": [],
         "projection": None,
         "games": games,
         "model": (
@@ -1111,9 +1200,22 @@ def build_study_plan(
     blocks = [b for b in (_mistakes_block(metrics, games), _losses_block(metrics, games)) if b]
     blocks += [_finding_block(k, found, metrics) for k, found in grouped.items()]
     blocks += [b for k in BASE if k not in grouped and (b := _base_block(k, metrics))]
-    blocks = _allocate(blocks, hours_per_week, weeks)
+    offered = {b["id"] for b in blocks if b["kind"] == "study"}
+    sure_but_off = next((
+        MIX_NAMES[b["id"]] for b in blocks
+        if b["id"] in offered and focus[b["id"]] == "off" and b["impact_low"]
+    ), None)
+    blocks = _allocate(blocks, hours_per_week, weeks, focus)
+    hours = {b["id"]: b["hours_per_week"] for b in blocks if b["kind"] == "study"}
+    base["mix"] = [
+        {"id": k, "name": name, "focus": focus[k], "hours_per_week": hours.get(k, 0.0)}
+        for k, name in MIX_NAMES.items() if k in offered
+    ]
+    if not hours:
+        base["reason"] = "Every part is switched off. Turn at least one on."
+        return base
     blocks.sort(key=lambda b: (b["kind"] != "study", -b["impact"]))
-    projection = _projection(blocks, pro.get("headline") or {}, weeks)
+    projection = _projection(blocks, pro.get("headline") or {}, weeks, sure_but_off)
     for i, b in enumerate(blocks):
         b["priority"] = i + 1
     study = [b for b in blocks if b["kind"] == "study"]
@@ -1178,6 +1280,7 @@ def plan_strings(plan: dict[str, Any] | None) -> list[str]:
         out += [d.get(k) for d in block.get("drills") or [] for k in ("label", "detail")]
     for week in plan.get("arc") or []:
         out += [week.get(k) for k in ("title", "focus", "checkpoint")]
+    out += [part.get("name") for part in plan.get("mix") or []]
     for item in plan.get("watching") or []:
         out += [item.get("title"), item.get("detail")]
     return [s for s in out if isinstance(s, str) and s]

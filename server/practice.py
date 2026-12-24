@@ -23,6 +23,7 @@ import chess
 
 from core.grading import GOOD_MAX
 from core.schedule import RELEARN_AFTER, Memory, next_due, review
+from server import threats
 from server.evalcheck import check_eval_drop
 
 logger = logging.getLogger("server.practice")
@@ -194,12 +195,23 @@ def _kind_clause(kinds: Sequence[str]) -> tuple[str, list[str]]:
     return f"kind IN ({','.join('?' for _ in chosen)})", chosen
 
 
+#: In ``step``: the threat is being asked, and the card's own line comes after it.
+ASKING = -1
+
+#: Cards of one set of the player's mistakes (``threats.SETS``).
+_IN_SET = (
+    "AND kind = 'mistake' AND ref IN (SELECT CAST(id AS TEXT) FROM mistake_puzzles "
+    "WHERE user_id = practice_cards.user_id AND COALESCE(tactic, 'other') = ?)"
+)
+
+
 def next_card(
     connection: sqlite3.Connection,
     user_id: int,
     kinds: Sequence[str] = KINDS,
     *,
     early: bool = False,
+    tactics: str | None = None,
 ) -> sqlite3.Row | None:
     """The card to show now: overdue ones first, then ones never seen.
 
@@ -211,6 +223,9 @@ def next_card(
     clause, chosen = _kind_clause(kinds)
     base = f"SELECT * FROM practice_cards WHERE user_id = ? AND retired = 0 AND {clause} "
     params: list[Any] = [int(user_id), *chosen]
+    if tactics is not None:
+        base += _IN_SET + " "
+        params.append(tactics)
     now = _iso(_now())
     for where, order, extra in (
         ("AND last_at IS NOT NULL AND due_at <= ?", "due_at, id", [now]),
@@ -243,6 +258,18 @@ def summary(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         by_kind[row["kind"]] = {
             "due": int(row["due"]), "new": int(row["new"]), "total": int(row["total"])
         }
+    sets = {name: {"due": 0, "new": 0, "total": 0} for name in threats.SETS}
+    for row in connection.execute(
+        """
+        SELECT COALESCE(m.tactic, 'other') AS name, COUNT(*) AS total,
+               SUM(c.last_at IS NOT NULL AND c.due_at <= ?) AS due,
+               SUM(c.last_at IS NULL) AS new
+        FROM practice_cards c JOIN mistake_puzzles m ON c.ref = CAST(m.id AS TEXT)
+        WHERE c.user_id = ? AND c.kind = 'mistake' AND c.retired = 0 GROUP BY name
+        """,
+        (now, int(user_id)),
+    ):
+        sets[row["name"]] = {k: int(row[k]) for k in ("due", "new", "total")}
     upcoming = connection.execute(
         "SELECT MIN(due_at) FROM practice_cards "
         "WHERE user_id = ? AND retired = 0 AND due_at > ?",
@@ -259,6 +286,7 @@ def summary(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         "new": sum(k["new"] for k in by_kind.values()),
         "total": sum(k["total"] for k in by_kind.values()),
         "by_kind": by_kind,
+        "mistake_sets": sets,
         "next_due_at": upcoming,
         "answered_30d": int(recent["n"]),
         "remembered_30d": int(recent["hits"]),
@@ -294,8 +322,13 @@ def answer(
 ) -> dict[str, Any]:
     """Play one move of a card. Raises ``ValueError`` for an illegal move."""
 
-    line = str(card["line"]).split()
     step = int(card["step"])
+    if step == ASKING:
+        asked = threats.question(connection, int(card["ref"]), None)
+        if asked is not None:
+            return _answer_threat(connection, user_id, card, asked, move_uci, analyzer)
+        step = 0
+    line = str(card["line"]).split()
     board = chess.Board(card["fen"])
     for uci in line[:step]:
         board.push_uci(uci)
@@ -347,6 +380,45 @@ def answer(
         "note": card["note"],
         "due_at": due,
         **game,
+    }
+
+
+def _answer_threat(
+    connection: sqlite3.Connection,
+    user_id: int,
+    card: sqlite3.Row,
+    asked: dict[str, Any],
+    move_uci: str,
+    analyzer: AnalysisFn | None,
+) -> dict[str, Any]:
+    """The opponent's move, before the player's own. Missing it misses the card."""
+
+    board = chess.Board(asked["fen"])
+    move = chess.Move.from_uci(move_uci)
+    if move not in board.legal_moves:
+        raise ValueError(f"Illegal move for position: {move_uci}")
+    best = asked["line"][0]
+    played_san = board.san(move)
+    found = move_uci == best
+    if not found:
+        after = board.copy(stack=False)
+        after.push(move)
+        found = after.is_checkmate() or bool(near_best(asked["fen"], move_uci, analyzer))
+    shown = {
+        "card_id": int(card["id"]), "threat": True, "form": asked["form"], "says": asked["says"],
+        "played_san": played_san, "best_uci": best,
+        "best_san": board.san(chess.Move.from_uci(best)), "alternative": move_uci != best,
+    }
+    if found:
+        with connection:
+            connection.execute("UPDATE practice_cards SET step = 0 WHERE id = ?", (card["id"],))
+        return {**shown, "status": "continue", "step": 0, "fen": card["fen"]}
+    due = record(connection, user_id, int(card["id"]), remembered=False, move=move_uci)
+    return {
+        **shown, "status": "failed", "alternative": False, "position": asked["fen"],
+        "line_uci": asked["line"], "line_san": _line_san(asked["fen"], asked["line"]),
+        "note": card["note"], "due_at": due,
+        "game_url": _game_of(connection, card).get("game_url"),
     }
 
 
@@ -418,6 +490,22 @@ def _line_san(fen: str, line: Sequence[str]) -> list[str]:
     return out
 
 
+def begin(
+    connection: sqlite3.Connection, card: sqlite3.Row, analyzer: AnalysisFn | None
+) -> dict[str, Any]:
+    """Start a card from its first question, and say what the player sees."""
+
+    asked = (
+        threats.question(connection, int(card["ref"]), analyzer) if card["kind"] == MISTAKE else None
+    )
+    with connection:
+        connection.execute(
+            "UPDATE practice_cards SET step = ? WHERE id = ?",
+            (0 if asked is None else ASKING, card["id"]),
+        )
+    return {**card_payload(card), "ask": threats.ask_payload(asked)}
+
+
 def card_payload(card: sqlite3.Row) -> dict[str, Any]:
     """What the player sees before answering. Never the solution."""
 
@@ -467,6 +555,7 @@ def sync_mistakes(connection: sqlite3.Connection, user_id: int) -> None:
                 card_for_mistake(connection, row)
             except ValueError:
                 logger.warning("mistake %s has an unplayable solution", row["id"])
+    threats.sort_stored(connection, user_id)
 
 
 def sync_repertoire(connection: sqlite3.Connection, user_id: int) -> None:
@@ -539,7 +628,7 @@ def add_failed_puzzle(
 
 __all__ = [
     "KINDS", "MISTAKE", "NEAR_BEST_WIN_LOSS", "PUZZLE", "REPERTOIRE", "REVIEW",
-    "add_card", "add_failed_puzzle", "answer", "card_for_mistake", "card_payload",
+    "add_card", "add_failed_puzzle", "answer", "begin", "card_for_mistake", "card_payload",
     "get_card", "near_best", "next_card", "now_text", "record", "retire", "skip", "summary",
     "sync_mistakes", "sync_repertoire",
 ]
