@@ -34,6 +34,7 @@ registerView("forced", {
 async function next() {
   if (s.busy) return;
   s.busy = true;
+  render();  // moves entered on the old board would be lost when the new one comes
   try {
     s.puzzle = await api("/api/forced/next");
     s.done = false;
@@ -54,6 +55,7 @@ function reset() {
 }
 
 function render() {
+  ui.next.disabled = s.busy;
   if (!s.puzzle) return;
   const { ply_count: count } = s.puzzle;
   const mine = Math.ceil(count / 2);

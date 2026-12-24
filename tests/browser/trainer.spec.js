@@ -117,11 +117,26 @@ test("a run of steady moves survives the browser and the server", async ({ page 
 
 test("a forced line is checked as a whole", async ({ page }) => {
   await page.goto("/training/forced");
-  await expect(page.locator("#forced-submit")).toBeVisible();
-  for (let tries = 0; tries < 12; tries += 1) {
-    if ((await page.locator("#forced-entered").textContent()) === "0 / 3") break;
-    await page.locator("#forced-next").click();
-    await page.waitForTimeout(200);
+  const entered = page.locator("#forced-entered");
+  const next = page.locator("#forced-next");
+  await expect(entered).toHaveText(/^0 \/ [1-9]/);
+  for (let tries = 0; tries < 30 && (await entered.textContent()) !== "0 / 3"; tries += 1) {
+    await next.click();
+    await expect(next).toBeEnabled();
+  }
+  // While another one loads, the old board takes no moves that would be lost.
+  await page.route("**/api/forced/next", async (route) => {
+    await new Promise((done) => { setTimeout(done, 600); });
+    await route.continue();
+  }, { times: 1 });
+  await next.click();
+  await expect(next).toBeDisabled();
+  await move(page, "d5d8");
+  await expect(entered).toHaveText(/^0 /);
+  await expect(next).toBeEnabled();
+  for (let tries = 0; tries < 30 && (await entered.textContent()) !== "0 / 3"; tries += 1) {
+    await next.click();
+    await expect(next).toBeEnabled();
   }
   for (const uci of ["d5d8", "e7d8", "e1e8"]) await move(page, uci);
   await expect(page.locator("#forced-line")).toContainText("Qd8+");
