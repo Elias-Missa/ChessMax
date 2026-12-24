@@ -103,7 +103,7 @@ export function buildView(root) {
         if (engine === "quick") await evaluateRest(turn, fen);
       }
     } catch (error) {
-      if (turn === asked) { ui.moves.classList.remove("is-stale"); ui.moves.innerHTML = `<p>${escapeHtml(error.message)}</p>`; }
+      if (turn === asked) { ui.moves.classList.remove("is-stale"); filled = null; ui.moves.innerHTML = `<p>${escapeHtml(error.message)}</p>`; }
     }
   }
 
@@ -179,16 +179,44 @@ export function buildView(root) {
     ui.where.classList.toggle("is-done", rare);
     ui.ask.textContent = mine() ? "What do you play?" : "What can they reply?";
     const shown = rows();
-    ui.moves.innerHTML = shown.length
+    fill(shown.length
       ? `<div class="op-move op-move-head" aria-hidden="true"><span>Move</span><span>Engine</span><span>At your level</span><span>Masters</span><span>You</span><span></span></div>${
         shown.map(row).join("")}`
-      : "<p>No statistics here. Any move on the board still works.</p>";
+      : "<p>No statistics here. Any move on the board still works.</p>");
     const left = data.candidates.length - shown.length;
     const more = root.querySelector("[data-more]");
     more.classList.toggle("hidden", !(left > 0 || s.more));
     more.textContent = s.more ? "Show fewer" : `Show ${left} more`;
     ui.legend.innerHTML = legend(data);
     drawSave();
+  }
+
+  /** While the position stays, rows stay: only cells that changed are written and new
+   *  rows go at the end. The engine's answer must not take away the button under a
+   *  click, the focus, or a note that is being typed. */
+  let filled = null;
+  function fill(html) {
+    const next = document.createElement("div");
+    next.innerHTML = html;
+    const moves = (host) => [...host.querySelectorAll(".op-move[data-uci]")];
+    const old = moves(ui.moves);
+    const same = filled === s.data.at && old.length && old.length <= moves(next).length
+      && old.every((line, i) => line.dataset.uci === moves(next)[i].dataset.uci);
+    filled = s.data.at;
+    if (!same) {
+      ui.moves.replaceChildren(...next.childNodes);
+      return;
+    }
+    const cells = (line) => [...line.querySelectorAll(".op-move-play > span, .op-move-side")];
+    moves(next).forEach((fresh, i) => {
+      if (!old[i]) { ui.moves.append(fresh); return; }
+      old[i].className = fresh.className;
+      const now = cells(old[i]);
+      cells(fresh).forEach((cell, j) => { if (now[j].innerHTML !== cell.innerHTML) now[j].innerHTML = cell.innerHTML; });
+      old[i].querySelector(":scope > .op-move-note")?.remove();
+      const note = fresh.querySelector(":scope > .op-move-note");
+      if (note) old[i].append(note);
+    });
   }
 
   /** "Sicilian Defense: Najdorf" inside the Sicilian is just "Najdorf". */
@@ -268,8 +296,9 @@ export function buildView(root) {
     ui.save.classList.toggle("hidden", !unsaved);
     if (!unsaved) return;
     const endsOnMine = !mine();
-    ui.save.innerHTML = `<button type="button" class="op-primary" data-save>Save ${count(unsaved, "move")}</button>
+    const bar = `<button type="button" class="op-primary" data-save>Save ${count(unsaved, "move")}</button>
       <span>${endsOnMine ? "Then you will practise them." : "Now pick your answer, or save as it is."}</span>`;
+    if (ui.save.innerHTML !== bar) ui.save.innerHTML = bar;
   }
 
   // chess.js writes an en-passant square after every double push, and the server only
@@ -284,20 +313,21 @@ export function buildView(root) {
     return tree.keys;
   }
 
-  async function changed() {
+  /** Not waited for: the engine's part takes seconds, and "Undo" must be there at once. */
+  function changed() {
     tree = null;
-    await show();
+    void show();
   }
 
   async function save(line = s.line) {
     hideToast();
     const { added, yours, edge_ids: ids } = await post("/api/opening-book/line", { color: s.color, base: s.base, moves: line });
     if (line !== s.line) s.line = line;
-    await changed();
+    changed();
     if (added) {
       toast(`Saved ${count(added, "move")}${yours ? `, ${yours} to practise` : ""}.`, "Undo", async () => {
         await post("/api/opening-book/undo", { edge_ids: ids });
-        await changed();
+        changed();
       });
     }
   }
@@ -306,10 +336,10 @@ export function buildView(root) {
     hideToast();
     const { color } = s;
     const { moves } = await post("/api/opening-book/edges/delete", { color, fen: fenNow(), uci });
-    await changed();
+    changed();
     toast(moves.length > 1 ? `Removed that move and ${count(moves.length - 1, "move")} after it.` : "Removed.", "Undo", async () => {
       await post("/api/opening-book/restore", { color, moves });
-      await changed();
+      changed();
     });
   }
 
@@ -325,6 +355,7 @@ export function buildView(root) {
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       await post("/api/opening-book/note", { color: s.color, fen: fenNow(), uci, note: area.value });
+      form.remove();
       await show();
     });
     place.append(form);
@@ -361,11 +392,11 @@ export function buildView(root) {
     }
     button.disabled = false;
     button.textContent = "Fill gaps from here";
-    await changed();
+    changed();
     if (ids.length) {
       toast(`Added ${count(ids.length, "move")} below this position.`, "Undo", async () => {
         await post("/api/opening-book/undo", { edge_ids: ids });
-        await changed();
+        changed();
       });
     } else toast(last.stopped === "complete" && !s.data.saved.length && s.line.length ? "Save this line first, then its gaps can be filled." : last.message);
   }

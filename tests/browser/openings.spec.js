@@ -38,13 +38,39 @@ test("a line can be built from the keyboard, saved, and taken back", async ({ pa
   await expect(page.locator("#op-build .op-move.is-saved")).toContainText("Ready for d4.");
 });
 
+test("Undo does not wait for the engine", async ({ page }) => {
+  await page.route(/candidates.*engine=(quick|full)/, () => {}); // never answers
+  await open(page, "/openings/build");
+  await expect(page.locator("#op-build .op-move:not(.op-move-head)").first()).toBeVisible();
+  await type(page, "build", "e4");
+  await page.getByRole("button", { name: "Save 1 move" }).click();
+  await expect(page.locator("#op-toast")).toContainText("Saved 1 move", { timeout: 3000 });
+});
+
+test("a note being typed survives the engine's answer", async ({ page }) => {
+  await open(page, "/openings/build");
+  await save(page, "white", "e2e4");
+  let answer;
+  const held = new Promise((resolve) => { answer = resolve; });
+  await page.route(/candidates.*engine=quick/, async (route) => { await held; await route.continue(); });
+  await page.reload();
+  await page.getByRole("button", { name: "Note on e4" }).click();
+  await page.getByLabel("Why this move?").fill("Open lines.");
+  answer();
+  await expect(page.locator("#op-build .op-eval").first()).toHaveText(/^[+−]?\d/);
+  await expect(page.getByLabel("Why this move?")).toHaveValue("Open lines.");
+});
+
 test("the engine fills its cells in without moving a row", async ({ page }) => {
   await open(page, "/openings/build");
   const names = () => page.locator("#op-build .op-san b").allInnerTexts();
   await expect(page.locator("#op-build .op-san b").first()).toBeVisible();
   const before = await names();
+  const first = page.locator("#op-build .op-move-play").first();
+  await first.focus();
   await expect(page.locator("#op-build .op-eval").first()).toHaveText(/^[+−]?\d/);
   expect((await names()).slice(0, before.length)).toEqual(before);
+  await expect(first).toBeFocused(); // the row was filled in, not replaced
 });
 
 test("the biggest gap opens where an answer is missing", async ({ page }) => {
