@@ -42,6 +42,25 @@ test("the player picks the phases, and a phase needs a minute before it counts",
   await expect(page.locator("#dyHudPause")).toHaveText("Pause");
 });
 
+test("choices made while an earlier one is being saved are kept", async ({ page }) => {
+  await open(page, "/daily");
+  await page.getByText("Choose your phases and length").click();
+  let held = 0;
+  await page.route("**/api/daily/plan", async (route) => {
+    if (!held++) await new Promise((done) => { setTimeout(done, 1200); });
+    await route.continue();
+  });
+  const box = (name) => page.locator("#dyPlan").getByLabel(name, { exact: true });
+  await box("Opening repertoire").uncheck();
+  await box("Endgame Arena").uncheck();
+  await box("One loss, reviewed").uncheck();
+  await expect(page.locator("#dyPhases .dy-phase")).toHaveCount(2);
+  await expect(box("Endgame Arena")).not.toBeChecked();
+  expect(held).toBe(2);
+  await page.reload();
+  await expect(page.locator("#dyPhases .dy-phase")).toHaveCount(2);
+});
+
 test("a paused clock stays paused after a reload", async ({ page }) => {
   await open(page, "/daily");
   await page.locator("#dyPhases").getByRole("button", { name: "Start" }).nth(1).click();

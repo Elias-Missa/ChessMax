@@ -77,6 +77,17 @@ test("make a report, act on it, and follow its plan", async ({ page }) => {
     await openings.getByRole("button", { name: "More" }).click();
     await expect(openings).toContainText("a week");
     await expect(page.locator('.sp-block[data-block="openings"]')).toHaveCount(1);
+    // Two quick clicks: the first save is slow, and neither is lost.
+    let held = 0;
+    await page.route("**/api/study-plan/focus", async (route) => {
+      if (!held++) await new Promise((done) => { setTimeout(done, 800); });
+      await route.continue();
+    });
+    const tactics = page.getByRole("group", { name: "Tactics" });
+    await openings.getByRole("button", { name: "Less" }).click();
+    await tactics.getByRole("button", { name: "More" }).click();
+    await expect(tactics.getByRole("button", { name: "More" })).toHaveAttribute("aria-pressed", "true");
+    await expect(openings.getByRole("button", { name: "Less" })).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("[data-tick]").first()).toBeChecked();
     await page.getByRole("button", { name: "Do today's session" }).click();
     await expect(page.locator("#dySource")).toContainText(/Session 2 of \d in week 1 of 4/);

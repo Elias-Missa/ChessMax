@@ -38,6 +38,7 @@
   let showActive = false;  // that one on screen, rather than this report's
   let week = 1;            // which week's sessions are on screen
   let notice = "";
+  const focus = { saving: false, next: null };  // one save at a time, the newest last
 
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) || "null");
@@ -189,10 +190,26 @@
 
   /** Turn one part up, down or off. The server keeps it for every later plan. */
   async function setFocus(part, value) {
+    focus.next = { ...focus.next, [part]: value };
+    if (focus.saving) return;
+    focus.saving = true;
     try {
-      take(await api("/api/study-plan/focus", { method: "PUT", body: { focus: { [part]: value } } }));
+      let body;
+      while (focus.next) {
+        const wanted = focus.next;
+        focus.next = null;
+        body = await api("/api/study-plan/focus", { method: "PUT", body: { focus: wanted } });
+      }
+      take(body);
       await refetch();
-    } catch (error) { say(error.message); }
+    } catch (error) {
+      focus.next = null;
+      say(error.message);
+    } finally {
+      focus.saving = false;
+    }
+    // Clicked while the plan was being fetched again.
+    if (focus.next) { const [[p, v]] = Object.entries(focus.next); await setFocus(p, v); }
   }
 
   async function tick(session, done) {

@@ -427,6 +427,7 @@
   // ── What the check-in is made of ──────────────────────────────────────── //
 
   function renderPlan() {
+    if (choice.saving) return;  // the form is ahead of what the server last said
     const s = state.session;
     const chosen = new Set(s.phases.map((p) => p.key));
     $("dyPlanPhases").innerHTML = s.all_phases.map((p) => `<label>
@@ -471,21 +472,38 @@
     } catch (error) { $("dyHeroNote").textContent = error.message; }
   }
 
+  // One save at a time, always of the newest choice: two on their way at once
+  // can arrive in the wrong order, and the older one would stay.
+  const choice = { saving: false, next: null };
+
   async function onPlanChange() {
     const form = new FormData($("dyPlan"));
     const phases = form.getAll("phase");
     const note = $("dyPlanNote");
-    if (!phases.length) { note.textContent = "Keep at least one phase."; renderPlan(); return; }
+    if (!phases.length) {
+      note.textContent = "Keep at least one phase.";
+      if (choice.saving) choice.next = null; else renderPlan();
+      return;
+    }
     note.textContent = "";
+    choice.next = { phases, minutes: Number(form.get("minutes")) };
+    if (choice.saving) return;
+    choice.saving = true;
+    let saved = null;
     try {
       await flush();
-      applySession(await api("/api/daily/plan", {
-        method: "PUT", body: { day: state.day, phases, minutes: Number(form.get("minutes")) },
-      }));
-      void refreshCalendar();
+      while (choice.next) {
+        const body = { day: state.day, ...choice.next };
+        choice.next = null;
+        saved = await api("/api/daily/plan", { method: "PUT", body });
+      }
     } catch (error) {
+      choice.next = null;
       note.textContent = error.message;
     }
+    choice.saving = false;
+    if (saved) applySession(saved); else renderPlan();
+    void refreshCalendar();
   }
 
   async function onPhaseClick(event) {
