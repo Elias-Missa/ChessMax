@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.parse
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
@@ -139,6 +140,8 @@ def collect_games(
     fetch_text: FetchText | None = None,
     user_agent: str = DEFAULT_USER_AGENT,
     require_clocks: bool = True,
+    rated_only: bool = False,
+    skipped: Counter[str] | None = None,
 ) -> tuple[list[tuple[str, dict[str, Any]]], bool]:
     """Return ``(games, capped)`` newest-first for Insights."""
 
@@ -169,6 +172,8 @@ def collect_games(
     }
     if perf:
         params["perfType"] = perf
+    if rated_only:
+        params["rated"] = "true"
 
     query = urllib.parse.urlencode(params)
     url = GAMES_URL.format(username=username.lower()) + "?" + query
@@ -190,7 +195,11 @@ def collect_games(
         pgn = game.get("pgn")
         if not pgn:
             continue
+        if rated_only and not game.get("rated"):
+            continue
         if require_clocks and "%clk" not in pgn:
+            if skipped is not None:
+                skipped["no_clock"] += 1
             continue
         meta = _meta_from_game(game, username)
         if meta is None:

@@ -27,7 +27,7 @@ from statistics import fmean, median, pstdev
 from typing import Any
 
 from chess_vol.game_review import move_accuracy
-from core.clocks import low_clock_seconds
+from core.clocks import low_clock_seconds, parse_time_control
 from core.evaluation import win_prob_cp
 from core.grading import INACCURACY_MIN, MISTAKE_MIN, is_blunder
 from server import when
@@ -47,13 +47,13 @@ CRITICAL_HANDLED_DELTA_W = 5.0
 LOSING_WIN_PROB = 0.30
 DECISIVE_WIN_PROB = 0.85
 
-SCRAMBLE_CLOCK_SECONDS = 10.0
-
 #: Games closer together than this belong to one sitting.
 SESSION_GAP = timedelta(hours=2)
 #: A named variation stands on its own from this many games, else it is counted
 #: with the rest of its opening.
 VARIATION_MIN_GAMES = 5
+#: Added to a family's name for the games outside its big lines.
+OTHER_LINES = ", other lines"
 
 # Opening ROI: which line is worth practising *next* (see ``compute_opening_roi``).
 #: Shrinkage prior. One game lost in a line is not a 100%-deficit repertoire hole.
@@ -111,33 +111,51 @@ def parse_detail(raw: Any) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+_FAMILY = re.compile(
+    r".*?\b(?:Defense|Game|Opening|Gambit|System|Attack|Lopez)\b(?: (?:Declined|Accepted))?"
+)
+
+
 def opening_family(name: str) -> str:
     """``Sicilian Defense: Najdorf Variation, English Attack`` -> ``Sicilian Defense``."""
 
-    return name.split(":", 1)[0].strip()
+    if ":" in name:
+        return name.split(":", 1)[0].strip()
+    # Chess.com's names come from an address and have no colon.
+    named = _FAMILY.match(name)
+    return named[0] if named else opening_variation(name)
 
 
 def opening_variation(name: str) -> str:
     """The same name without its sub-variations."""
 
-    return name.split(",", 1)[0].strip()
+    return re.split(r",|\.\.\.", name, maxsplit=1)[0].strip()
 
 
 def group_opening_names(facts: list[dict[str, Any]]) -> None:
     """Name each game's opening at the finest level that has enough games.
 
     Folding every Sicilian into one line hides which one goes wrong; keeping
-    every sub-variation leaves lines of one game each. ``opening_full`` keeps
-    the exact name.
+    every sub-variation leaves lines of one game each. What is left of a family
+    after its big lines were taken out is "other lines", never the family's own
+    name: that would read as all of it. ``opening_full`` keeps the exact name,
+    ``opening_family`` the family.
     """
 
     counts = Counter(
         (f["user_color"], opening_variation(f["opening_full"])) for f in facts
     )
+    split = set()
     for f in facts:
-        variation = opening_variation(f["opening_full"])
+        variation, family = opening_variation(f["opening_full"]), opening_family(f["opening_full"])
         enough = counts[f["user_color"], variation] >= VARIATION_MIN_GAMES
-        f["opening_name"] = variation if enough else opening_family(f["opening_full"])
+        f["opening_family"] = family
+        f["opening_name"] = variation if enough else family
+        if enough and variation != family:
+            split.add((f["user_color"], family))
+    for f in facts:
+        if f["opening_name"] == f["opening_family"] and (f["user_color"], f["opening_family"]) in split:
+            f["opening_name"] += OTHER_LINES
 
 
 def _mark_sessions(facts: list[dict[str, Any]]) -> None:
@@ -265,6 +283,7 @@ def build_game_facts(
         user_moves = [m for m in all_moves if m["is_user_move"]]
         opp_moves = [m for m in all_moves if not m["is_user_move"]]
 
+        low_clock = low_clock_seconds(row["time_control"])
         phase_loss: dict[str, float] = defaultdict(float)
         phase_moves: dict[str, int] = defaultdict(int)
         phase_acc: dict[str, list[float]] = defaultdict(list)
@@ -335,7 +354,7 @@ def build_game_facts(
                         quiet_times.append(float(m["time_spent"]))
 
             clock = m["clock_remaining"]
-            if clock is not None and float(clock) < SCRAMBLE_CLOCK_SECONDS:
+            if clock is not None and float(clock) < low_clock:
                 scramble_moves += 1
                 scramble_delta_w += dw
 
@@ -426,6 +445,13 @@ def build_game_facts(
             (int(m["ply"]) for m in all_moves if str(m["phase"] or "") == "endgame"),
             None,
         )
+        # What the player had when the opening was over: whether the opening or
+        # what came after it cost the game.
+        after_opening = next((
+            float(m["win_prob"]) if m["is_user_move"] else 1.0 - float(m["win_prob"])
+            for m in all_moves
+            if first_mid is not None and int(m["ply"]) >= first_mid and m["win_prob"] is not None
+        ), None)
         shape = game_shape(row["pgn"], middlegame_ply=first_mid, endgame_ply=first_end)
 
         enriched.append({
@@ -440,6 +466,7 @@ def build_game_facts(
             "after_loss": None,
             "user_color": color,
             "time_class": row["time_class"],
+            "starting_time": parse_time_control(row["time_control"])[0],
             "opponent": opp_name,
             "opponent_rating": opp_rating,
             "user_rating": user_rating,
@@ -456,6 +483,7 @@ def build_game_facts(
             "opening_full": (row["opening_name"] or "").strip() or "Unknown opening",
             "ply_count": int(row["ply_count"] or 0),
             "user_moves": len(user_moves),
+            "after_opening": after_opening,
             "mean_volatility": float(row["mean_vol"]) if row["mean_vol"] is not None else None,
             "total_delta_w": total_delta_w,
             "findable_delta_w": findable_delta_w if findable_moves else None,

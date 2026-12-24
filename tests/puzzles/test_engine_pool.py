@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
 import sys
 import threading
 
+import chess
 import pytest
 
 from server import engine
@@ -52,6 +55,25 @@ def test_background_searches_leave_an_engine_for_the_player(monkeypatch) -> None
         SlowFake.release.set()
         for thread in [*workers, player]:
             thread.join(5)
+
+
+@pytest.mark.integration
+def test_engines_that_died_while_idle_are_replaced() -> None:
+    from server.engine import resolve_engine_command, StockfishAnalyzer
+
+    try:
+        resolve_engine_command()
+    except Exception:  # noqa: BLE001 — not installed here
+        pytest.skip("Stockfish is not installed")
+    pool = SharedStockfishAnalyzer(size=2)
+    pool._idle = [StockfishAnalyzer().__enter__() for _ in range(2)]
+    for analyzer in pool._idle:
+        os.kill(analyzer.engine.transport.get_pid(), signal.SIGKILL)
+    try:
+        assert pool(chess.STARTING_FEN, depth=4, multipv=1)["top_moves"]
+        assert len(pool._idle) == 1
+    finally:
+        pool.close()
 
 
 @pytest.mark.integration

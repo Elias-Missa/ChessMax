@@ -278,7 +278,9 @@ def test_insights_run_incremental(connection: sqlite3.Connection, monkeypatch: p
         "end_time": int(datetime(2026, 6, 1, tzinfo=timezone.utc).timestamp()),
     }
 
-    def fake_collect(*_a, **_k):
+    def fake_collect(*_a, rated_only, skipped, **_k):
+        assert rated_only
+        skipped["unrated"] += 3
         return [(SHORT_PGN, meta)], False
 
     monkeypatch.setattr("server.insights_run.chesscom.collect_games", fake_collect)
@@ -293,8 +295,11 @@ def test_insights_run_incremental(connection: sqlite3.Connection, monkeypatch: p
         engine=engine,
         analysis_fn=None,
         run_id="run-a",
+        rated_only=True,
     )
     assert out1["status"] == "complete"
+    row = connection.execute("SELECT rated_only, metrics FROM insight_runs").fetchone()
+    assert row["rated_only"] == 1 and json.loads(row["metrics"])["games_skipped"] == {"unrated": 3}
     assert out1["newly_analyzed"] == 1
     calls_after_first = len(engine.calls)
 
@@ -307,6 +312,7 @@ def test_insights_run_incremental(connection: sqlite3.Connection, monkeypatch: p
         engine=engine,
         analysis_fn=None,
         run_id="run-b",
+        rated_only=True,
     )
     assert out2["cached"] == 1
     assert out2["newly_analyzed"] == 0

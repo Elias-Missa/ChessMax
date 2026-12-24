@@ -346,7 +346,7 @@ def test_the_player_chooses_phases_and_length(tmp_path: Path) -> None:
     assert [(p["key"], p["target_seconds"]) for p in body["phases"]] == [
         ("puzzles", 300), ("review", 300),
     ]
-    assert body["phases_total"] == 2 and body["minutes"] == 10 and len(body["all_phases"]) == 7
+    assert body["phases_total"] == 2 and body["minutes"] == 10 and len(body["all_phases"]) == 8
     for key in ("puzzles", "review"):
         body = client.post(
             f"/api/daily/phase/{key}/finish", json={"day": DAY, "seconds": 60}
@@ -849,3 +849,15 @@ def test_an_inconsistent_node_reads_as_a_gap_end_to_end(tmp_path: Path) -> None:
     assert verdicts["Bf4"] == GAP
     assert verdicts["c4"] == GAP
     assert body["counts"]["gap"] >= 2
+
+
+def test_two_pages_opened_at_once_make_one_day(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    app = create_app(tmp_path / "t.db")
+    client = client_for(app)
+    with ThreadPoolExecutor(8) as pool:
+        codes = list(pool.map(
+            lambda _: client.get(f"/api/daily/today?day={DAY}").status_code, range(16)
+        ))
+    assert codes == [200] * 16

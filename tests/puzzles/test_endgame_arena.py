@@ -10,7 +10,7 @@ from typing import Any
 import chess
 from fastapi.testclient import TestClient
 
-from core.endgame import DRAWN, LOSING, WINNING
+from core.endgame import CLOCK_CHOICES, DRAWN, LOSING, WINNING
 from server import db, endgame
 from server.main import create_app
 
@@ -18,6 +18,8 @@ from server.main import create_app
 LEVEL_FEN = "8/5pk1/8/8/8/8/5PK1/8 w - - 0 1"
 # White a clear rook up.
 WON_FEN = "8/6k1/8/8/8/8/6K1/4R3 w - - 0 1"
+# The same with a pawn that could still queen for Black.
+WON_NOT_BARE_FEN = "8/p5k1/8/8/8/8/6K1/4R3 w - - 0 1"
 # White a clear rook down.
 LOST_FEN = "4r3/6k1/8/8/8/8/6K1/8 w - - 0 1"
 
@@ -506,3 +508,84 @@ def test_a_named_study_can_be_dealt_without_any_corpus(tmp_path: Path) -> None:
     body = client.post("/api/endgame/start", json={"study": "lucena"}).json()
     assert body["bucket"] == WINNING
     assert client.post("/api/endgame/start", json={"study": "nope"}).status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# On the clock                                                                 #
+# --------------------------------------------------------------------------- #
+
+
+class Clock:
+    """The time the server reads, moved by hand."""
+
+    def __init__(self, monkeypatch: Any) -> None:
+        self.now = 1000.0
+        monkeypatch.setattr("server.endgame.time.time", lambda: self.now)
+
+
+def start_timed(
+    tmp_path: Path, seconds: int = 60, fen: str = WON_NOT_BARE_FEN
+) -> tuple[TestClient, Any, dict[str, Any]]:
+    db_path = tmp_path / "t.db"
+    app = create_app(db_path)
+    app.state.playout_move_fn = any_legal
+    app.state.analyze_fn = None
+    client = client_for(app)
+    seed_review_endgame(db_path, user_id_of(db_path), fen, 500)
+    state = client.post("/api/endgame/start", json={"bucket": "winning", "clock": seconds}).json()
+    return client, app, state
+
+
+def test_only_the_player_is_on_the_clock(tmp_path: Path, monkeypatch: Any) -> None:
+    clock = Clock(monkeypatch)
+    client, app, state = start_timed(tmp_path)
+    assert (state["clock_seconds"], state["clock_left"]) == (60, 60)
+
+    def slow(fen: str, rating: int) -> tuple[str, str]:
+        clock.now += 7  # the opponent's thinking is on nobody's clock
+        return any_legal(fen, rating)
+
+    app.state.playout_move_fn = slow
+    clock.now += 12
+    path = f"/api/endgame/{state['session_id']}"
+    assert client.post(f"{path}/move", json={"move": "e1e2"}).json()["clock_left"] == 48
+    clock.now += 8
+    # A reload does not stop it, and does not cost anything either.
+    assert client.get("/api/endgame/active").json()["session"]["clock_left"] == 40
+    assert client.post(f"{path}/draw").json()["clock_left"] == 40
+    assert client.post(f"{path}/takeback").status_code == 400
+
+    # The page may think it is over before the server does; the server decides.
+    clock.now += 39
+    assert client.post(f"{path}/flag").json()["status"] == "active"
+    clock.now += 1
+    over = client.post(f"{path}/flag").json()
+    assert (over["status"], over["result"], over["passed"]) == ("finished", "loss", False)
+    assert "time ran out" in over["message"]
+    summary = client.get("/api/endgame/summary").json()
+    assert summary["clock"] == {"played": 1, "passed": 0, "ran_out": 1}
+
+
+def test_a_move_after_the_time_is_up_loses(tmp_path: Path, monkeypatch: Any) -> None:
+    clock = Clock(monkeypatch)
+    client, _, state = start_timed(tmp_path, 30)
+    clock.now += 31
+    body = client.post(f"/api/endgame/{state['session_id']}/move", json={"move": "e1e2"}).json()
+    assert body["result"] == "loss" and body["moves"] == []
+
+
+def test_running_out_against_a_bare_king_is_a_draw(tmp_path: Path, monkeypatch: Any) -> None:
+    clock = Clock(monkeypatch)
+    client, _, state = start_timed(tmp_path, fen=WON_FEN)
+    clock.now += 100
+    # WON_FEN leaves the opponent a king alone: no mate is possible.
+    body = client.post(f"/api/endgame/{state['session_id']}/flag").json()
+    assert body["result"] == "draw" and "nothing left to mate with" in body["message"]
+
+
+def test_a_game_without_a_clock_has_none(tmp_path: Path) -> None:
+    client, _, _, state = start_level_game(tmp_path)
+    assert state["clock_seconds"] is None and state["clock_left"] is None
+    assert client.post(f"/api/endgame/{state['session_id']}/flag").json()["status"] == "active"
+    assert client.post("/api/endgame/start", json={"clock": 7}).status_code == 400
+    assert set(CLOCK_CHOICES) == {30, 60, 120, 180}

@@ -111,6 +111,15 @@ PHASES: tuple[Phase, ...] = (
         block="endgames",
     ),
     Phase(
+        key="clock",
+        title="Won endgames on the clock",
+        blurb="Two minutes for the whole ending. Convert it before they run out.",
+        route="/training/endgame?bucket=winning&clock=120",
+        mode="endgame",
+        block="clock",
+        usual=False,
+    ),
+    Phase(
         key="middlegame",
         title="Hold a level position",
         blurb="Quiet positions with nothing forced in them. Do not lose ground.",
@@ -272,17 +281,19 @@ def get_or_create_session(
         _ensure_phase_rows(connection, int(row["id"]), int(user_id))
         return row
 
-    connection.execute(
-        "INSERT INTO daily_sessions (user_id, day) VALUES (?, ?)",
+    # Two pages opened at once may both get here; only one of them makes the day.
+    made = connection.execute(
+        "INSERT OR IGNORE INTO daily_sessions (user_id, day) VALUES (?, ?)",
         (int(user_id), day),
-    )
+    ).rowcount
     connection.commit()
     row = connection.execute(
         "SELECT * FROM daily_sessions WHERE user_id = ? AND day = ?",
         (int(user_id), day),
     ).fetchone()
     _ensure_phase_rows(connection, int(row["id"]), int(user_id))
-    set_plan(connection, int(row["id"]), *clean_plan(plan))
+    if made:
+        set_plan(connection, int(row["id"]), *clean_plan(plan))
     return row
 
 
@@ -563,6 +574,8 @@ def session_payload(
         "target_total": sum(p["target_seconds"] for p in phases),
         "minimum_seconds": MIN_SECONDS,
         "study": study and {k: study[k] for k in ("week", "weeks", "session", "sessions")},
+        # What the plan asks for in the games themselves.
+        "rules": (study or {}).get("rules") or [],
         "active_phase": active,
         "next_phase": next(
             (p["key"] for p in phases if p["status"] in (PENDING, ACTIVE)), None

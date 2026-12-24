@@ -782,7 +782,8 @@
     <!-- `data-view` is authored so the hero/topbar swap is right on first paint;
          `switchTab` keeps it in sync from then on. -->
     <div id="puzzles-root" class="hidden" data-view="train">
-      <header class="topbar"><p id="topbar-tagline"></p></header>
+      <header class="topbar"><p id="topbar-tagline"></p>
+        <div class="eg-clock eg-clock--top hidden" aria-hidden="true"><span>Your time</span><b></b></div></header>
 
       <!-- Puzzles home hero — shown on the Puzzles feed only (data-view="train").
            Authored collapsed so the board is full size on first paint; app.js
@@ -1003,13 +1004,17 @@
                 <button type="button" class="eg-pick" data-bucket="losing">Save a loss</button>
               </div>
               <label class="field-row"><span>Classic endings</span><select id="eg-study"><option value="">Choose…</option></select></label>
+              <label class="field-row"><span>Your time for the whole ending</span><select id="eg-clock">
+                <option value="">No clock</option><option value="30">30 seconds</option><option value="60">1 minute</option>
+                <option value="120">2 minutes</option><option value="180">3 minutes</option></select></label>
               <p class="eg-status" id="eg-status" data-status></p>
               <div class="eg-live hidden" id="eg-live">
+                <div class="eg-clock eg-clock--side hidden"><span>Your time</span><b id="eg-clock-left" role="timer">—</b></div>
                 <div class="meta-row"><span>Opponent</span><strong id="eg-opponent">—</strong></div>
                 <p class="hint" id="eg-note"></p>
                 <div class="meta-row"><span>From</span><strong id="eg-source">—</strong></div>
-                <div class="meta-row"><span>Takebacks</span><strong id="eg-takebacks">0</strong></div>
-                <label class="eg-toggle">
+                <div class="meta-row" id="eg-takebacks-row"><span>Takebacks</span><strong id="eg-takebacks">0</strong></div>
+                <label class="eg-toggle" id="eg-analysis-row">
                   <input type="checkbox" id="eg-analysis-toggle" /><span>Show best moves</span>
                   <em class="eg-legend"><i class="eg-key eg-key--best"></i>engine <i class="eg-key eg-key--human"></i>your level</em>
                 </label>
@@ -1862,6 +1867,7 @@
             <h2 id="insights-ready-title">Your report</h2>
             <p class="insights-ready-leak" id="insights-ready-leak"></p>
             <div class="insights-ready-stats" id="insights-ready-stats"></div>
+            <p class="insights-skipped hidden" id="insights-skipped"></p>
           </div>
           <div class="insights-ready-cta">
             <p class="eyebrow">Do this first</p>
@@ -1909,6 +1915,13 @@
               <option value="bullet">Bullet</option>
               <option value="rapid">Rapid</option>
               <option value="daily">Daily</option>
+            </select>
+          </div>
+          <div class="insights-field">
+            <label for="insights-rated">Games</label>
+            <select id="insights-rated">
+              <option value="" selected>Rated and unrated</option>
+              <option value="1">Rated only</option>
             </select>
           </div>
           <button id="insights-generate" type="submit" class="insights-primary">New report</button>
@@ -2533,6 +2546,9 @@
         </header>
 
         <p class="dy-source" id="dySource"></p>
+        <section class="dy-rules" id="dyRules" aria-labelledby="dyRulesTitle" hidden>
+          <h2 id="dyRulesTitle">When you play today</h2><ul id="dyRulesList"></ul>
+        </section>
         <ol class="dy-phases" id="dyPhases" aria-label="Today's phases"></ol>
 
         <details class="dy-plan">

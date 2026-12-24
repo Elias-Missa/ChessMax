@@ -261,6 +261,15 @@ def test_habits_cost_no_study_time_so_a_tiny_budget_still_gets_them(metrics: dic
     assert all(b["hours_per_week"] == 0.0 for b in plan["habits"])
 
 
+def test_the_week_begins_with_what_costs_most(metrics: dict) -> None:
+    plan = build_study_plan(metrics, hours_per_week=5, weeks=4)
+    costliest = max(plan["blocks"], key=lambda b: b["impact"])["id"]
+    assert costliest in {i["block"] for i in plan["schedule"][0]["items"]}
+    assert [s["label"] for s in plan["schedule"]] == [
+        f"Session {n}" for n in range(1, len(plan["schedule"]) + 1)
+    ]
+
+
 def test_the_schedule_spends_exactly_the_allocated_hours(metrics: dict) -> None:
     plan = build_study_plan(metrics, hours_per_week=5, weeks=4)
     scheduled = sum(s["minutes"] for s in plan["schedule"])
@@ -561,6 +570,9 @@ def test_the_daily_check_in_is_the_next_session_and_ticks_it_off(tmp_path) -> No
     assert (today["study"]["week"], today["study"]["session"]) == (1, 1)
     assert today["target_total"] == first["minutes"] * 60
     assert len(today["phases"]) == len(first["items"])
+    # The rules for the games themselves come along, one from each block that has any.
+    ruled = [b for b in plan["blocks"] + plan["habits"] if any(d["kind"] == "rule" for d in b["drills"])]
+    assert ruled and len(today["rules"]) == len(ruled)
 
     for phase in today["phases"]:
         client.post(f"/api/daily/phase/{phase['key']}/start", json={})
@@ -573,6 +585,43 @@ def test_the_daily_check_in_is_the_next_session_and_ticks_it_off(tmp_path) -> No
     client.post(f"/api/daily/phase/{today['phases'][0]['key']}/reopen", json={})
     assert client.get("/api/study-plan").json()["active"]["sessions_done"] == []
     assert client.get("/api/daily/today").json()["study"]["session"] == 1
+
+
+def test_time_trouble_is_trained_on_the_clock(tmp_path) -> None:
+    client, path = _client(tmp_path)
+    run_id = _stored_run(path)
+    connection = db.connect(path)
+    metrics = json.loads(connection.execute("SELECT metrics FROM insight_runs").fetchone()[0])
+    clock = {
+        **metrics["pro"]["findings"][0], "id": "clock", "kind": "leak", "level": "clear",
+        "impact_win_pct_per_game": 40.0, "evidence": {},
+    }
+    metrics["pro"]["findings"] = [clock]
+    metrics["games_view"]["clock_race"] = {"at": [{"move": 20, "games": 9, "you": 200.0, "they": 300.0}]}
+    for fact in metrics["game_explorer"]:
+        fact["starting_time"] = 600.0
+    plan = build_study_plan(metrics)
+    connection.execute(
+        "UPDATE insight_runs SET metrics = ?", (json.dumps({**metrics, "study_plan": plan}),)
+    )
+    connection.commit()
+    block = next(b for b in plan["blocks"] if b["id"] == "clock")
+    assert block["hours_per_week"] > 0
+    assert block["drills"][0]["route"] == "/training/endgame?bucket=winning&clock=120"
+
+    client.post("/api/study-plan", json={"run_id": run_id})
+    seen = []
+    for session in range(1, len(plan["schedule"]) + 1):
+        today = client.get("/api/daily/today").json()
+        assert today["rules"][0]["label"] == "Look at your clock at move 20: have 5:00 left"
+        seen += [p["route"] for p in today["phases"] if p["key"] == "clock"]
+        client.put("/api/study-plan/session", json={"week": 1, "session": session, "done": True})
+    assert seen and set(seen) == {block["drills"][0]["route"]}
+
+    # Moving too fast is not cured by a clock running down.
+    metrics["pro"]["findings"] = [{**clock, "id": "rushed"}]
+    hasty = build_study_plan(metrics)
+    assert [b["id"] for b in hasty["habits"]] == ["clock"]
 
 
 def test_a_day_that_has_not_begun_follows_the_choice_of_source(tmp_path) -> None:

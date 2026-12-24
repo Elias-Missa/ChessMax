@@ -85,7 +85,7 @@
     return `<div class="an-boards">${boards.map((b, i) => `<figure>
       <div class="an-board" data-board="${i}" role="img" aria-label="Position after ${escapeHtml(b.line.slice(-1)[0] || "the start")}"></div>
       <figcaption><b>${b.losses} of ${b.n} lost</b><span>${escapeHtml(b.opening || "")} as ${b.user_color === "white" ? "White" : "Black"}</span>
-        ${b.moves ? `<a href="/openings/build?${new URLSearchParams({ color: b.user_color, line: b.moves.join(",") })}">Choose your move here</a>` : ""}</figcaption>
+        ${b.choose ? `<a href="/openings/build?${new URLSearchParams({ color: b.user_color, line: b.choose.join(",") })}">Choose your move here</a>` : ""}</figcaption>
     </figure>`).join("")}</div>`;
   }
 
@@ -135,6 +135,7 @@
       <section class="insights-panel">
         <div class="insights-panel-head"><h2>Your questions, answered</h2>
           <span class="count">What costs you most comes first</span></div>
+        ${answers.note ? `<p class="an-note">${escapeHtml(answers.note)}</p>` : ""}
         ${moreHtml()}
         <div class="an-list">${answers.questions.map((q, i) =>
           questionHtml(q, first ? i === 0 || (q.tone === "bad" && i < 4) : open.has(q.id))).join("")}</div>

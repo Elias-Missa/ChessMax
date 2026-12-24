@@ -23,6 +23,7 @@
   const usernameEl = $("insights-username");
   const windowEl = $("insights-window");
   const timeClassEl = $("insights-time-class");
+  const ratedEl = $("insights-rated");
   const generateBtn = $("insights-generate");
   const refreshBtn = $("insights-refresh");
   const statusEl = $("insights-status");
@@ -1845,6 +1846,21 @@
     if (timeClassEl && tc && [...timeClassEl.options].some((o) => o.value === tc)) {
       timeClassEl.value = tc;
     }
+    ratedEl.value = meta.rated_only ? "1" : "";
+  }
+
+  const timeControls = (meta) =>
+    (meta.time_class === "all" ? "every time control" : meta.time_class || "—") + (meta.rated_only ? ", rated only" : "");
+
+  /** Games of the period that are not in the report, so its totals can be checked. */
+  function skippedText({ abandoned_lost: left = 0, abandoned_other: won = 0, no_clock: noClock = 0, unrated = 0 }) {
+    const games = (n) => `${n} game${n === 1 ? "" : "s"}`;
+    const why = [
+      left + won && `${games(left + won)} that ended because a player left${left ? ` (${left} time${left === 1 ? "" : "s"} it was you, a loss)` : ""}`,
+      noClock && `${games(noClock)} without clock times`,
+      unrated && `${unrated} unrated ${unrated === 1 ? "game" : "games"}`,
+    ].filter(Boolean);
+    return why.length ? `Not in this report: ${why.join(", ")}.` : "";
   }
 
   function updateLauncher(metrics, meta) {
@@ -1859,12 +1875,15 @@
     const period = { 7: "last 7 days", 30: "last 30 days", 90: "last 3 months", 365: "last year" };
     readySub.textContent = [
       (meta.handle || meta.chesscom_handle) && `${meta.handle || meta.chesscom_handle} on ${sourceLabel(meta.source)}`,
-      period[meta.window_days], meta.time_class === "all" ? "every time control" : meta.time_class,
+      period[meta.window_days], timeControls(meta),
     ].filter(Boolean).join(" · ");
     readyTitle.textContent = games
       ? (typeof verdict.headline === "string" && verdict.headline) || `${games} games`
       : "No games in this period";
     readyLeak.textContent = games ? verdict.diagnosis || "" : "Choose a longer period or another time control below.";
+    const skipped = skippedText(metrics.games_skipped || {});
+    $("insights-skipped").textContent = skipped;
+    $("insights-skipped").classList.toggle("hidden", !skipped);
     readyStats.innerHTML = games
       ? [
         [`${agg.wins}–${agg.draws}–${agg.losses}`, "Won, drawn, lost"],
@@ -1933,7 +1952,7 @@
         `<button type="button" data-run-id="${escapeHtml(r.run_id)}"${isRunning(r) ? " disabled" : ""}>` +
         `<span class="run-title">${escapeHtml(r.handle || "—")}<small>${escapeHtml(state)}</small></span>` +
         `<span class="meta">${escapeHtml(sourceLabel(r.source))} · ${r.window_days} days · ` +
-        `${escapeHtml(r.time_class === "all" ? "every time control" : r.time_class || "—")} · ${r.games_analyzed ?? 0} games</span>` +
+        `${escapeHtml(timeControls(r))} · ${r.games_analyzed ?? 0} games</span>` +
         (failed ? `<span class="run-error" title="${escapeHtml(r.detail || "")}">${escapeHtml(runErrorText(r.detail))} Open to try again.</span>` : "") +
         `</button></li>`
       );
@@ -1987,7 +2006,7 @@
   function renderHistory() {
     const m = currentRunMeta;
     const rows = reports.filter((r) => r.handle === (m.handle || m.chesscom_handle)
-      && r.source === m.source && r.time_class === m.time_class);
+      && r.source === m.source && r.time_class === m.time_class && r.rated_only === m.rated_only);
     $("insights-history").classList.toggle("hidden", rows.length < 2);
     if (rows.length < 2) return;
     const key = historyMetric.value;
@@ -2019,7 +2038,7 @@
       dashChips.innerHTML = [
         sourceLabel(meta && meta.source),
         `${(meta && meta.window_days) || "?"} days`,
-        meta && meta.time_class === "all" ? "every time control" : (meta && meta.time_class) || "—",
+        timeControls(meta || {}),
         `${facts().length || (meta && meta.games_analyzed) || 0} games`,
       ].map((c) => `<span>${escapeHtml(c)}</span>`).join("");
     }
@@ -2070,6 +2089,7 @@
       body: {
         handle, source: sourceEl.value,
         window_days: Number(windowEl.value), time_class: timeClassEl.value,
+        rated_only: ratedEl.value === "1",
       },
     }), { handle, source: sourceEl.value });
   }

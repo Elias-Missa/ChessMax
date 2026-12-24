@@ -34,6 +34,7 @@
 
 /* ── Questions ────────────────────────────────────────────────────────── */
 
+#insights-answers .an-note { font-size: 0.88rem; margin: 0 0 12px; }
 .an-more {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
   padding: 14px 16px; margin-bottom: 14px !important; border-radius: 12px; background: var(--ins-panel-2); font-size: 0.92rem;

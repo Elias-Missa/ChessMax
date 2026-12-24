@@ -80,6 +80,32 @@ test("an arena game can be played, taken back and resigned", async ({ page }) =>
   await expect(page.locator("#eg-result-title")).toHaveText("Not this time");
 });
 
+test("an arena game on the clock counts down, survives a reload and is lost at zero", async ({ page }) => {
+  await page.goto("/training/endgame?study=philidor&clock=30");
+  const left = page.locator("#view-endgame .eg-clock b");
+  await expect(left).toHaveText(/^0:(2|30)/);
+  await expect(page.locator("#eg-takeback")).toBeHidden();
+  await expect(page.locator("#eg-analysis-row")).toBeHidden();
+  await expect(left).toHaveText(/^0:2[0-8]$/, { timeout: 8000 });
+  await page.reload();
+  await expect(left).toHaveText(/^0:[12]/);
+  // Jump to the last second instead of waiting for it. The server is asked, and decides.
+  await page.route("**/api/endgame/active", async (route) => {
+    const response = await route.fetch();
+    const { session } = await response.json();
+    await route.fulfill({ response, json: { session: { ...session, clock_left: 1 } } });
+  });
+  await page.route("**/flag", (route) => route.fulfill({ json: {
+    session_id: 1, bucket: "drawn", source: "study", user_color: "w", maia_rating: 1500,
+    initial_fen: "8/8/8/8/8/4k3/8/4K2R w - - 0 1", fen: "8/8/8/8/8/4k3/8/4K2R w - - 0 1", moves: [],
+    status: "finished", result: "loss", passed: false, message: "Your time ran out.", takebacks: 0,
+    clock_seconds: 30, clock_left: 0,
+  } }));
+  await page.reload();
+  await expect(page.locator("#eg-result-detail")).toHaveText("Your time ran out.");
+  await expect(left).toHaveText("0.0");
+});
+
 test("a run of steady moves survives the browser and the server", async ({ page }) => {
   await page.goto("/training/eval-hold");
   const view = page.locator("#view-evalhold");

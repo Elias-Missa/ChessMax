@@ -6,6 +6,7 @@ import json
 import logging
 import sqlite3
 import uuid
+from collections import Counter
 from typing import Any, Callable
 
 from pipeline import chesscom, ingest, lichess
@@ -154,6 +155,7 @@ def run_insights(
     run_id: str | None = None,
     source: str = "chesscom",
     policy_fn: Callable[..., Any] | None = None,
+    rated_only: bool = False,
 ) -> dict[str, Any]:
     """Execute one immutable Insights run (shallow tier + Mistakes bridge)."""
 
@@ -173,20 +175,20 @@ def run_insights(
             """
             INSERT INTO insight_runs (
                 run_id, user_id, chesscom_handle, source, window_days, time_class,
-                status, progress, games_analyzed, games_capped
-            ) VALUES (?, ?, ?, ?, ?, ?, 'running', 0, 0, 0)
+                rated_only, status, progress, games_analyzed, games_capped
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', 0, 0, 0)
             """,
-            (run_id, user_id, username, source, window_days, time_class),
+            (run_id, user_id, username, source, window_days, time_class, int(rated_only)),
         )
     else:
         connection.execute(
             """
             UPDATE insight_runs SET status = 'running', progress = 0,
-                chesscom_handle = ?, source = ?, window_days = ?, time_class = ?,
+                chesscom_handle = ?, source = ?, window_days = ?, time_class = ?, rated_only = ?,
                 updated_at = CURRENT_TIMESTAMP
             WHERE run_id = ?
             """,
-            (username, source, window_days, time_class, run_id),
+            (username, source, window_days, time_class, int(rated_only), run_id),
         )
     connection.commit()
     emit("start", {"run_id": run_id, "username": username, "source": source})
@@ -202,6 +204,7 @@ def run_insights(
     mistake_run_id: int | None = None
 
     try:
+        skipped: Counter[str] = Counter()
         games, games_capped = ingest.collect(
             source,
             username,
@@ -210,6 +213,8 @@ def run_insights(
             max_games=max_games,
             fetch_json=fetch_json,
             fetch_text=fetch_text,
+            rated_only=rated_only,
+            skipped=skipped,
         )
         connection.execute(
             "UPDATE insight_runs SET games_capped = ? WHERE run_id = ?",
@@ -282,6 +287,7 @@ def run_insights(
         )
         metrics = compute_tier1_metrics(connection, review_ids=review_ids)
         metrics["games_failed"] = len(result.failed)
+        metrics["games_skipped"] = dict(skipped)
         _set_stage(connection, run_id, "practice", "Selecting positions worth drilling")
         flags_written = persist_practice_flags(
             connection,
@@ -304,6 +310,7 @@ def run_insights(
             window_days=window_days,
             time_class=time_class,
             source=source,
+            rated_only=rated_only,
             current_metrics=metrics,
         )
         if trend is not None:

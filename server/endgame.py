@@ -14,6 +14,11 @@ Mixing them means a new account still has something to play and a returning one
 mostly drills its own endgames. The split is a target, not a quota: whichever
 corpus can fill the gap does.
 
+A game can be played **on the clock**: the player has a fixed time for all their
+moves, as at the end of a real game, and the opponent has none. The server keeps
+that clock, it runs only while the player is to move, and running out loses.
+There are no takebacks then. Such games have their own line in the record.
+
 The rules — what qualifies, who you face, whether a draw sticks — live in
 :mod:`core.endgame` and are pure. This module is the database and session half.
 """
@@ -24,6 +29,7 @@ import json
 import logging
 import random
 import sqlite3
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -33,6 +39,7 @@ import chess.pgn
 
 from core.endgame import (
     BUCKETS,
+    CLOCK_CHOICES,
     DRAWN,
     LOSING,
     WINNING,
@@ -377,6 +384,10 @@ class ArenaState:
     maia_move_uci: str | None = None
     engine: str | None = None
     """What actually answered: ``maia``, or ``stockfish`` when lc0 is missing."""
+    clock_seconds: int | None = None
+    """The time the player began with, ``None`` without a clock."""
+    clock_left: float | None = None
+    """Seconds left now. It is running while the game is active."""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -398,7 +409,45 @@ class ArenaState:
             "last_move_uci": self.last_move_uci,
             "maia_move_uci": self.maia_move_uci,
             "engine": self.engine,
+            "clock_seconds": self.clock_seconds,
+            "clock_left": self.clock_left,
         }
+
+
+#: What the player may be over by before the game is lost: the last move was made
+#: in time and spent this on the way here. PLACEHOLDER, about one slow request.
+CLOCK_GRACE = 0.5
+
+
+def _clock_left(row: sqlite3.Row) -> float | None:
+    """Seconds on the player's clock at this moment, never below zero."""
+
+    if row["clock_seconds"] is None:
+        return None
+    return max(0.0, float(row["clock_left"]) - max(0.0, time.time() - float(row["clock_since"])))
+
+
+def _out_of_time(row: sqlite3.Row) -> bool:
+    return row["clock_seconds"] is not None and (
+        time.time() - float(row["clock_since"]) > float(row["clock_left"]) + CLOCK_GRACE
+    )
+
+
+def _flagged(
+    connection: sqlite3.Connection, row: sqlite3.Row, board: chess.Board, moves: list[str]
+) -> ArenaState:
+    """The player's time is up. A draw when the opponent could never mate."""
+
+    can_mate = not board.has_insufficient_material(
+        chess.BLACK if str(row["user_color"]) == "w" else chess.WHITE
+    )
+    return _finish(
+        connection, row, board, moves, "loss" if can_mate else "draw",
+        message_override="Your time ran out. Spend it on the moves that decide the ending, and "
+        "play the others at once." if can_mate
+        else "Your time ran out, but your opponent has nothing left to mate with: a draw.",
+        clock_left=0.0,
+    )
 
 
 def _decode(raw: str | None) -> list[str]:
@@ -473,12 +522,15 @@ def _finish(
     *,
     end_eval_cp: int | None = None,
     message_override: str | None = None,
+    clock_left: float | None = None,
 ) -> ArenaState:
     """Close a session, grade it against the bucket it started in, and record it."""
 
     bucket = str(row["bucket"])
     outcome, passed, message = grade_outcome(bucket, result)
     session_id = int(row["id"])
+    if clock_left is None:
+        clock_left = _clock_left(row)
 
     _persist(connection, session_id, board, moves, status="finished", result=result)
     connection.execute(
@@ -486,8 +538,8 @@ def _finish(
         INSERT INTO endgame_results (
             user_id, session_id, bucket, source, maia_rating, user_color,
             start_eval_cp, end_eval_cp, result, outcome, passed, plies,
-            takebacks, initial_fen, pgn
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            takebacks, initial_fen, pgn, clock_seconds, clock_left
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             int(row["user_id"]),
@@ -505,6 +557,8 @@ def _finish(
             int(row["takebacks"] or 0),
             str(row["initial_fen"]),
             build_pgn(row, moves, result),
+            row["clock_seconds"],
+            clock_left,
         ),
     )
     connection.commit()
@@ -525,6 +579,8 @@ def _finish(
         message=message_override or message,
         start_eval_cp=row["start_eval_cp"],
         takebacks=int(row["takebacks"] or 0),
+        clock_seconds=row["clock_seconds"],
+        clock_left=clock_left,
     )
 
 
@@ -569,8 +625,12 @@ def start_session(
     analyzer: AnalysisFn | None = None,
     rng: random.Random | None = None,
     constants: EndgameConstants | None = None,
+    clock_seconds: int | None = None,
 ) -> ArenaState | None:
     """Mine a position, pick the opponent off the ladder, and open a session."""
+
+    if clock_seconds is not None and clock_seconds not in CLOCK_CHOICES:
+        raise ValueError("no such clock")
 
     constants = constants or EndgameConstants.load()
     if study is not None:
@@ -593,8 +653,9 @@ def start_session(
         """
         INSERT INTO endgame_sessions (
             user_id, bucket, source, source_ref, user_color, maia_rating,
-            user_rating, start_eval_cp, initial_fen, fen, move_list
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')
+            user_rating, start_eval_cp, initial_fen, fen, move_list,
+            clock_seconds, clock_left, clock_since
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?)
         """,
         (
             user_id,
@@ -607,6 +668,9 @@ def start_session(
             position.eval_cp,
             position.fen,
             position.fen,
+            clock_seconds,
+            clock_seconds,
+            time.time() if clock_seconds is not None else None,
         ),
     )
     connection.commit()
@@ -623,6 +687,8 @@ def start_session(
         moves=[],
         status="active",
         start_eval_cp=position.eval_cp,
+        clock_seconds=clock_seconds,
+        clock_left=clock_seconds,
     )
 
 
@@ -649,6 +715,9 @@ def play_move(
 
     if board.turn != user_turn:
         raise ValueError("It is not your turn")
+    if _out_of_time(row):
+        return _flagged(connection, row, board, moves)
+    left = _clock_left(row)
     try:
         move = chess.Move.from_uci(move_uci)
     except ValueError as exc:
@@ -661,7 +730,7 @@ def play_move(
 
     result = _result_for(board, user_color)
     if result is not None:
-        return _finish(connection, row, board, moves, result,
+        return _finish(connection, row, board, moves, result, clock_left=left,
                        end_eval_cp=_safe_eval(eval_fn, board, user_color))
 
     reply = opponent_move(move_selector, board, int(row["maia_rating"]))
@@ -671,10 +740,12 @@ def play_move(
 
     result = _result_for(board, user_color)
     if result is not None:
-        return _finish(connection, row, board, moves, result,
+        return _finish(connection, row, board, moves, result, clock_left=left,
                        end_eval_cp=_safe_eval(eval_fn, board, user_color))
 
-    _persist(connection, session_id, board, moves)
+    # The opponent thought on nobody's clock.
+    clock = {} if left is None else {"clock_left": left, "clock_since": time.time()}
+    _persist(connection, session_id, board, moves, **clock)
     return ArenaState(
         session_id=session_id,
         bucket=str(row["bucket"]),
@@ -690,6 +761,8 @@ def play_move(
         last_move_uci=move.uci(),
         maia_move_uci=maia_uci,
         engine=reply.engine,
+        clock_seconds=row["clock_seconds"],
+        clock_left=left,
     )
 
 
@@ -719,6 +792,8 @@ def takeback(
 
     row = _load(connection, session_id, user_id)
     moves = _decode(row["move_list"])
+    if row["clock_seconds"] is not None:
+        raise ValueError("There are no takebacks on the clock")
     if not moves:
         raise ValueError("No moves to take back")
 
@@ -771,6 +846,9 @@ def offer_draw(
     moves = _decode(row["move_list"])
     board = _rebuild(str(row["initial_fen"]), moves)
     user_color = str(row["user_color"])
+    if _out_of_time(row):
+        return _flagged(connection, row, board, moves)
+    left = _clock_left(row)
 
     user_eval = _safe_eval(eval_fn, board, user_color)
     maia_eval = None if user_eval is None else -user_eval
@@ -779,15 +857,17 @@ def offer_draw(
         maia_eval_cp=maia_eval, plies_played=len(moves), constants=constants
     )
     connection.execute(
-        "UPDATE endgame_sessions SET draw_offers = draw_offers + 1 WHERE id = ?",
-        (session_id,),
+        # Deciding on the offer is not on the player's clock either.
+        "UPDATE endgame_sessions SET draw_offers = draw_offers + 1, "
+        "clock_left = ?, clock_since = ? WHERE id = ?",
+        (left, None if left is None else time.time(), session_id),
     )
     connection.commit()
 
     if verdict.accepted:
         return _finish(
             connection, row, board, moves, "draw",
-            end_eval_cp=user_eval, message_override=verdict.message,
+            end_eval_cp=user_eval, message_override=verdict.message, clock_left=left,
         )
 
     return ArenaState(
@@ -803,7 +883,20 @@ def offer_draw(
         message=verdict.message,
         start_eval_cp=row["start_eval_cp"],
         takebacks=int(row["takebacks"] or 0),
+        clock_seconds=row["clock_seconds"],
+        clock_left=left,
     )
+
+
+def flag(connection: sqlite3.Connection, *, session_id: int, user_id: int) -> ArenaState | None:
+    """The page's clock reached zero. ``None`` when the server's has not yet."""
+
+    row = _load(connection, session_id, user_id)
+    moves = _decode(row["move_list"])
+    # The grace is for a move on its way; nothing is on its way here.
+    if row["clock_seconds"] is None or _clock_left(row):
+        return None
+    return _flagged(connection, row, _rebuild(str(row["initial_fen"]), moves), moves)
 
 
 def resign(
@@ -845,6 +938,8 @@ def active_session(
         status="active",
         start_eval_cp=row["start_eval_cp"],
         takebacks=int(row["takebacks"] or 0),
+        clock_seconds=row["clock_seconds"],
+        clock_left=_clock_left(row),
     )
 
 
@@ -852,9 +947,11 @@ def summary(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
     """Per-bucket record, so "I cannot convert rook endings" becomes visible."""
 
     rows = connection.execute(
-        "SELECT bucket, result, outcome, passed FROM endgame_results WHERE user_id = ?",
+        "SELECT bucket, result, outcome, passed, clock_seconds, clock_left "
+        "FROM endgame_results WHERE user_id = ?",
         (user_id,),
     ).fetchall()
+    timed = [r for r in rows if r["clock_seconds"] is not None]
 
     per_bucket: dict[str, dict[str, Any]] = {
         bucket: {"played": 0, "passed": 0, "win": 0, "draw": 0, "loss": 0}
@@ -880,6 +977,11 @@ def summary(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         "played": len(rows),
         "passed": sum(1 for r in rows if r["passed"]),
         "buckets": per_bucket,
+        "clock": {
+            "played": len(timed),
+            "passed": sum(1 for r in timed if r["passed"]),
+            "ran_out": sum(1 for r in timed if not r["clock_left"] and r["result"] != "win"),
+        },
     }
 
 
@@ -905,6 +1007,7 @@ __all__ = [
     "build_pgn",
     "candidates_from_own_games",
     "candidates_from_puzzles",
+    "flag",
     "load_studies",
     "offer_draw",
     "pick_position",

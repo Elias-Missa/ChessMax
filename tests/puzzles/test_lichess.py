@@ -112,3 +112,11 @@ def test_not_found() -> None:
 
     with pytest.raises(lichess.LichessNotFound):
         lichess.collect_games("missing", SINCE, fetch_text=fetch)
+
+
+def test_rated_only_asks_for_rated_games_and_drops_the_rest() -> None:
+    fetch = make_fetch([ndjson_game(), ndjson_game(id="casual01", rated=False)])
+    games, _ = lichess.collect_games("alice", SINCE, fetch_text=fetch, rated_only=True)
+    assert len(games) == 1 and "rated=true" in fetch.last_url
+    assert len(lichess.collect_games("alice", SINCE, fetch_text=fetch)[0]) == 2
+    assert "rated=" not in fetch.last_url

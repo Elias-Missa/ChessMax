@@ -3,9 +3,9 @@
 ## Check-in (`server/daily.py`, `frontend/daily/`)
 
 Tab `/daily`. Timed phases in a fixed order — **opening repertoire → puzzles →
-forced lines → Endgame Arena → hold a level position → puzzles from your games →
-one loss, reviewed** — plus a monthly calendar and a streak. Forced lines and
-holding a level position are not in the usual day (`Phase.usual`).
+forced lines → Endgame Arena → won endgames on the clock → hold a level position → puzzles from your games →
+one loss, reviewed** — plus a monthly calendar and a streak. Forced lines,
+the clock and holding a level position are not in the usual day (`Phase.usual`).
 
 **It is a conductor, not another trainer.** The phases hand off to modes that
 already exist; `server/daily.py` owns only what those modes cannot answer —
@@ -19,7 +19,10 @@ the daily form of, so adding one is one entry in `PHASES` and a row that
 exact drills, stored on `daily_sessions.study`. Finishing the day ticks the
 session off in the plan, and undoing a phase takes the tick back. When this
 week's sessions are done the day is the usual one again. `PUT /api/daily/source`
-switches between the plan and the player's own choice.
+switches between the plan and the player's own choice. The plan's rules for the
+games themselves ("look at your clock at move 20: have 7:33 left") are on the
+page too, the first of each block, under "When you play today"
+(`study_progress.rules`).
 
 **Otherwise the player picks the phases and the length** (10, 25 or 45 minutes;
 `PUT /api/daily/plan`). Either way the choice is copied onto the day. A day may

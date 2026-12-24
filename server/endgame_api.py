@@ -23,7 +23,7 @@ import chess
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from core.endgame import BUCKETS, EndgameConstants
+from core.endgame import BUCKETS, CLOCK_CHOICES, EndgameConstants
 from core.evaluation import to_white
 from server import endgame
 from server.deps import current_user, get_connection
@@ -37,6 +37,7 @@ DEFAULT_USER_RATING = 1500
 class StartRequest(BaseModel):
     bucket: Literal["drawn", "winning", "losing"] | None = None
     study: str | None = Field(default=None, max_length=40)
+    clock: int | None = None
 
 
 class MoveRequest(BaseModel):
@@ -85,6 +86,8 @@ def build_endgame_router(app: FastAPI) -> APIRouter:
         connection: sqlite3.Connection = Depends(get_connection),
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, Any]:
+        if body.clock is not None and body.clock not in CLOCK_CHOICES:
+            raise HTTPException(status_code=400, detail="There is no such clock to choose")
         state = endgame.start_session(
             connection,
             user_id=int(user["id"]),
@@ -92,6 +95,7 @@ def build_endgame_router(app: FastAPI) -> APIRouter:
             bucket=body.bucket,
             study=body.study,
             analyzer=getattr(app.state, "analyze_fn", None),
+            clock_seconds=body.clock,
         )
         if state is None:
             raise HTTPException(
@@ -132,6 +136,20 @@ def build_endgame_router(app: FastAPI) -> APIRouter:
         except OpponentUnavailable as exc:
             raise HTTPException(status_code=503, detail=f"{exc}. Try that move again.") from exc
         return state.as_dict()
+
+    @router.post("/{session_id}/flag")
+    def flag(
+        session_id: int,
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> dict[str, Any]:
+        """The clock on the page ran out; the one here decides."""
+
+        try:
+            state = endgame.flag(connection, session_id=session_id, user_id=int(user["id"]))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return (state or endgame.active_session(connection, int(user["id"]))).as_dict()
 
     @router.post("/{session_id}/takeback")
     def takeback(

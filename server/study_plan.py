@@ -37,10 +37,12 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from statistics import median
 from typing import Any
 from urllib.parse import urlencode
 
 from server.findings import by_id, leaks, tactic_label
+from core.endgame import CLOCK_CHOICES
 from server.insights_pro import rating_difference
 
 PLAN_SCHEMA = "plan-3"
@@ -68,7 +70,7 @@ MIN_ENDGAMES = 3
 
 #: The longest piece of one block in a session, in minutes. Memory work sticks
 #: when it is short and frequent. PLACEHOLDER, as is the session length.
-CHUNK_MINUTES = {"openings": 10, "tactics": 15, "mistakes": 15}
+CHUNK_MINUTES = {"openings": 10, "tactics": 15, "mistakes": 15, "clock": 15}
 DEFAULT_CHUNK_MINUTES = 30
 SESSION_HOURS = 0.75
 MIN_SESSIONS, MAX_SESSIONS = 2, 6
@@ -90,9 +92,11 @@ STUDY_MODEL: dict[str, dict[str, float]] = {
     "endgames": {"ceiling": 0.45, "half_hours": 10.0},
     "middlegame": {"ceiling": 0.35, "half_hours": 12.0},
     "calculation": {"ceiling": 0.35, "half_hours": 14.0},
+    "clock": {"ceiling": 0.50, "half_hours": 6.0},
 }
 
-#: Habits cost no study time — they are rules applied while playing. They are
+#: Habits cost no study time — they are rules applied while playing. The clock is
+#: one only when there is nothing to drill (see ``_clock_drills``). They are
 #: modelled on weeks rather than hours, because what they need is repetition
 #: until automatic, and they reach their ceiling at about a month.
 HABIT_MODEL: dict[str, float] = {
@@ -159,6 +163,8 @@ PUZZLE_THEMES = {
     "overloaded_defender": "deflection", "zwischenzug": "intermezzo",
     "hanging_piece": "hangingPiece", "trapped_piece": "trappedPiece",
 }
+#: Lost lines that get their own drill.
+LINES = 2
 #: Endgame types with a named study in the arena.
 ENDING_STUDY = {"rook": "lucena", "pawn": "opposition", "minor": "wrong_bishop"}
 
@@ -167,8 +173,14 @@ def _link(path: str, **query: Any) -> str:
     return f"{path}?{urlencode({k: v for k, v in query.items() if v})}"
 
 
-def block_of(finding_id: str) -> str | None:
-    return BLOCK_OF.get(finding_id) or BLOCK_OF.get(finding_id.split(":", 1)[0])
+def block_of(finding: dict[str, Any]) -> str | None:
+    kind, evidence = finding["id"].split(":", 1)[0], finding["evidence"]
+    if evidence.get("clock_only"):
+        return "clock"
+    if evidence.get("opening_fine"):
+        # They come out of it well, so more opening moves would not help.
+        return "middlegame"
+    return BLOCK_OF.get(finding["id"]) or BLOCK_OF.get(kind)
 
 
 # ── Small helpers ────────────────────────────────────────────────────────────
@@ -241,7 +253,8 @@ def _block(
 ) -> dict[str, Any]:
     return {
         "id": block_id,
-        "kind": "habit" if block_id in HABITS else "study",
+        "kind": "habit" if block_id in HABITS and not any(d["kind"] == "trainer" for d in drills)
+        else "study",
         "chapter": CHAPTERS[block_id],
         "title": title,
         "why": why,
@@ -491,11 +504,12 @@ def _base_drills(block_id: str, metrics: dict[str, Any]) -> list[dict[str, Any]]
         out = _opening_drills([], metrics)
         if not ((metrics.get("games_view") or {}).get("repertoire") or {}).get("games_reached"):
             # Nothing saved, so there is nothing to check the games against yet.
-            out = [_drill(
+            build = _drill(
                 "trainer", "Build your repertoire",
                 "The gaps your opponents reach most often come first.",
                 minutes=15, route="/openings/build",
-            ), *[d for d in out if d["route"] != "/openings/games"]]
+            )
+            out = [build if d["route"] == "/openings/games" else d for d in out]
         return out
     if block_id == "tactics":
         tags = [str(t["tag"]) for t in (metrics.get("missed_tactics") or {}).get("tags") or [] if t.get("n")]
@@ -558,16 +572,52 @@ def _facts(metrics: dict[str, Any], test: Any) -> list[dict[str, Any]]:
     return out
 
 
+def same_opening(fact: dict[str, Any], evidence: dict[str, Any]) -> bool:
+    """Whether a game is one of those an opening or colour finding is about."""
+
+    name = fact.get("opening_family" if evidence.get("whole") else "opening_name")
+    return fact.get("user_color") == evidence.get("color") and evidence.get("opening") in (None, name)
+
+
+def line_drills(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The exact lines that keep losing, opened at the move to choose."""
+
+    out, used = [], []
+    for row in rows:
+        choose, line = row.get("choose"), row["line"]
+        # One line further down the same road is the same lesson.
+        if not choose or any(a[:len(b)] == b for u in used for a, b in ((choose, u), (u, choose))):
+            continue
+        used.append(choose)
+        opening = row.get("family") or row["opening"]
+        before = _moves_text(line[:len(choose)])
+        out.append(_drill(
+            "trainer",
+            f"Another move than {_last_move(line)} in the {opening}" if len(choose) < len(line)
+            else f"Your move after {_last_move(line)} in the {opening}",
+            f"You lost {row['losses']} of the {row['n']} games that went {_moves_text(line)}. "
+            f"Choose what to play after {before} and save it.",
+            minutes=10, route=_link("/openings/build", color=row["user_color"], line=",".join(choose)),
+        ))
+    return out
+
+
+def _last_move(line: list[str]) -> str:
+    return f"{(len(line) + 1) // 2}{'.' if len(line) % 2 else '...'}{line[-1]}"
+
+
+def _moves_text(line: list[str]) -> str:
+    return " ".join(f"{i // 2 + 1}.{san}" if i % 2 == 0 else san for i, san in enumerate(line))
+
+
 def _opening_drills(found: list[dict[str, Any]], metrics: dict[str, Any]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
+    out = line_drills((metrics.get("games_view") or {}).get("recurring") or [])[:LINES]
     for finding in found[:2]:
-        name, color = finding["evidence"].get("opening"), finding["evidence"].get("color")
+        name = finding["evidence"].get("opening")
         if name is None:
             continue
         out += _review_drills(
-            _facts(metrics, lambda f, n=name, c=color: (
-                f.get("opening_name") == n and f.get("user_color") == c
-            )),
+            _facts(metrics, lambda f, e=finding["evidence"]: same_opening(f, e)),
             f"A loss in the {name}, opened where it turned.", limit=2,
         )
     out.append(_drill(
@@ -648,8 +698,15 @@ def _middlegame_drills(
     found: list[dict[str, Any]], metrics: dict[str, Any]
 ) -> list[dict[str, Any]]:
     centres = [f["evidence"]["centre"] for f in found if f["evidence"].get("centre")]
+    openings = [f["evidence"] for f in found if f["evidence"].get("color")]
+
+    def about(fact: dict[str, Any]) -> bool:
+        return not (centres or openings) or fact.get("centre") in centres or any(
+            same_opening(fact, e) for e in openings
+        )
+
     return _review_drills(
-        _facts(metrics, lambda f: not centres or f.get("centre") in centres),
+        _facts(metrics, about),
         "Stop before the move that turned it and write down a plan.", minutes=15,
     ) + [_drill(
         "trainer", "Hold a level position",
@@ -688,11 +745,28 @@ def clock_text(seconds: float) -> str:
     return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
 
 
+def drill_clock(metrics: dict[str, Any]) -> int:
+    """Seconds for a drill on the clock: about a fifth of the usual starting time,
+    so it begins calm and ends in time trouble. PLACEHOLDER."""
+
+    usual = [f["starting_time"] for f in metrics.get("game_explorer") or [] if f.get("starting_time")]
+    wanted = median(usual) / 5 if usual else 120
+    return min(CLOCK_CHOICES, key=lambda s: abs(s - wanted))
+
+
 def _clock_drills(found: list[dict[str, Any]], metrics: dict[str, Any]) -> list[dict[str, Any]]:
     use = (metrics.get("games_view") or {}).get("time_use") or {}
     slow, fast = use.get("too_slow") or {}, use.get("too_fast") or {}
     race = ((metrics.get("games_view") or {}).get("clock_race") or {}).get("at") or []
     out = []
+    # Quick moves need the opposite of a clock running down.
+    if any(f["id"] != "rushed" and f["id"] != "time_allocation" for f in found):
+        seconds = drill_clock(metrics)
+        out.append(_drill(
+            "trainer", f"Convert won endgames with {clock_text(seconds)} on your clock",
+            "Your clock runs, your opponent's does not. Run out and it is a loss.",
+            minutes=15, route=_link("/training/endgame", bucket="winning", clock=seconds),
+        ))
     # The first point where the player is a tenth behind: late enough to matter,
     # early enough to still do something about it.
     behind = next((r for r in race if r["you"] < 0.9 * r["they"]), None)
@@ -811,8 +885,15 @@ def _allocate(blocks: list[dict[str, Any]], hours_per_week: float, weeks: int) -
         share = slack / len(free)
         hours = {k: (v + share if k in free else v) for k, v in clamped.items()}
 
+    rounded = {k: _round_quarter(v) for k, v in hours.items()}
+    # Several blocks rounded up together would be more than the player offered.
+    while sum(rounded.values()) > hours_per_week:
+        spare = [k for k, v in rounded.items() if v > MIN_BLOCK_HOURS]
+        if not spare:
+            break
+        rounded[max(spare, key=lambda k: rounded[k] - hours[k])] -= 0.25
     for b in kept:
-        b["hours_per_week"] = _round_quarter(hours[b["id"]])
+        b["hours_per_week"] = rounded[b["id"]]
         b["hours_total"] = round(b["hours_per_week"] * weeks, 2)
         b["recovery"] = _study_recovery(b["id"], b["hours_total"])
 
@@ -923,11 +1004,17 @@ def _schedule(blocks: list[dict[str, Any]], hours_per_week: float) -> list[dict[
         target["minutes"] += chunk["minutes"]
     for session in sessions:
         session["items"].sort(key=lambda i: _ORDER.index(i["block"]))
-    return [s for s in sessions if s["items"]]
+    # The week begins with what costs most, for whoever does not finish it.
+    first = max(study, key=lambda b: b["impact"])["id"]
+    sessions = [s for s in sessions if s["items"]]
+    sessions.sort(key=lambda s: all(i["block"] != first for i in s["items"]))
+    return [{**s, "label": f"Session {n}"} for n, s in enumerate(sessions, 1)]
 
 
 #: Within a session: recall first, while fresh; your own games last.
-_ORDER = ("openings", "tactics", "calculation", "endgames", "middlegame", "mistakes", "losses")
+_ORDER = (
+    "openings", "tactics", "calculation", "endgames", "clock", "middlegame", "mistakes", "losses",
+)
 
 
 def program(plan: dict[str, Any]) -> list[list[list[int]]]:
@@ -1018,7 +1105,7 @@ def build_study_plan(
 
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for finding in leaks(findings, only_clear=True):
-        block_id = block_of(finding["id"])
+        block_id = block_of(finding)
         if block_id is not None:
             grouped[block_id].append(finding)
     blocks = [b for b in (_mistakes_block(metrics, games), _losses_block(metrics, games)) if b]

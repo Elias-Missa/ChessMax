@@ -66,6 +66,9 @@ MIN_GAMES = 8
 MIN_GROUP_GAMES = 5
 #: White scores about 54% between equal players; half of that edge per side.
 FIRST_MOVE_EDGE = 0.04
+#: Under this the opening itself is the trouble. PLACEHOLDER: a clear edge for
+#: the opponent, about a pawn.
+BEHIND = 0.42
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,11 +401,46 @@ def residual(fact: dict[str, Any]) -> float | None:
     return float(fact["points"]) - (0.5 if expected is None else float(expected))
 
 
+def ran_low(moves: Sequence[Move], mine: bool, limit: float) -> bool:
+    """Whether that side got short of time in these moves."""
+
+    return any(m.mine == mine and m.clock is not None and m.clock < limit for m in moves)
+
+
+def opening_par(color: str) -> float:
+    """The chance of winning an opening should leave you with: what the colour
+    starts with. With at least this it did its job, whatever happened later."""
+
+    return 0.5 + FIRST_MOVE_EDGE * (0.5 if color == "white" else -0.5)
+
+
+def _out_of_opening(
+    games: Sequence[Game], inside: Callable[[dict[str, Any]], bool | None], color: str,
+    losing: bool,
+) -> tuple[dict[str, Any], str]:
+    """Where the player stood when the opening was over, and what that says."""
+
+    stood = [
+        g.fact["after_opening"] for g in games
+        if inside(g.fact) and g.fact.get("after_opening") is not None
+    ]
+    if len(stood) < MIN_GROUP_GAMES:
+        return {}, ""
+    chance = fmean(stood)
+    fine = chance >= opening_par(color)
+    text = f" When the opening was over you had a {chance * 100:.0f}% chance of winning"
+    if losing and fine:
+        text += ", so the points go later in the game"
+    elif losing and chance < BEHIND:
+        text += ", so the trouble starts in the opening"
+    return {"after_opening": chance, "opening_fine": fine}, f"{text}."
+
+
 def _result_check(
     games: Sequence[Game], check_id: str, inside: Callable[[dict[str, Any]], bool | None],
     *, titles: tuple[str, str], where: str, practice: str, section: str,
     minimum: int = MIN_GROUP_GAMES, evidence: dict[str, Any] | None = None,
-    adjust: Callable[[dict[str, Any]], float] = lambda fact: 0.0,
+    adjust: Callable[[dict[str, Any]], float] = lambda fact: 0.0, opening: str | None = None,
 ) -> dict[str, Any] | None:
     """Results inside a group against results in the player's other games."""
 
@@ -421,16 +459,19 @@ def _result_check(
         return None
     score = fmean(points)
     par = min(1.0, max(0.0, score - estimate.value))
+    stood, after = (
+        _out_of_opening(games, inside, opening, estimate.value < 0) if opening else ({}, "")
+    )
     return {
         "id": check_id, "estimate": estimate, "sign": 1, "titles": titles,
         "detail": (
             f"You score {score * 100:.0f}% {where} over {len(a)} games. Your ratings and your "
-            f"other games say {par * 100:.0f}%."
+            f"other games say {par * 100:.0f}%.{after}"
         ),
         "impact": abs(estimate.value) * 100 * len(a) / len(games),
         "value": score, "baseline": par, "unit": "score", "better": "higher",
         "n": len(a), "n_unit": "games", "practice": practice, "section": section,
-        "evidence": evidence or {},
+        "evidence": {**(evidence or {}), **stood},
     }
 
 
@@ -457,21 +498,34 @@ def daypart(hour: int | None) -> str | None:
 def _result_checks(games: Sequence[Game]) -> list[dict[str, Any] | None]:
     out: list[dict[str, Any] | None] = []
 
-    lines = Counter(
-        (g.fact["user_color"], g.fact["opening_name"]) for g in games
+    known = [
+        g.fact for g in games
         if not str(g.fact.get("opening_name") or "Unknown").startswith("Unknown")
+    ]
+    lines = Counter((f["user_color"], f["opening_name"]) for f in known)
+    # An opening is also judged as a whole: split over ten names, none of them has
+    # the games to show what all of them together do.
+    named: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for f in known:
+        if f.get("opening_family"):
+            named[f["user_color"], f["opening_family"]].add(f["opening_name"])
+    whole = Counter(
+        (f["user_color"], f["opening_family"]) for f in known
+        if len(named[f["user_color"], f.get("opening_family")]) > 1
     )
-    for (color, name), n in lines.most_common():
-        if n < MIN_GROUP_GAMES:
-            break
-        side = color.capitalize()
-        out.append(_result_check(
-            games, f"opening:{color}:{name}",
-            lambda f, c=color, o=name: (f["user_color"], f["opening_name"]) == (c, o),
-            titles=(f"{name} is costing you points as {side}", f"{name} works for you as {side}"),
-            where=f"in the {name} as {side}", practice="openings", section="openings",
-            evidence={"opening": name, "color": color},
-        ))
+    for field, counts in (("opening_family", whole), ("opening_name", lines)):
+        for (color, name), n in counts.most_common():
+            if n < MIN_GROUP_GAMES:
+                break
+            side = color.capitalize()
+            out.append(_result_check(
+                games, f"opening:{color}:{name}",
+                lambda f, c=color, o=name, k=field: (f["user_color"], f.get(k)) == (c, o),
+                titles=(f"{name} is costing you points as {side}", f"{name} works for you as {side}"),
+                where=f"in the {name} as {side}", practice="openings", section="openings",
+                evidence={"opening": name, "color": color, "whole": field == "opening_family"},
+                opening=color,
+            ))
 
     # One check, not two: scoring badly as Black *is* scoring well as White.
     out.append(_result_check(
@@ -480,6 +534,7 @@ def _result_checks(games: Sequence[Game]) -> list[dict[str, Any] | None]:
                 "Black suits you better than White"),
         where="as Black", practice="openings", section="openings", minimum=MIN_GAMES,
         adjust=lambda f: FIRST_MOVE_EDGE * (0.5 if f["user_color"] == "white" else -0.5),
+        evidence={"color": "black"}, opening="black",
     ))
     out.append(_result_check(
         games, "tilt", lambda f: f.get("after_loss"),
@@ -517,6 +572,30 @@ def _at(part: str) -> str:
     return "at night" if part == "night" else f"in the {part}"
 
 
+def _clock_split(
+    rows: Sequence[tuple[float, float, bool]], par: float = 0.0
+) -> tuple[dict[str, Any], str]:
+    """The same results with and without time trouble: ``(result, start, low)``.
+
+    ``clock_only`` when the games without time trouble are at least at ``par``,
+    so nothing is left for the chess to explain.
+    """
+
+    low, rest = [r for r in rows if r[2]], [r for r in rows if not r[2]]
+    if min(len(low), len(rest)) < MIN_GROUP_GAMES:
+        return {}, ""
+    split = {
+        "low_clock": {"n": len(low), "score": fmean(r[0] for r in low)},
+        "enough_time": {"n": len(rest), "score": fmean(r[0] for r in rest)},
+        "clock_only": fmean(r[0] - r[1] for r in rest) >= par,
+    }
+    return split, (
+        f" In {len(low)} of those games you got short of time and scored "
+        f"{split['low_clock']['score'] * 100:.0f}%; in the other {len(rest)}, "
+        f"{split['enough_time']['score'] * 100:.0f}%."
+    )
+
+
 def _ending_checks(games: Sequence[Game]) -> list[dict[str, Any] | None]:
     """Endgame results against the evaluation the endgame started with.
 
@@ -524,7 +603,7 @@ def _ending_checks(games: Sequence[Game]) -> list[dict[str, Any] | None]:
     so the yardstick is the chance you had when it began.
     """
 
-    groups: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    groups: dict[str, list[tuple[float, float, bool]]] = defaultdict(list)
     for game in games:
         kind, points = game.fact.get("endgame_type"), game.fact.get("points")
         entry = next((
@@ -532,29 +611,31 @@ def _ending_checks(games: Sequence[Game]) -> list[dict[str, Any] | None]:
             for m in game.moves if m.phase == "endgame" and m.win_prob is not None
         ), None)
         if kind is not None and points is not None and entry is not None:
-            groups[kind].append((float(points), entry))
-    everything = [p - e for rows in groups.values() for p, e in rows]
+            ending = [m for m in game.moves if m.phase == "endgame"]
+            groups[kind].append((float(points), entry, ran_low(ending, True, game.low_clock)))
+    everything = [p - e for rows in groups.values() for p, e, _ in rows]
     out = []
     for kind, rows in sorted(groups.items()):
         if len(rows) < MIN_GROUP_GAMES:
             continue
-        estimate = compare_with_zero([p - e for p, e in rows], everything)
+        estimate = compare_with_zero([p - e for p, e, _ in rows], everything)
         if estimate is None:
             continue
         label = ENDGAME_LABELS[kind]
-        score, entry = fmean(p for p, _ in rows), fmean(e for _, e in rows)
+        score, entry = fmean(r[0] for r in rows), fmean(r[1] for r in rows)
+        split, clock = _clock_split(rows)
         out.append({
             "id": f"ending:{kind}", "estimate": estimate, "sign": 1,
             "titles": (f"{label[0].upper()}{label[1:]} cost you points",
                        f"You are strong in {label}"),
             "detail": (
                 f"You score {score * 100:.0f}% in {label} over {len(rows)} games. Your positions "
-                f"when they began were worth {entry * 100:.0f}%."
+                f"when they began were worth {entry * 100:.0f}%.{clock}"
             ),
             "impact": abs(estimate.value) * 100 * len(rows) / len(games),
             "value": score, "baseline": entry, "unit": "score", "better": "higher",
             "n": len(rows), "n_unit": "games", "practice": "endgame", "section": "quality",
-            "evidence": {"endgame_type": kind},
+            "evidence": {"endgame_type": kind, **split},
         })
     return out
 
@@ -562,36 +643,40 @@ def _ending_checks(games: Sequence[Game]) -> list[dict[str, Any] | None]:
 def _conversion_check(games: Sequence[Game]) -> dict[str, Any] | None:
     """From the first winning position on: your results against your opponents'."""
 
-    mine: list[tuple[float, float]] = []
-    theirs: list[tuple[float, float]] = []
+    mine: list[tuple[float, float, bool]] = []
+    theirs: list[tuple[float, float, bool]] = []
     for game in games:
         points = game.fact.get("points")
         if points is None:
             continue
         for bucket, own, result in ((mine, True, points), (theirs, False, 1.0 - points)):
-            start = next((
-                m.win_prob for m in game.moves
+            at = next((
+                i for i, m in enumerate(game.moves)
                 if m.mine == own and (m.win_prob or 0) > WINNING_WIN_PROB
             ), None)
-            if start is not None:
-                bucket.append((float(result), start))
+            if at is not None:
+                low = ran_low(game.moves[at:], own, game.low_clock)
+                bucket.append((float(result), game.moves[at].win_prob, low))
     if len(mine) < MIN_GAMES or len(theirs) < MIN_GAMES:
         return None
-    estimate = compare_groups([p - e for p, e in mine], [p - e for p, e in theirs])
+    estimate = compare_groups([p - e for p, e, _ in mine], [p - e for p, e, _ in theirs])
     if estimate is None:
         return None
-    score, other = fmean(p for p, _ in mine), fmean(p for p, _ in theirs)
+    score, other = fmean(r[0] for r in mine), fmean(r[0] for r in theirs)
+    # Without time trouble on either side, so it is the same comparison.
+    calm = [p - e for p, e, low in theirs if not low]
+    split, clock = _clock_split(mine, fmean(calm)) if len(calm) >= MIN_GROUP_GAMES else ({}, "")
     return {
         "id": "conversion", "estimate": estimate, "sign": 1,
         "titles": ("Winning positions slip away", "You finish what you start"),
         "detail": (
             f"You reached a winning position in {len(mine)} games and scored {score * 100:.0f}% "
-            f"from there. Your opponents scored {other * 100:.0f}% from theirs."
+            f"from there. Your opponents scored {other * 100:.0f}% from theirs.{clock}"
         ),
         "impact": abs(estimate.value) * 100 * len(mine) / len(games),
         "value": score, "baseline": other, "unit": "score", "better": "higher",
         "n": len(mine), "n_unit": "games", "practice": "convert", "section": "openings",
-        "evidence": {"games": len(mine), "opponents": len(theirs)},
+        "evidence": {"games": len(mine), "opponents": len(theirs), **split},
     }
 
 
@@ -728,6 +813,6 @@ def by_id(findings: Sequence[dict[str, Any]], finding_id: str) -> dict[str, Any]
 
 __all__ = [
     "CRITICAL_VOLATILITY", "Game", "Move", "QUIET_VOLATILITY", "WINNING_WIN_PROB",
-    "build_findings", "by_id", "daypart", "is_backward", "is_rushed", "leaks", "moved_piece", "read_moves", "residual", "strengths",
+    "build_findings", "by_id", "daypart", "is_backward", "is_rushed", "leaks", "moved_piece", "opening_par", "ran_low", "read_moves", "residual", "strengths",
     "tactic_label",
 ]

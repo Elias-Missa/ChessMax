@@ -1,6 +1,9 @@
 /* Endgame Arena: hold a draw, convert a win or save a loss against a stand-in
  * for a human. The draw offer is judged by the server: it is only accepted when
- * the opponent is not winning. */
+ * the opponent is not winning.
+ *
+ * On the clock, the server keeps the time and this page shows it: the clock is
+ * set again from every answer, and at zero the server is asked who is right. */
 
 import {
   Chess, api, arrow, chessAt, colorName, delay, el, escapeHtml, lastOf, opponentName, play,
@@ -15,7 +18,10 @@ const BUCKETS = {
 const SOURCES = { own_games: "One of your games", study: "A classic ending" };
 const s = {
   game: null, busy: false, pending: null, shapes: [], hints: false, asked: 0, studies: [], loaded: false,
+  ends: 0,
 };
+// One beside the board and one above it; the style sheet shows the one in sight.
+const clocks = document.querySelectorAll("#puzzles-root .eg-clock");
 const say = (text) => { el("eg-status").textContent = text || ""; };
 
 registerView("endgame", {
@@ -39,12 +45,15 @@ registerView("endgame", {
     await record();
     const bucket = query.get("bucket");
     const study = query.get("study");
+    const clock = query.get("clock");
+    if (clock) el("eg-clock").value = clock;
     if (!s.loaded) {
       s.loaded = true;
       const { session } = await api("/api/endgame/active");
       if (session) apply(session);
     }
-    if ((bucket || study) && !(s.game && s.game.status === "active")) await start({ bucket, study });
+    const playing = s.game && s.game.status === "active";
+    if ((bucket || study) && !(playing && (!clock || s.game.clock_seconds))) await start({ bucket, study });
   },
 });
 
@@ -65,6 +74,12 @@ function apply(game, message) {
   const over = game.status === "finished";
   el("eg-live").classList.remove("hidden");
   for (const id of ["eg-takeback", "eg-draw", "eg-resign"]) el(id).disabled = over;
+  // Neither help belongs in a game against the clock.
+  const timed = Boolean(game.clock_seconds);
+  for (const id of ["eg-takeback", "eg-takebacks-row", "eg-analysis-row"]) el(id).classList.toggle("hidden", timed);
+  for (const row of clocks) row.classList.toggle("hidden", !timed);
+  s.ends = timed ? performance.now() + game.clock_left * 1000 : 0;
+  showClock(game.clock_left);
   el("eg-result").classList.toggle("hidden", !over);
   if (over) {
     el("eg-result-title").textContent = game.passed ? "Passed" : "Not this time";
@@ -94,9 +109,29 @@ async function exclusive(work) {
   }
 }
 
+function showClock(seconds) {
+  if (!Number.isFinite(seconds)) return;
+  const whole = Math.max(0, seconds);
+  // Rounded up, so 0:00 only shows when the time is gone. Tenths near the end.
+  const text = whole < 10 ? whole.toFixed(1)
+    : `${Math.floor(Math.ceil(whole) / 60)}:${String(Math.ceil(whole) % 60).padStart(2, "0")}`;
+  for (const row of clocks) {
+    row.lastElementChild.textContent = text;
+    row.lastElementChild.dataset.low = String(whole < 15);
+  }
+}
+
+setInterval(() => {
+  const { game } = s;
+  if (!game || !game.clock_seconds || game.status !== "active" || s.busy) return;
+  const left = (s.ends - performance.now()) / 1000;
+  showClock(left);
+  if (left <= 0) void exclusive(() => post(`${game.session_id}/flag`));
+}, 100);
+
 function setBusy(busy) {
   s.busy = busy;
-  for (const button of el("view-endgame").querySelectorAll("button, #eg-study")) button.disabled = busy;
+  for (const button of el("view-endgame").querySelectorAll("button, #eg-study, #eg-clock")) button.disabled = busy;
 }
 
 const post = (path, body = {}) => api(`/api/endgame/${path}`, { method: "POST", body });
@@ -106,7 +141,8 @@ const inGame = (path) => {
 
 function start({ bucket = null, study = null }) {
   say("Finding an endgame…");
-  return exclusive(() => post("start", { bucket, study }));
+  const clock = Number(el("eg-clock").value) || null;
+  return exclusive(() => post("start", { bucket, study, clock }));
 }
 
 async function onMove(uci) {
@@ -121,7 +157,8 @@ async function onMove(uci) {
   say("Thinking…");
   await exclusive(async () => {
     const [next] = await Promise.all([
-      post(`${game.session_id}/move`, { move: uci }), delay(REPLY_DELAY_MS),
+      // The player's clock starts with the answer, so nothing may hold it back.
+      post(`${game.session_id}/move`, { move: uci }), delay(game.clock_seconds ? 0 : REPLY_DELAY_MS),
     ]);
     if (next.maia_move_uci) {
       const reply = play(chess, next.maia_move_uci);
@@ -167,7 +204,7 @@ el("eg-analysis-toggle").addEventListener("change", (event) => {
 
 async function hint() {
   const { game } = s;
-  if (!s.hints || !game || game.status !== "active") return;
+  if (!s.hints || !game || game.clock_seconds || game.status !== "active") return;
   const asked = ++s.asked;
   const answer = await post("hint", { fen: game.fen, maia_rating: game.maia_rating }).catch(() => null);
   if (!answer || asked !== s.asked || s.game !== game || s.busy || !s.hints) return;
@@ -193,5 +230,9 @@ async function record() {
     return `<div class="eg-record-row"><span>${BUCKETS[bucket][0]}</span>`
       + `<b>${Math.round(entry.pass_rate * 100)}%</b><em>${entry.passed}/${entry.played}</em></div>`;
   }).join("");
-  el("eg-record").innerHTML = rows ? `<div class="eg-record-title">Your record</div>${rows}` : "";
+  const { clock } = data;
+  const timed = clock.played
+    ? `<div class="eg-record-row"><span>On the clock${clock.ran_out ? ` (ran out ${clock.ran_out} ${clock.ran_out === 1 ? "time" : "times"})` : ""}</span>`
+      + `<b>${Math.round(100 * clock.passed / clock.played)}%</b><em>${clock.passed}/${clock.played}</em></div>` : "";
+  el("eg-record").innerHTML = rows ? `<div class="eg-record-title">Your record</div>${rows}${timed}` : "";
 }

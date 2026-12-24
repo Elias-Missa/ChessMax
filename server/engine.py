@@ -12,6 +12,7 @@ import logging
 import os
 import threading
 from collections.abc import Iterator
+from concurrent.futures import CancelledError
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from pathlib import Path
@@ -116,7 +117,7 @@ class SharedStockfishAnalyzer:
     """A few process-lifetime Stockfishes shared across requests.
 
     Engines start on first use, one search runs per engine (``SimpleEngine`` is
-    not thread-safe), and an engine that has died is replaced once.
+    not thread-safe), and an engine that has died is replaced.
     """
 
     def __init__(
@@ -139,12 +140,14 @@ class SharedStockfishAnalyzer:
         gate = self._background if _BACKGROUND.get() else nullcontext()
         with gate, self._slots:
             last_error: Exception | None = None
-            for _attempt in range(2):
+            # Every idle engine may be dead, and then a new one is needed.
+            for _attempt in range(self._size + 1):
                 analyzer: StockfishAnalyzer | None = None
                 try:
                     analyzer = self._take()
                     result = analyzer.analyze(fen, depth=depth, multipv=multipv)
-                except (chess.engine.EngineError, BrokenPipeError, OSError) as exc:
+                # Cancelled is what python-chess says when it died while idle.
+                except (chess.engine.EngineError, CancelledError, BrokenPipeError, OSError) as exc:
                     last_error = exc
                     if analyzer is not None:
                         _quit(analyzer)

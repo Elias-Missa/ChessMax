@@ -31,6 +31,7 @@ class InsightsStartRequest(BaseModel):
     source: Literal["chesscom", "lichess"] = "chesscom"
     window_days: Literal[7, 30, 90, 365] = 30
     time_class: str = Field(default="blitz", max_length=16)
+    rated_only: bool = False
 
     def resolved_handle(self) -> str:
         raw = (self.handle or self.chesscom_handle or "").strip()
@@ -52,6 +53,7 @@ def _default_run(
     fetch_text: Any = None,
     run_id: str | None = None,
     source: str = "chesscom",
+    rated_only: bool = False,
 ) -> dict[str, Any]:
     from chess_vol.engine import Engine
     from core.human import best_available_policy
@@ -75,6 +77,7 @@ def _default_run(
             is_cancelled=is_cancelled,
             run_id=run_id,
             source=source,
+            rated_only=rated_only,
             policy_fn=best_available_policy(),
         )
 
@@ -117,10 +120,13 @@ def build_insights_router(app: FastAPI) -> APIRouter:
                 """
                 INSERT INTO insight_runs (
                     run_id, user_id, chesscom_handle, source, window_days, time_class,
-                    status, progress
-                ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0)
+                    rated_only, status, progress
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0)
                 """,
-                (run_id, user_id, handle, source, int(body.window_days), time_class),
+                (
+                    run_id, user_id, handle, source, int(body.window_days), time_class,
+                    int(body.rated_only),
+                ),
             )
             bootstrap.commit()
         finally:
@@ -144,6 +150,7 @@ def build_insights_router(app: FastAPI) -> APIRouter:
                     fetch_text=fetch_text,
                     run_id=run_id,
                     source=source,
+                    rated_only=body.rated_only,
                 )
                 if run_fn is not None:
                     run_fn(connection, **kwargs)
@@ -217,6 +224,7 @@ def build_insights_router(app: FastAPI) -> APIRouter:
             "source": source or "chesscom",
             "window_days": row["window_days"],
             "time_class": row["time_class"],
+            "rated_only": bool(row["rated_only"]),
             "metrics": metrics,
             "detail": row["detail"],
             "created_at": row["created_at"],
@@ -246,7 +254,7 @@ def build_insights_router(app: FastAPI) -> APIRouter:
         # A report is a few hundred kilobytes; a list of ten needs none of them.
         rows = connection.execute(
             "SELECT run_id, chesscom_handle, chesscom_handle AS handle, source, window_days, "
-            "time_class, status, progress, stage, stage_detail, games_total, games_analyzed, "
+            "time_class, rated_only, status, progress, stage, stage_detail, games_total, games_analyzed, "
             "games_capped, detail, created_at, updated_at, metrics IS NOT NULL AS has_report, "
             "json_extract(metrics, '$.narrative.verdict.headline') AS headline "
             f"FROM insight_runs WHERE {' AND '.join(clauses)} ORDER BY created_at DESC LIMIT ?",
@@ -255,6 +263,7 @@ def build_insights_router(app: FastAPI) -> APIRouter:
         return {"runs": [
             {
                 **dict(row), "games_capped": bool(row["games_capped"]),
+                "rated_only": bool(row["rated_only"]),
                 "has_report": bool(row["has_report"]),
             }
             for row in rows
@@ -279,6 +288,7 @@ def build_insights_router(app: FastAPI) -> APIRouter:
                 source=source or "chesscom",  # type: ignore[arg-type]
                 window_days=int(row["window_days"]),  # type: ignore[arg-type]
                 time_class=row["time_class"],
+                rated_only=bool(row["rated_only"]),
             ),
             user,
         )

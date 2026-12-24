@@ -21,7 +21,8 @@ ACTIVITY: dict[str, tuple[tuple[str, str, str], ...]] = {
     "losses": (("practice_reviews", "answered_at", _PRACTICE.format("review")),),
     "openings": (("repertoire_attempts", "timestamp", "1"),),
     "tactics": (("attempts", "timestamp", "1"),),
-    "endgames": (("endgame_results", "created_at", "1"),),
+    "endgames": (("endgame_results", "created_at", "clock_seconds IS NULL"),),
+    "clock": (("endgame_results", "created_at", "clock_seconds IS NOT NULL"),),
     "middlegame": (("hold_results", "timestamp", "mode = 'evalhold'"),),
     "calculation": (("forced_attempts", "timestamp", "1"),),
 }
@@ -128,7 +129,17 @@ def next_session(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]
             }
             for item, pick in zip(schedule[number - 1]["items"], picks, strict=True)
         ],
+        "rules": rules(plan),
     }
+
+
+def rules(plan: dict[str, Any]) -> list[dict[str, str]]:
+    """What to keep in mind while playing: the first rule of each block, the clock first."""
+
+    blocks = [*(plan.get("blocks") or []), *(plan.get("habits") or [])]
+    blocks.sort(key=lambda b: b["id"] != "clock")
+    firsts = [next((d for d in b["drills"] if d["kind"] == "rule"), None) for b in blocks]
+    return [{"label": d["label"], "detail": d["detail"]} for d in firsts if d]
 
 
 def drill_count(connection: sqlite3.Connection, user_id: int, block: str, since: str) -> int | None:
@@ -160,6 +171,7 @@ def _later_report(
         "AND lower(n.chesscom_handle) = lower(o.chesscom_handle) "
         "AND COALESCE(n.source, 'chesscom') = COALESCE(o.source, 'chesscom') "
         "AND n.time_class = o.time_class AND n.window_days = o.window_days "
+        "AND n.rated_only = o.rated_only "
         "ORDER BY n.created_at DESC LIMIT 1",
         (row["run_id"], row["user_id"], row["started_at"]),
     ).fetchone()
@@ -217,4 +229,4 @@ def progress(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]
     }
 
 
-__all__ = ["active", "drill_count", "next_session", "progress", "set_session", "start", "stop"]
+__all__ = ["active", "drill_count", "next_session", "progress", "rules", "set_session", "start", "stop"]

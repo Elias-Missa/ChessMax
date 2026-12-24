@@ -454,6 +454,9 @@
       html = begun ? "Your study plan takes over from tomorrow." : "This week’s study plan sessions are all done, so this is your usual check-in.";
     }
     $("dySource").innerHTML = html;
+    $("dyRules").hidden = !s.rules.length;
+    $("dyRulesList").innerHTML = s.rules.map((r) =>
+      `<li><b>${escapeHtml(r.label)}</b><span>${escapeHtml(r.detail)}</span></li>`).join("");
   }
 
   async function onSource(event) {

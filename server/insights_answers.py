@@ -17,8 +17,8 @@ settled yet: a question left out would read as "no problem there".
 * ``fact``     not a yes-or-no question
 
 ``worth`` is the finding's cost turned into rating points. Answers overlap (an
-endgame can be lost to the clock), so the worths do not add up; the split that
-does add up is ``games_view.free_points``.
+endgame can be lost to the clock), so the worths do not add up, and ``note`` says
+so on the page; the split that does add up is ``games_view.free_points``.
 
 Voice follows ``insights_narrative``: none of ``BANNED_JARGON`` here.
 """
@@ -29,14 +29,18 @@ from collections.abc import Callable, Sequence
 from typing import Any
 from urllib.parse import urlencode
 
-from server.findings import MIN_GAMES, by_id, tactic_label
+from server.findings import MIN_GAMES, by_id, opening_par, tactic_label
 from server.game_shape import ENDGAME_LABELS
 from server.insights_narrative import RULED_OUT_COST
 from server.insights_pro import rating_difference
-from server.study_plan import block_of, clock_text, drills_for
+from server.study_plan import block_of, clock_text, drills_for, line_drills
 
 PHASES = ("opening", "middlegame", "endgame")
 EXAMPLES = 3
+OVERLAP = (
+    "The points beside each answer overlap: an endgame lost short of time counts for both. "
+    "Do not add them up."
+)
 
 CUT_TITLES = {
     "phase": "By part of the game", "moment": "By what went wrong",
@@ -179,7 +183,7 @@ def _answer(
     drill: dict[str, Any] | None = None, worth: int | None = None,
 ) -> dict[str, Any]:
     if drill is None and finding is not None:
-        block = block_of(finding["id"])
+        block = block_of(finding)
         drills = drills_for(block, [finding], report.metrics) if block else []
         drill = next((d for d in drills if d["route"]), None) or next(iter(drills), None)
     return {
@@ -265,6 +269,14 @@ def _phase(report: _Report) -> dict[str, Any]:
     )
 
 
+def _on_the_clock(verdict: str, lead: dict[str, Any] | None) -> str:
+    """Name the clock when the games with enough time are fine."""
+
+    if lead is None or not lead["evidence"].get("clock_only"):
+        return verdict
+    return f"{verdict}, when short of time"
+
+
 def _endgames(report: _Report) -> dict[str, Any]:
     endings = report.matching("ending:")
     general = by_id(report.findings, "phase:endgame")
@@ -285,7 +297,8 @@ def _endgames(report: _Report) -> dict[str, Any]:
             f"{len(lost)} of those. {text}"
         )
     return _answer(
-        report, "endgames", "Am I losing my endgames?", tone=tone, verdict=verdict, text=text,
+        report, "endgames", "Am I losing my endgames?", tone=tone,
+        verdict=_on_the_clock(verdict, lead), text=text,
         finding=lead, rows=[_row(f, _cap(ENDGAME_LABELS[f["id"].split(":")[1]])) for f in endings],
         examples=_spots(
             [
@@ -304,6 +317,43 @@ def _article(ending: str) -> str:
 
 def _cap(text: str) -> str:
     return text[:1].upper() + text[1:]
+
+
+def _opening_drill(report: _Report, lead: dict[str, Any]) -> dict[str, Any] | None:
+    """The line that keeps losing there, else the games when the opening itself went well."""
+
+    about = lead["evidence"]
+    lines = line_drills([
+        r for r in report.view.get("recurring") or []
+        if r["user_color"] == about.get("color")
+        and about.get("opening") in (None, r["opening"], r.get("family"))
+    ])
+    if lines:
+        return lines[0]
+    if block_of(lead) == "middlegame":
+        return next(iter(drills_for("middlegame", [lead], report.metrics)), None)
+    return None
+
+
+def _stood(report: _Report) -> str:
+    """How each colour came out of the opening: is it the moves learnt, or what follows?"""
+
+    chances = {}
+    for side in ("white", "black"):
+        values = [
+            f["after_opening"] for f in report.facts
+            if f.get("user_color") == side and f.get("after_opening") is not None
+        ]
+        if len(values) >= MIN_GAMES:
+            chances[side] = sum(values) / len(values)
+    if len(chances) < 2:
+        return ""
+    text = " When the opening was over your chance of winning was " + " and ".join(
+        f"{c * 100:.0f}% as {side.capitalize()}" for side, c in chances.items()
+    )
+    if all(c >= opening_par(side) for side, c in chances.items()):
+        return f"{text}. That is a good start with both, so the points go later in the game."
+    return f"{text}."
 
 
 def _color(report: _Report) -> dict[str, Any]:
@@ -334,6 +384,7 @@ def _color(report: _Report) -> dict[str, Any]:
         )
         # Scoring well with Black is scoring badly with White: the same gap.
         worth = report.worth({**lead, "kind": "leak"})
+    text += _stood(report)
     return _answer(
         report, "color", "Black or White?", tone=tone, verdict=verdict, text=text, finding=lead,
         rows=[
@@ -344,7 +395,9 @@ def _color(report: _Report) -> dict[str, Any]:
             for side, s in scores.items() if s
         ],
         section="openings", worth=worth,
-        drill=None if lead is None else _link_drill(
+        drill=None if lead is None else (
+            _opening_drill(report, lead) if lead["kind"] == "leak" else None
+        ) or _link_drill(
             f"Work on your {worse} repertoire", "/openings/build", color=worse.lower()
         ),
     )
@@ -376,12 +429,21 @@ def _openings(report: _Report) -> dict[str, Any]:
             f" In {gap['games_left']} of {gap['games_reached']} games you left the moves saved in "
             "your repertoire."
         )
+    # No opening is certain without a finding, but a line lost six times out of
+    # eight is a fact either way.
+    drill = _opening_drill(report, lead) if lead else next(
+        iter(line_drills(report.view.get("recurring") or [])), None
+    )
+    if drill is None and (lead or gap.get("games_left")):
+        drill = _link_drill("See where your games left your repertoire", "/openings/games")
     order = sorted(found, key=lambda f: (f["kind"] != "leak", -f["impact_win_pct_per_game"]))
     return _answer(
         report, "openings", "Do certain openings cost me games?", tone=tone, verdict=verdict,
-        text=text, finding=lead, rows=[_row(f, name(f)) for f in order[:6]], section="openings",
-        drill=_link_drill("See where your games left your repertoire", "/openings/games")
-        if lead or gap.get("games_left") else None,
+        text=text, finding=lead, rows=[
+            _row(f, name(f) + (" (all lines)" if f["evidence"].get("whole") else ""))
+            for f in order[:6]
+        ], section="openings",
+        drill=drill,
     )
 
 
@@ -556,7 +618,8 @@ def _winning(report: _Report) -> dict[str, Any]:
             f"{report.elo.get('points')} points you left on the board."
         )
     return _answer(
-        report, "winning", "Do I throw away won games?", tone=tone, verdict=verdict, text=text,
+        report, "winning", "Do I throw away won games?", tone=tone,
+        verdict=_on_the_clock(verdict, lead), text=text,
         finding=lead, rows=[_row(finding, "From winning positions")] if finding else [],
         examples=_spots((part or {}).get("examples") or [], _loss_note), section="openings",
     )
@@ -601,7 +664,7 @@ def _positions(report: _Report) -> dict[str, Any]:
     if recurring:
         worst = recurring[0]
         text.append(
-            f"You reached one position from the {worst['opening']} {worst['n']} times and lost "
+            f"You reached one position from the {worst['family'] or worst['opening']} {worst['n']} times and lost "
             f"{worst['losses']} of them."
         )
     if centres and centres["level"] == "clear":
@@ -612,7 +675,9 @@ def _positions(report: _Report) -> dict[str, Any]:
             "finds more."
         )
     # Each board below links to its own place in the repertoire.
-    drill = _link_drill("Practise your own mistakes", "/training/mistakes") if repeats else None
+    drill = _link_drill("Practise your own mistakes", "/training/mistakes") if repeats else next(
+        iter(line_drills(recurring)), None
+    )
     known = len(repeats) + len(recurring)
     return {
         **_answer(
@@ -643,10 +708,14 @@ def build_answers(metrics: dict[str, Any]) -> dict[str, Any]:
 
     report = _Report(metrics)
     if not report.facts:
-        return {"free": None, "questions": []}
+        return {"free": None, "questions": [], "note": None}
     first, *rest = [ask(report) for ask in QUESTIONS]
     rest.sort(key=lambda a: (_TONE_RANK[a["tone"]], -(a["worth"] or 0)))
-    return {"free": _free(report), "questions": [first, *rest]}
+    asked = [first, *rest]
+    return {
+        "free": _free(report), "questions": asked,
+        "note": OVERLAP if sum(bool(a["worth"]) for a in asked) > 1 else None,
+    }
 
 
 def _free(report: _Report) -> dict[str, Any]:
@@ -686,7 +755,7 @@ def answer_strings(answers: dict[str, Any] | None) -> list[str]:
     """Every sentence a player reads here: the input to the jargon guard."""
 
     answers = answers or {}
-    out = [(answers.get("free") or {}).get("text")]
+    out = [(answers.get("free") or {}).get("text"), answers.get("note")]
     for item in answers.get("questions") or []:
         out += [item["question"], item["verdict"], item["text"]]
         out += [e["note"] for e in item["examples"]] + [r["label"] for r in item["rows"]]

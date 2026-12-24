@@ -440,6 +440,7 @@ CREATE TABLE IF NOT EXISTS insight_runs (
     source          TEXT NOT NULL DEFAULT 'chesscom',
     window_days     INTEGER NOT NULL,
     time_class      TEXT NOT NULL,
+    rated_only      INTEGER NOT NULL DEFAULT 0,
     games_analyzed  INTEGER DEFAULT 0,
     games_capped    INTEGER DEFAULT 0,
     status          TEXT NOT NULL,
@@ -507,6 +508,9 @@ CREATE TABLE IF NOT EXISTS endgame_sessions (
     result         TEXT,
     created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    clock_seconds  INTEGER,
+    clock_left     REAL,
+    clock_since    REAL,
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_endgame_sessions_user
@@ -530,6 +534,8 @@ CREATE TABLE IF NOT EXISTS endgame_results (
     initial_fen    TEXT NOT NULL,
     pgn            TEXT,
     created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    clock_seconds  INTEGER,
+    clock_left     REAL,
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (session_id) REFERENCES endgame_sessions(id)
 );

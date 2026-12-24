@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from server.findings import Game, Move
+from server.findings import Game, Move, build_findings, by_id
 from server.insights_answers import answer_strings, build_answers
 from server.insights_games import free_points, recurring
 from server.insights_narrative import BANNED_JARGON
@@ -139,6 +139,122 @@ def test_a_position_lost_again_and_again_is_named_once_at_its_deepest() -> None:
     rows = recurring(games)
     assert [(r["ply"], r["n"], r["losses"]) for r in rows] == [(9, 3, 3), (7, 4, 3)]
     assert len(rows[0]["line"]) == 3 and rows[0]["moves"]
+    assert rows[0]["choose"] == rows[0]["moves"]  # it was the player's own turn there
+
+
+def test_the_drill_for_a_lost_line_opens_where_the_player_chose() -> None:
+    from server.study_plan import build_study_plan, line_drills
+
+    caro = {
+        "user_color": "black", "opening": "Caro Kann Defense, other lines",
+        "family": "Caro Kann Defense", "line": ["e4", "c6", "Nf3", "d5", "e5", "Bg4"],
+        "moves": ["e2e4", "c7c6", "g1f3", "d7d5", "e4e5", "c8g4"],
+        "choose": ["e2e4", "c7c6", "g1f3", "d7d5", "e4e5"], "n": 8, "losses": 6, "wins": 1,
+        "score": 0.2, "games": [], "fen": FEN, "ply": 7,
+    }
+    deeper = {
+        **caro, "line": [*caro["line"], "d4"], "moves": [*caro["moves"], "d2d4"],
+        "choose": [*caro["moves"], "d2d4"], "n": 5, "losses": 4,
+    }
+    (drill,) = line_drills([caro, deeper])  # the second is further down the same road
+    assert drill["label"] == "Another move than 3...Bg4 in the Caro Kann Defense"
+    assert "You lost 6 of the 8 games that went 1.e4 c6 2.Nf3 d5 3.e5 Bg4." in drill["detail"]
+    assert drill["route"].endswith("line=e2e4%2Cc7c6%2Cg1f3%2Cd7d5%2Ce4e5")
+
+    # It leads the openings of every plan, and the answer about that opening.
+    metrics = report(
+        finding("opening:black:Caro Kann Defense",
+                evidence={"opening": "Caro Kann Defense", "color": "black", "whole": True}),
+        recurring=[caro],
+    )
+    assert ask(metrics, "openings")["drill"] == drill
+    openings = next(b for b in build_study_plan(metrics)["blocks"] if b["id"] == "openings")
+    assert openings["drills"][0] == drill
+
+
+def _story(i: int, *, low: bool, points: float, color: str = "white", name: str = "Ruy Lopez") -> Game:
+    """Winning from move 20, in time trouble at the end or not."""
+
+    g = game(f"g{i}", points, [
+        move(39, win_prob=0.9), move(40, win_prob=0.1),
+        move(41, win_prob=0.9, clock=5.0 if low else 100.0), move(42, win_prob=0.1),
+    ], color=color)
+    g.fact.update(opening_name=name, opening_family=name.split(",")[0], expected_points=0.5)
+    return g
+
+
+def test_won_games_lost_only_on_the_clock_are_a_clock_problem() -> None:
+    from server.study_plan import block_of
+
+    games = [_story(i, low=True, points=0.0) for i in range(20)]
+    games += [_story(i, low=False, points=1.0) for i in range(20, 40)]
+    # The opponents convert most of theirs.
+    for i in range(40, 60):
+        g = game(f"g{i}", 0.0 if i % 5 else 1.0, [move(39, win_prob=0.1), move(40, win_prob=0.9)])
+        g.fact.update(expected_points=0.5)
+        games.append(g)
+    found = by_id(build_findings(games), "conversion")
+    assert found["evidence"]["low_clock"] == {"n": 20, "score": 0.0}
+    assert found["evidence"]["enough_time"] == {"n": 20, "score": 1.0}
+    assert found["evidence"]["clock_only"] is True and block_of(found) == "clock"
+    assert "In 20 of those games you got short of time and scored 0%; in the other 20, 100%." in found["detail"]
+
+    out = ask(report({**found, "level": "clear"}), "winning")
+    assert out["verdict"] == "Yes, when short of time"
+    assert out["drill"]["route"].startswith("/training/endgame?bucket=winning&clock=")
+
+    # Losing them with time left as well is not the clock's doing.
+    for g in games[20:40]:
+        g.fact["points"] = 0.0
+    found = by_id(build_findings(games), "conversion")
+    assert found["evidence"]["clock_only"] is False and block_of(found) == "endgames"
+
+
+def test_an_opening_is_judged_as_a_whole_and_by_where_it_leaves_you() -> None:
+    from server.insights_pro import group_opening_names
+    from server.study_plan import block_of
+
+    names = ["Caro Kann Defense Exchange Variation"] * 6 + ["Caro Kann Defense Fantasy Variation"] * 4
+    names += ["London System...4.c3 Bf5"] * 12
+    games = []
+    for i, name in enumerate(names):
+        color = "black" if i < 10 else "white"
+        g = game(f"g{i}", 0.0 if i < 10 else 1.0, [move(1)], color=color)
+        g.fact.update(opening_full=name, expected_points=0.5, after_opening=0.55)
+        games.append(g)
+    group_opening_names([g.fact for g in games])
+    assert {g.fact["opening_name"] for g in games} == {
+        "Caro Kann Defense Exchange Variation", "Caro Kann Defense, other lines", "London System",
+    }
+    found = by_id(build_findings(games), "opening:black:Caro Kann Defense")
+    assert found["n"] == 10 and found["evidence"]["whole"]
+    assert "you had a 55% chance of winning, so the points go later in the game" in found["detail"]
+    # More opening moves are no cure for that.
+    assert found["evidence"]["opening_fine"] and block_of(found) == "middlegame"
+
+    for g in games[:10]:
+        g.fact["after_opening"] = 0.3
+    found = by_id(build_findings(games), "opening:black:Caro Kann Defense")
+    assert "the trouble starts in the opening" in found["detail"] and block_of(found) == "openings"
+
+
+@pytest.mark.parametrize("name,family", [
+    ("Sicilian Defense: Najdorf Variation, English Attack", "Sicilian Defense"),
+    ("Caro Kann Defense Exchange Variation", "Caro Kann Defense"),
+    ("Queens Gambit Declined...4.e3 c5", "Queens Gambit Declined"),
+    ("Ruy Lopez Opening Morphy Defense", "Ruy Lopez"),
+    ("Giuoco Piano", "Giuoco Piano"),
+])
+def test_an_opening_family_is_read_from_either_site(name: str, family: str) -> None:
+    from server.insights_pro import opening_family
+
+    assert opening_family(name) == family
+
+
+def test_the_costs_say_that_they_overlap() -> None:
+    assert build_answers(report())["note"] is None  # nothing has a cost, so nothing overlaps
+    note = build_answers(report(finding("clock"), finding("conversion")))["note"]
+    assert "overlap" in note
 
 
 def test_a_real_report_has_no_jargon_and_can_be_stored(tmp_path) -> None:

@@ -99,7 +99,7 @@
 
 .insights-form {
   display: grid;
-  grid-template-columns: 0.85fr 1.25fr 0.9fr 0.9fr auto auto;
+  grid-template-columns: 0.85fr 1.25fr 0.9fr 0.9fr 1.05fr auto auto;
   gap: 14px;
   align-items: end;
   padding: 18px;
@@ -312,6 +312,8 @@
   font-weight: 800;
   line-height: 1.2;
 }
+
+.insights-skipped { margin: 14px 0 0; color: var(--ins-dim); font-size: 0.88rem; }
 
 .insights-ready-sub {
   margin: 0 0 8px;

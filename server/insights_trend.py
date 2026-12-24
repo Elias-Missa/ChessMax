@@ -46,6 +46,7 @@ def compute_run_trend(
     window_days: int,
     time_class: str,
     source: str = "chesscom",
+    rated_only: bool = False,
     current_metrics: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Compare with the previous complete run that had the same settings."""
@@ -55,14 +56,14 @@ def compute_run_trend(
         SELECT run_id, metrics, created_at, games_analyzed
         FROM insight_runs
         WHERE user_id = ? AND chesscom_handle = ? AND window_days = ?
-          AND time_class = ? AND COALESCE(source, 'chesscom') = ?
+          AND time_class = ? AND COALESCE(source, 'chesscom') = ? AND rated_only = ?
           AND status = 'complete' AND run_id != ? AND metrics IS NOT NULL
           AND created_at <= COALESCE(
               (SELECT created_at FROM insight_runs WHERE run_id = ?), CURRENT_TIMESTAMP)
         ORDER BY created_at DESC
         LIMIT 1
         """,
-        (user_id, handle, window_days, time_class, source, run_id, run_id),
+        (user_id, handle, window_days, time_class, source, int(rated_only), run_id, run_id),
     ).fetchone()
     previous = _load(prior["metrics"]) if prior is not None else None
     if previous is None:
@@ -154,8 +155,8 @@ def summary(metrics: dict[str, Any]) -> dict[str, Any]:
 def record(connection: sqlite3.Connection, run_id: str, metrics: dict[str, Any]) -> None:
     connection.execute(
         "INSERT INTO insight_history (run_id, user_id, source, handle, window_days, "
-        "time_class, created_at, summary) "
-        "SELECT run_id, user_id, source, chesscom_handle, window_days, time_class, created_at, ? "
+        "time_class, rated_only, created_at, summary) "
+        "SELECT run_id, user_id, source, chesscom_handle, window_days, time_class, rated_only, created_at, ? "
         "FROM insight_runs WHERE run_id = ? "
         "ON CONFLICT(run_id) DO UPDATE SET summary = excluded.summary",
         (json.dumps(summary(metrics)), run_id),
@@ -176,6 +177,7 @@ def history(
         {
             "run_id": r["run_id"], "source": r["source"], "handle": r["handle"],
             "window_days": r["window_days"], "time_class": r["time_class"],
+            "rated_only": bool(r["rated_only"]),
             "created_at": r["created_at"], **(_load(r["summary"]) or {}),
         }
         for r in rows

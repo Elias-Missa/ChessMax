@@ -34,7 +34,7 @@ from server.insights_pro import (
 
 #: Raise this whenever a stored report would come out differently. A run made by
 #: an older version is measured again, from its stored reviews, when it is opened.
-METRICS_VERSION = 5
+METRICS_VERSION = 6
 
 PRACTICE_DELTA_W = MISTAKE_MIN
 PRACTICE_FINDABILITY_MIN = 60
@@ -969,7 +969,8 @@ def recompute_run_metrics(
     """Re-compute metrics for an existing run and update insight_runs table."""
 
     row = connection.execute(
-        "SELECT user_id, chesscom_handle, source, window_days, time_class FROM insight_runs WHERE run_id = ?",
+        "SELECT user_id, chesscom_handle, source, window_days, time_class, rated_only "
+        "FROM insight_runs WHERE run_id = ?",
         (run_id,),
     ).fetchone()
     if row is None:
@@ -1001,13 +1002,14 @@ def recompute_run_metrics(
         window_days=row["window_days"],
         time_class=row["time_class"],
         source=row["source"] if "source" in row.keys() else "chesscom",
+        rated_only=bool(row["rated_only"]),
         current_metrics=metrics,
     )
     if trend is not None:
         metrics["trend"] = trend
 
     if keep:
-        metrics = {**{k: v for k, v in keep.items() if k == "games_failed"}, **metrics}
+        metrics = {**{k: v for k, v in keep.items() if k in ("games_failed", "games_skipped")}, **metrics}
         flags = keep.get("practice_flags") or {}
         metrics["practice_flags"] |= {
             k: flags[k] for k in ("persisted", "full_tier_queued") if k in flags

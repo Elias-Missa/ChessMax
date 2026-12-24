@@ -15,6 +15,7 @@ import json
 import re
 import time
 import urllib.error
+from collections import Counter
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -154,6 +155,17 @@ def _game_meta(
     }
 
 
+def _left_out(game: dict[str, Any], username: str) -> str | None:
+    """Why a game of the period is not used, when the player would ask."""
+
+    sides = {str((game.get(c) or {}).get("username", "")).lower(): game.get(c) or {}
+             for c in ("white", "black")}
+    results = {name: side.get("result") for name, side in sides.items()}
+    if "abandoned" in results.values():
+        return "abandoned_lost" if results.get(username.lower()) == "abandoned" else "abandoned_other"
+    return "no_clock" if "%clk" not in str(game.get("pgn") or "") else None
+
+
 def iter_games(
     username: str,
     since: datetime | None = None,
@@ -165,6 +177,8 @@ def iter_games(
     time_class: str | None = None,
     max_games: int | None = MAX_GAMES,
     require_clocks: bool = True,
+    rated_only: bool = False,
+    skipped: Counter[str] | None = None,
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     """Yield ``(pgn, meta)`` for the user's eligible games since ``since``.
 
@@ -217,6 +231,14 @@ def iter_games(
         for game in month_games:
             if max_games is not None and yielded >= max_games:
                 return
+            wanted = (
+                game.get("rules") == "chess" and (game.get("end_time") or 0) >= since_ts
+                and time_class in (None, game.get("time_class"))
+            )
+            if rated_only and not game.get("rated"):
+                if skipped is not None and wanted:
+                    skipped["unrated"] += 1
+                continue
             meta = _game_meta(
                 game,
                 username,
@@ -224,6 +246,10 @@ def iter_games(
                 require_clocks=require_clocks,
                 time_class=time_class,
             )
+            if meta is None and wanted and skipped is not None:
+                reason = _left_out(game, username)
+                if reason:
+                    skipped[reason] += 1
             if meta is not None:
                 yielded += 1
                 yield str(game["pgn"]), meta
@@ -238,6 +264,8 @@ def collect_games(
     fetch_json: FetchJson | None = None,
     user_agent: str = DEFAULT_USER_AGENT,
     require_clocks: bool = True,
+    rated_only: bool = False,
+    skipped: Counter[str] | None = None,
 ) -> tuple[list[tuple[str, dict[str, Any]]], bool]:
     """Materialize up to ``max_games`` games; return ``(games, capped)``.
 
@@ -256,6 +284,8 @@ def collect_games(
             fetch_json=fetch_json,
             user_agent=user_agent,
             require_clocks=require_clocks,
+            rated_only=rated_only,
+            skipped=skipped,
         )
     )
     capped = len(games) > max_games

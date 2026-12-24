@@ -210,6 +210,22 @@ def _daily_study(connection: sqlite3.Connection) -> None:
     add_columns(connection, "daily_sessions", (("study", "TEXT"),))
 
 
+def _rated_reports(connection: sqlite3.Connection) -> None:
+    for table in ("insight_runs", "insight_history"):
+        add_columns(connection, table, (("rated_only", "INTEGER NOT NULL DEFAULT 0"),))
+
+
+def _arena_clock(connection: sqlite3.Connection) -> None:
+    """A game on the clock: what it began with, what is left, and since when it runs."""
+
+    add_columns(connection, "endgame_sessions", (
+        ("clock_seconds", "INTEGER"), ("clock_left", "REAL"), ("clock_since", "REAL"),
+    ))
+    add_columns(connection, "endgame_results", (
+        ("clock_seconds", "INTEGER"), ("clock_left", "REAL"),
+    ))
+
+
 def _unusable_rows(connection: sqlite3.Connection) -> None:
     """Free the space of a cache and an index that nothing can use any more."""
 
@@ -272,6 +288,8 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (16, "engine cache by version", _unusable_rows),
     (17, "where each repertoire move leads", _repertoire_links),
     (18, "daily sessions from the study plan", _daily_study),
+    (19, "reports on rated games only", _rated_reports),
+    (20, "arena games on the clock", _arena_clock),
 )
 
 

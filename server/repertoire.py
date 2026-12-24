@@ -43,7 +43,7 @@ from core.repertoire import (
     order_cards,
 )
 from server import practice
-from server.insights_pro import opening_family, opening_variation, user_points
+from server.insights_pro import OTHER_LINES, opening_family, opening_variation, user_points
 from server.replay import mainline
 
 #: Colours in the order the UI shows them. White first: it is the half of the
@@ -239,7 +239,8 @@ def roi_of(roi: dict[tuple[str, str], float], color: str, opening: str | None) -
     """The score of the finest group Insights put this opening in."""
 
     name = opening or ""
-    for key in (name, opening_variation(name), opening_family(name)):
+    family = opening_family(name)
+    for key in (name, opening_variation(name), family, family + OTHER_LINES):
         if (color, key) in roi:
             return roi[color, key]
     return 0.0

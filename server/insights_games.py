@@ -17,7 +17,7 @@ from core.grading import EXCELLENT_MAX, MISTAKE_MIN, is_blunder
 from core.repertoire import position_key
 from server.findings import (
     CRITICAL_VOLATILITY, PIECES, QUIET_VOLATILITY, WINNING_WIN_PROB, Game, MIN_GAMES,
-    Move, is_backward, is_rushed, moved_piece,
+    Move, is_backward, is_rushed, moved_piece, ran_low,
 )
 
 EXAMPLES = 8
@@ -124,7 +124,7 @@ def clock_race(games: Sequence[Game]) -> dict[str, Any]:
             })
     low = [
         g for g in games
-        if any(m.mine and m.clock is not None and m.clock < g.low_clock for m in g.moves)
+        if ran_low(g.moves, True, g.low_clock)
     ]
     flagged = [g for g in games if g.fact.get("lost_on_time")]
     ends = [g.fact.get("end_win_prob") for g in flagged]
@@ -293,11 +293,16 @@ def recurring(games: Sequence[Game]) -> list[dict[str, Any]]:
             continue
         game, at = games[spots[0][0]], spots[0][1]
         move = game.moves[at]
+        moves = [m.uci for m in game.moves[:at]] if all(m.uci for m in game.moves[:at]) else None
         rows.append({
             "fen": move.fen, "user_color": game.fact.get("user_color"), "ply": move.ply,
             "line": [m.san for m in game.moves[:at]],
-            "moves": [m.uci for m in game.moves[:at]] if all(m.uci for m in game.moves[:at]) else None,
+            "moves": moves,
+            # The last point where it was the player's choice: their own last move
+            # may be what is wrong with the position.
+            "choose": moves[:at if move.mine else at - 1] if moves else None,
             "opening": game.fact.get("opening_name"),
+            "family": game.fact.get("opening_family"),
             "n": len(facts),
             "losses": sum(f["points"] == 0.0 for f in facts),
             "wins": sum(f["points"] == 1.0 for f in facts),

@@ -244,6 +244,12 @@ def test_trend_compares_new_games_per_game(connection: sqlite3.Connection) -> No
         assert out is not None and out["previous_run_id"] == "old"
         return out
 
+    # Rated games alone are another question than all games.
+    assert compute_run_trend(
+        connection, user_id=user_id, run_id="new", handle="alice", window_days=30,
+        time_class="blitz", rated_only=True, current_metrics={"game_explorer": before},
+    ) is None
+
     better = trend(before[10:] + [_trend_game(i, 30.0) for i in range(100, 115)])
     assert (better["new_games"], better["compared_with"]) == (15, 10)
     loss = next(r for r in better["rows"] if r["key"] == "loss")
