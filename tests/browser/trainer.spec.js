@@ -50,7 +50,7 @@ test("a miss names the answer, is saved, and comes back in practice", async ({ p
   await page.goto("/training/practice");
   const status = page.locator("#view-practice [data-el=status]");
   await expect(status).toHaveText("Black to move. Find the move.");
-  await move(page, "b1c1");
+  await move(page, "c3c1");
   await expect(status).toHaveText("Correct.");
   await page.locator("#view-practice [data-el=next]").click();
   await expect(status).toContainText("The next one is due in");

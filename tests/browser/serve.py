@@ -38,8 +38,8 @@ POSITIONS = (
         best_move="c7c8n", solution_moves="c7c8n", themes="underPromotion",
     ),
     DemoPosition(  # Black to move and mate in one.
-        fen="6k1/5ppp/8/8/8/8/r4PPP/1r4K1 b - - 0 1", classification="tactical",
-        best_move="b1c1", solution_moves="b1c1", themes="testMiss",
+        fen="6k1/5ppp/8/8/8/2r5/5PPP/6K1 b - - 0 1", classification="tactical",
+        best_move="c3c1", solution_moves="c3c1", themes="testMiss",
     ),
 )
 

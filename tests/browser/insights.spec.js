@@ -10,10 +10,13 @@ test("make a report, act on it, and follow its plan", async ({ page }) => {
 
   await test.step("a report survives a reload while it is being made", async () => {
     await page.locator("#insights-username").fill("demo_player");
+    // Before the server has answered there is no report yet to come back to.
+    const started = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/insights"));
     await page.locator("#insights-generate").click();
     await expect(page.locator("#insights-forge")).toBeVisible();
+    expect((await started).ok()).toBe(true);
     await page.reload();
-    await expect(page.locator("#insights-status")).not.toBeEmpty();
+    await expect(page.locator("#insights-status")).toContainText("Making your report");
     await expect(page.locator("#insights-ready")).toBeVisible({ timeout: 200000 });
   });
 

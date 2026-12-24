@@ -19,6 +19,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from server import db
+from core.positions import check_searchable
 from server.engine import background_work
 from server.deps import current_user, get_connection
 from server.maia import normalize_maia_rating
@@ -227,7 +228,7 @@ def build_modes_router(app: FastAPI) -> APIRouter:
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, object]:
         try:
-            chess.Board(request.fen)
+            check_searchable(chess.Board(request.fen))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"Invalid FEN: {exc}") from exc
         try:

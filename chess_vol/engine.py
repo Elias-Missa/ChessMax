@@ -25,6 +25,7 @@ import chess
 import chess.engine
 
 from chess_vol.config import DEFAULT_DEPTH, DEFAULT_MULTIPV
+from core.positions import check_searchable
 
 logger = logging.getLogger("chess_vol.engine")
 
@@ -197,6 +198,7 @@ class Engine:
             raise ValueError(f"multipv must be >= 1, got {multipv}")
         if depth < 1:
             raise ValueError(f"depth must be >= 1, got {depth}")
+        check_searchable(board)
         try:
             raw = self._search(board, depth, multipv)
         except (chess.engine.EngineTerminatedError, CancelledError):

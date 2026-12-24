@@ -58,6 +58,7 @@ ruff check --select F .                   # what CI checks
 - `server/engine.py` is the trainer's Stockfish: a small shared pool. `chess_vol/engine.py` is the review's: always a context manager, one engine reused through a search, and every search starts from a cleared table so a position always scores the same. They resolve paths differently; do not merge them blindly.
 - `server/maia.py` runs Maia through lc0 for opponents. `core/human.py` holds the Maia models behind findability and Human Eval (Maia-3, then Maia-2). All are optional.
 - **Routes reach engines through `app.state`** (`analyze_fn`, `playout_move_fn`, `reply_fn`, `guess_actuals_fn`, `maia_topk_fn`) or a module factory (`chess_vol.server.ENGINE_FACTORY`, `POLICY_FACTORY`, `server.piecevalues_api.ENGINE_FACTORY`, `server.opening_cache.FETCH_JSON`). Never call an import directly from a route, or it cannot be tested.
+- **Stockfish crashes on an illegal position**, on every retry. Both engines refuse one through `core/positions.py:check_searchable`; a route that takes a FEN calls it too, so the player gets words instead of an error.
 - Tests put fakes there. `tests/conftest.py` checks that every fake fits the real function's signature and answer.
 
 ## Database

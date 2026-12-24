@@ -133,6 +133,27 @@ for (const width of [390, 1100, 1440]) {
   });
 }
 
+test("the full analysis does not undo what was just done about sharing", async ({ page }) => {
+  let release;
+  const held = new Promise((done) => { release = done; });
+  await page.route("**/api/review", async (route) => {
+    if (route.request().postDataJSON().depth_tier === "full") await held;
+    await route.continue();
+  });
+  await page.goto("/game-review");
+  await review(page, SCHOLAR);
+  await page.getByText("Display and export").click();
+  await expect(page.locator("#shareReview")).toBeVisible({ timeout: 60000 }); // the quick result is in
+  await page.locator("#shareReview").click();
+  await expect(page.locator("#shareStatus")).toContainText("Anyone");
+  await page.locator("#shareStop").click();
+  await expect(page.locator("#shareStatus")).toHaveText("The link no longer works.");
+  release();
+  await done(page);
+  await expect(page.locator("#shareStatus")).toHaveText("The link no longer works.");
+  await expect(page.locator("#shareStop")).toBeHidden();
+});
+
 test("a review can be shared with somebody who has no account", async ({ page, browser }) => {
   await page.goto("/game-review");
   await review(page, SCHOLAR);

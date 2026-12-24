@@ -22,6 +22,7 @@ import chess
 import chess.engine
 
 from chess_vol.engine import EngineNotFoundError, _resolve_path as _vol_resolve_path
+from core.positions import check_searchable
 
 
 logger = logging.getLogger(__name__)
@@ -249,6 +250,7 @@ class StockfishAnalyzer:
             raise RuntimeError("StockfishAnalyzer must be used as a context manager")
 
         board = chess.Board(fen)
+        check_searchable(board)
         raw_infos = self.engine.analyse(
             board,
             chess.engine.Limit(depth=depth),

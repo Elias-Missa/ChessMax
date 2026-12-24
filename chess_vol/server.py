@@ -55,6 +55,7 @@ from chess_vol.config import (
 from chess_vol.engine import Engine, EngineNotFoundError
 from chess_vol.findability_review import attach_findability
 from chess_vol.game_review import build_game_review_summary
+from core.positions import check_searchable
 from core.findability import PolicyFn
 from core.human import best_available_policy
 from core.volatility import EngineLike, compute_volatility
@@ -234,6 +235,7 @@ def analyze_fen_endpoint(req: AnalyzeFenRequest) -> JSONResponse:
 
     try:
         board = chess.Board(req.fen.strip())
+        check_searchable(board)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"invalid FEN: {exc}") from exc
 

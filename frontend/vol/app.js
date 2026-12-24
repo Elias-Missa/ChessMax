@@ -111,7 +111,9 @@ function begin(next, side) {
 /** Replace the numbers and stay on the same move. */
 function update(next, side = color) {
   const turned = side !== color;
-  game = { ...next, pgn: next.pgn || game?.pgn };
+  // Sharing may have been switched while these numbers were being worked out.
+  const share = game?.shareNote ? { shareNote: game.shareNote, shareToken: game.shareToken } : {};
+  game = { ...next, pgn: next.pgn || game?.pgn, ...share };
   color = side;
   if (turned) board.orientation(color);
   paintGame();
@@ -312,7 +314,8 @@ function paintGame() {
   paintShare();
 }
 
-function paintShare(text = "") {
+function paintShare(text = game.shareNote || "") {
+  game.shareNote = text;
   show("shareReview", Boolean(game.reviewId));
   show("shareStop", Boolean(game.shareToken));
   byId("shareReview").textContent = game.shareToken ? "Copy the link again" : "Share this review";
