@@ -13,6 +13,8 @@
   const root = document.getElementById("insights-root");
   if (!root) return;
 
+  const { api, escapeHtml, openReview } = window.ChessMax;
+
   // ── Element refs ────────────────────────────────────────────────────────
   const $ = (id) => document.getElementById(id);
 
@@ -21,6 +23,7 @@
   const usernameEl = $("insights-username");
   const windowEl = $("insights-window");
   const timeClassEl = $("insights-time-class");
+  const ratedEl = $("insights-rated");
   const generateBtn = $("insights-generate");
   const refreshBtn = $("insights-refresh");
   const statusEl = $("insights-status");
@@ -28,11 +31,6 @@
   const runList = $("insights-run-list");
   const runCountEl = $("insights-run-count");
   const progressBar = $("insights-progress-bar");
-  const statGames = $("insights-stat-games");
-  const statFixable = $("insights-stat-fixable");
-  const statFixableHint = $("insights-stat-fixable-hint");
-  const statPractice = $("insights-stat-practice");
-
   const readyCard = $("insights-ready");
   const readyTitle = $("insights-ready-title");
   const readySub = $("insights-ready-sub");
@@ -42,6 +40,8 @@
   const deepBtn = $("insights-open-deep");
   const playBtn = $("insights-play");
   const planBtn = $("insights-plan");
+  const firstBtn = $("insights-first");
+  const historyMetric = $("insights-history-metric");
 
   const dashboard = $("insights-dashboard");
   const dashClose = $("dash-close");
@@ -60,7 +60,9 @@
   let currentMetrics = null;
   let currentRunMeta = {};
   let activeSection = "overview";
-  let filters = { color: "all", outcome: "all", band: "all" };
+  const NO_FILTERS = { color: "all", outcome: "all", band: "all", opening: "all", time: "all", days: "all" };
+  let filters = { ...NO_FILTERS };
+  let reports = [];
   let openingColor = "all";
   let gamesSearch = "";
   let gamesSort = { key: "played_at", dir: "desc" };
@@ -69,13 +71,7 @@
 
   // ── Formatting ──────────────────────────────────────────────────────────
 
-  function escapeHtml(s) {
-    return String(s ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
+
 
   const isNum = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
   const num = (v, digits = 0) => (isNum(v) ? Number(v).toFixed(digits) : "—");
@@ -95,48 +91,25 @@
 
   // ── API ─────────────────────────────────────────────────────────────────
 
-  async function api(path, opts) {
-    const resp = await fetch(path, {
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json", ...(opts && opts.headers) },
-      ...opts,
-    });
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({}));
-      throw new Error(err.detail || resp.statusText || "Request failed");
-    }
-    return resp;
-  }
-
   const sourceLabel = (s) => (s === "lichess" ? "Lichess" : "Chess.com");
 
-  function practiceHref(kind) {
-    if (kind === "forced") return "/training/forced";
-    if (kind === "defense") return "/training/defense";
-    if (kind === "guess") return "/training/guess-eval";
-    return "/training/mistakes";
-  }
+  const PRACTICE = {
+    openings: "/openings", mistakes: "/training/mistakes",
+    endgame: "/training/endgame", convert: "/training/endgame?bucket=winning",
+    forced: "/training/forced", puzzles: "/puzzles", evalhold: "/training/eval-hold",
+    defense: "/training/defense", guess: "/training/guess-eval",
+  };
 
   function goPractice(kind) {
     closeDashboard();
-    const path = practiceHref(kind);
-    if (window.__shellNavigate) window.__shellNavigate(path);
-    else if (window.__shellSwitchTab) window.__shellSwitchTab("train");
+    void window.__shellNavigate(PRACTICE[kind] || "/training/practice");
   }
 
-  /**
-   * Open a game in Game Review. `ply` (1-based, as stored in `review_moves`)
-   * lands the review on the exact move instead of the start of the game — a
-   * flagged miss is useless if the user has to hunt for it.
-   */
+  /** Open a game in Game Review, at a move when one is known (1 is the first). */
   function goReview(gameId, ply) {
     if (!gameId) return;
     closeDashboard();
-    if (window.__shellNavigate) window.__shellNavigate("/game-review");
-    // The vol app owns game loading; it reports its own miss into the status line.
-    if (window.__volOpenGameById) {
-      window.__volOpenGameById(gameId, isNum(ply) ? { ply: Number(ply) } : undefined);
-    }
+    void window.ChessMax.openReview(gameId, isNum(ply) ? ply : undefined);
   }
 
   // ── Launcher status ─────────────────────────────────────────────────────
@@ -156,32 +129,46 @@
     if (generateBtn) generateBtn.disabled = busy;
     if (refreshBtn) refreshBtn.disabled = busy || !activeRunId;
     root.classList.toggle("is-busy", !!busy);
-    setProgress(busy ? 8 : 100);
-  }
-
-  function statusPill(status) {
-    const s = String(status || "—").toLowerCase();
-    let cls = "insights-pill";
-    if (s === "complete" || s === "done") cls += " insights-pill--ok";
-    else if (s === "error") cls += " insights-pill--err";
-    else if (s === "running" || s === "pending") cls += " insights-pill--busy";
-    return `<span class="${cls}">${escapeHtml(status || "—")}</span>`;
+    setProgress(busy ? 4 : 100);
   }
 
   // ── Client-side aggregation over the per-game fact table ────────────────
 
   const facts = () => (currentMetrics && currentMetrics.game_explorer) || [];
 
-  const filtersActive = () =>
-    filters.color !== "all" || filters.outcome !== "all" || filters.band !== "all";
+  const filtersActive = () => Object.values(filters).some((v) => v !== "all");
 
   function filteredFacts() {
-    return facts().filter((f) => {
-      if (filters.color !== "all" && f.user_color !== filters.color) return false;
-      if (filters.outcome !== "all" && f.outcome !== filters.outcome) return false;
-      if (filters.band !== "all" && f.rating_band !== filters.band) return false;
-      return true;
-    });
+    // "Last 7 days" counts back from the report, not from today: an old report
+    // would otherwise answer every period with nothing.
+    const newest = Math.max(...facts().map((f) => Date.parse(f.timestamp || f.played_at) || 0));
+    const since = filters.days === "all" ? null : newest - Number(filters.days) * 864e5;
+    return facts().filter((f) =>
+      (filters.color === "all" || f.user_color === filters.color)
+      && (filters.outcome === "all" || f.outcome === filters.outcome)
+      && (filters.band === "all" || f.rating_band === filters.band)
+      && (filters.opening === "all" || f.opening_name === filters.opening)
+      && (filters.time === "all" || f.time_class === filters.time)
+      && (since === null || Date.parse(f.timestamp || f.played_at) > since));
+  }
+
+  /** The openings and time controls to choose from are the ones in the report. */
+  function fillFilters() {
+    const fill = (key, label, values) => {
+      const select = document.querySelector(`[data-filter="${key}"]`);
+      if (!values.some(([v]) => v === filters[key])) filters[key] = "all";
+      select.innerHTML = [["all", label], ...values].map(([v, text]) =>
+        `<option value="${escapeHtml(v)}">${escapeHtml(text)}</option>`).join("");
+      select.value = filters[key];
+      select.closest("label").classList.toggle("hidden", values.length < 2);
+    };
+    const count = (key) => {
+      const n = {};
+      facts().forEach((f) => { if (f[key]) n[f[key]] = (n[f[key]] || 0) + 1; });
+      return Object.entries(n).sort((a, b) => b[1] - a[1]);
+    };
+    fill("opening", "Any", count("opening_name").map(([k, n]) => [k, `${k} (${n})`]));
+    fill("time", "Any", count("time_class").map(([k]) => [k, titleCase(k)]));
   }
 
   /** FIDE score-to-rating-difference, mirroring server/insights_pro.py. */
@@ -211,7 +198,7 @@
       if (hasFull) fullTier += 1;
       const dropped = 1 - f.points;
       if (dropped <= 0) continue;
-      const pool = hasFull ? f.findable_delta_w : (f.blunders || 0) * 25;
+      const pool = hasFull ? f.findable_delta_w : f.blunder_delta_w;
       recovered += Math.min(dropped, (pool || 0) / 100);
     }
     const actual = decided.reduce((a, f) => a + f.points, 0) / decided.length;
@@ -232,7 +219,7 @@
     if (spread < 6) return "Very consistent";
     if (spread < 10) return "Consistent";
     if (spread < 15) return "Streaky";
-    return "Volatile — your floor is the problem";
+    return "Up and down";
   }
 
   /** Everything the dashboard can honestly recompute at game granularity. */
@@ -375,7 +362,7 @@
     warn: "#e8a53d",
     bad: "#e0443a",
     info: "#3db8c5",
-    mute: "#5d6877",
+    mute: "#8b95a3",
     dim: "#98a0aa",
     grid: "rgba(255,255,255,0.06)",
     ink: "#14171b",
@@ -449,6 +436,7 @@
     if (!canvas) return true;
     if (charts[id]) { charts[id].destroy(); delete charts[id]; }
     const holder = canvas.parentElement;
+    if (holder) holder.classList.add("is-empty");
     if (holder && !holder.querySelector(".dash-empty")) {
       const p = document.createElement("p");
       p.className = "dash-empty";
@@ -461,7 +449,9 @@
   function clearEmpty(id) {
     const canvas = $(id);
     const holder = canvas && canvas.parentElement;
-    if (holder) holder.querySelectorAll(".dash-empty").forEach((n) => n.remove());
+    if (!holder) return;
+    holder.classList.remove("is-empty");
+    holder.querySelectorAll(".dash-empty").forEach((n) => n.remove());
   }
 
   function setHtml(id, html) {
@@ -477,7 +467,7 @@
       `<div class="bar-row">` +
       `<div class="bar-row-head">` +
         `<span>${escapeHtml(label)}</span>` +
-        `<span class="bar-row-value"><b>${pct(rate)}</b><small>n=${n}</small></span>` +
+        `<span class="bar-row-value"><b>${pct(rate)}</b><small>${n} game${n === 1 ? "" : "s"}</small></span>` +
       `</div>` +
       `<div class="bar-cell"><div class="track${bad ? " is-bad" : ""}">` +
       `<i style="width:${Math.round(Math.max(0, Math.min(1, rate || 0)) * 100)}%"></i></div></div>` +
@@ -487,7 +477,7 @@
 
   // ── Dashboard shell ─────────────────────────────────────────────────────
 
-  function openDashboard() {
+  function openDashboard(section) {
     if (!dashboard || !currentMetrics) return;
     if (isStale(currentMetrics)) { rebuildRun(); return; }
     if (window.__postmortemClose) window.__postmortemClose({ silent: true });
@@ -497,6 +487,7 @@
     // synchronously — a rAF here never fires in a backgrounded tab, which left
     // the report blank until the next interaction.
     void dashboard.offsetWidth;
+    if (typeof section === "string") selectSection(section);
     renderDashboard();
   }
 
@@ -558,8 +549,12 @@
   // The handler is assigned per-run (open vs rebuild) in updateLauncher.
   if (openBtn) openBtn.onclick = () => openStory("verdict");
   if (planBtn) planBtn.onclick = openPlan;
-  if (deepBtn) deepBtn.onclick = openDashboard;
+  if (deepBtn) deepBtn.onclick = () => openDashboard();
   if (dashClose) dashClose.addEventListener("click", closeDashboard);
+  $("insights-again").addEventListener("click", () => {
+    form.scrollIntoView({ block: "center" });
+    $("insights-username").focus({ preventScroll: true });
+  });
 
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
@@ -568,19 +563,20 @@
   });
 
   // Filters
-  document.querySelectorAll("[data-filter-color], [data-filter-outcome], [data-filter-band]")
-    .forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const group = btn.parentElement;
-        const key = btn.dataset.filterColor !== undefined ? "color"
-          : btn.dataset.filterOutcome !== undefined ? "outcome" : "band";
-        const value = btn.dataset.filterColor ?? btn.dataset.filterOutcome ?? btn.dataset.filterBand;
-        group.querySelectorAll(".dash-chip").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        filters[key] = value;
-        renderDashboard();
-      });
-    });
+  const filterSelects = document.querySelectorAll("[data-filter]");
+  filterSelects.forEach((select) => select.addEventListener("change", () => {
+    filters[select.dataset.filter] = select.value;
+    renderDashboard();
+  }));
+  $("dash-filter-toggle").addEventListener("click", (e) => {
+    const open = $("dash-filters").classList.toggle("is-open");
+    e.currentTarget.setAttribute("aria-expanded", String(open));
+  });
+  $("dash-filter-clear").addEventListener("click", () => {
+    filters = { ...NO_FILTERS };
+    filterSelects.forEach((select) => { select.value = "all"; });
+    renderDashboard();
+  });
 
   document.querySelectorAll("[data-opening-color]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -626,6 +622,7 @@
         ? `${rows.length} of ${facts().length} games`
         : "";
     }
+    $("dash-filter-clear").classList.toggle("hidden", !filtersActive());
     renderSection(activeSection);
   }
 
@@ -649,15 +646,6 @@
 
   // ── Section: Overview ───────────────────────────────────────────────────
 
-  // `basis` is the server's enum for which model produced the number. Shown
-  // raw it read "recoverable via mixed", which means nothing to a player.
-  function eloBasisSub(basis) {
-    if (basis === "findability") return "from misses you could realistically have found";
-    if (basis === "blunders") return "from outright blunders";
-    if (basis === "mixed") return "from your blunders and findable misses";
-    return "needs a completed run";
-  }
-
   function kpi(label, value, sub, cls) {
     return (
       `<div class="kpi${cls ? ` ${cls.card || ""}` : ""}">` +
@@ -669,8 +657,6 @@
   }
 
   function renderOverview(agg) {
-    const elo = eloOnTable(agg.rows) || {};
-
     const recordSub =
       `${agg.wins}W · ${agg.draws}D · ${agg.losses}L`;
     const expectDelta = agg.hasExpected ? agg.score - agg.expectedScore : null;
@@ -685,7 +671,7 @@
       kpi("Games", agg.games, recordSub) +
       kpi("Score", pct(agg.scorePct, 1),
         expectDelta === null ? "" :
-          `<span class="${expectDelta >= 0 ? "up" : "down"}">${signed(expectDelta, 1)} pts vs Elo expectation</span>`,
+          `<span class="${expectDelta >= 0 ? "up" : "down"}">${signed(expectDelta, 1)} points against what the ratings predict</span>`,
         { value: agg.scorePct >= 0.5 ? "accent" : "" }) +
       kpi("Performance rating", agg.rating.perf ?? "—", perfSub) +
       kpi("Rating change", isNum(agg.rating.delta) ? signed(agg.rating.delta) : "—", ratingSub,
@@ -696,9 +682,7 @@
           : "") +
       kpi("Blunders per 100 moves", num(100 * (agg.blunders / (agg.userMoves || 1)), 1),
         `${agg.blunders} across ${agg.userMoves} moves`,
-        { value: "bad", card: "is-bad" }) +
-      kpi("Rating on the table", isNum(elo.points) ? `+${elo.points}` : "—",
-        eloBasisSub(elo.basis), { value: "accent" })
+        { value: "bad", card: "is-bad" })
     );
 
     renderLeaks();
@@ -708,62 +692,73 @@
     renderTrend();
   }
 
-  function renderLeaks() {
-    const leaks = pro().leaks || [];
-    if (!leaks.length) {
-      setHtml("body-leaks", emptyBlock(
-        "No leak clears the measurement threshold in this window. Analyze more games for a sharper read."
-      ));
-      return;
-    }
-    const top = Math.max(...leaks.map((l) => l.impact_win_pct_per_game)) || 1;
-    setHtml("body-leaks", leaks.slice(0, 6).map((l, i) => (
-      `<div class="leak sev-${escapeHtml(l.severity)}">` +
-        `<div class="leak-rank">${i + 1}</div>` +
+  const LEVEL = {
+    clear: ["Clear", "Chance is a very unlikely explanation."],
+    maybe: ["Likely", "Probably real, but these games cannot settle it."],
+    early: ["Too early", "This could easily be chance."],
+  };
+
+  function findingHtml(f, rank, top) {
+    const [label, meaning] = LEVEL[f.level] || LEVEL.early;
+    const impact = f.impact_win_pct_per_game || 0;
+    const range = isNum(f.cost_at_most) && f.cost_at_most > 0
+      ? `Between ${num(f.cost_at_least, 1)} and ${num(f.cost_at_most, 1)} win% a game.` : "";
+    const more = f.more_games ? ` About ${f.more_games} more ${f.n_unit === "games" ? "games" : "moves like this"} would settle it.` : "";
+    return (
+      `<div class="leak sev-${escapeHtml(f.severity)}">` +
+        `<div class="leak-rank">${rank}</div>` +
         `<div>` +
-          `<p class="leak-title">${escapeHtml(l.title)}</p>` +
-          `<p class="leak-detail">${escapeHtml(l.detail)}</p>` +
+          `<p class="leak-title">${escapeHtml(f.title)}${f.level === "early" ? "?" : ""} ` +
+            `<span class="level is-${escapeHtml(f.level)}" title="${escapeHtml(meaning)}">${label}</span></p>` +
+          `<p class="leak-detail">${escapeHtml(f.detail)}${escapeHtml(more)}</p>` +
+          `<button type="button" class="leak-more" data-leak-section="${escapeHtml(f.section || "")}">See the numbers</button>` +
         `</div>` +
         `<div class="leak-impact">` +
-          `<b>${num(l.impact_win_pct_per_game, 1)}</b>` +
-          `<small>win% / game</small>` +
-          `<div class="leak-bar"><i style="width:${Math.round(100 * l.impact_win_pct_per_game / top)}%"></i></div>` +
-          `<button type="button" class="leak-practice" data-leak-practice="${escapeHtml(l.practice || "mistakes")}" data-leak-section="${escapeHtml(l.section || "")}">Fix this →</button>` +
+          (impact > 0
+            ? `<span title="${escapeHtml(range)}"><b>${num(impact, 1)}</b> <small>win% a game</small></span>` +
+              `<div class="leak-bar"><i style="width:${Math.round(100 * impact / top)}%"></i></div>`
+            : "") +
+          `<button type="button" class="leak-practice" data-leak-practice="${escapeHtml(f.practice || "mistakes")}">${f.level === "early" ? "Practise" : "Fix this"} →</button>` +
         `</div>` +
       `</div>`
-    )).join("") +
-    `<p style="margin-top:12px;font-size:0.79rem;color:var(--ins-mute);line-height:1.5">` +
-    `Impact is the excess win% each leak costs per game, capped at the win% you actually lost. ` +
-    `Leaks overlap — one blundered move can be a critical endgame move played in a scramble — so they are ` +
-    `ranked, not summed.</p>`);
+    );
+  }
 
-    $("body-leaks").querySelectorAll("[data-leak-practice]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const section = btn.dataset.leakSection;
-        // Jump to the evidence first; the practice route is one more click away.
-        if (section && $(`dash-section-${section}`)) selectSection(section);
-        else goPractice(btn.dataset.leakPractice);
-      });
-    });
+  function renderLeaks() {
+    const leaks = (pro().findings || []).filter((f) => f.kind === "leak");
+    const known = leaks.filter((f) => f.level !== "early").slice(0, 6);
+    const early = leaks.filter((f) => f.level === "early" && f.impact_win_pct_per_game > 0).slice(0, 5);
+    const top = Math.max(1, ...leaks.map((l) => l.impact_win_pct_per_game));
+    const games = facts().length;
+    setHtml("body-leaks",
+      (known.length ? known.map((f, i) => findingHtml(f, i + 1, top)).join("")
+        : `<p>Nothing here is certain yet. With ${games} game${games === 1 ? "" : "s"}, every weak spot ` +
+          `could still be chance. A longer period or more games will settle it.</p>`) +
+      (early.length
+        ? `<details class="leak-early"${known.length ? "" : " open"}><summary>Too early to say: ${early.length} to keep an eye on</summary>` +
+          early.map((f, i) => findingHtml(f, known.length + i + 1, top)).join("") + `</details>`
+        : "") +
+      (known.length || early.length
+        ? `<p class="card-note">Win% a game is what each one costs beyond your usual play. The same move can ` +
+          `count in more than one, so do not add them up.</p>` : ""));
+    $("body-leaks").querySelectorAll("[data-leak-practice]").forEach((btn) =>
+      btn.addEventListener("click", () => goPractice(btn.dataset.leakPractice)));
+    $("body-leaks").querySelectorAll("[data-leak-section]").forEach((btn) =>
+      btn.addEventListener("click", () => selectSection(btn.dataset.leakSection || "quality")));
   }
 
   function renderStrengths() {
-    const strengths = pro().strengths || [];
-    if (!strengths.length) {
-      setHtml("body-strengths", emptyBlock("Nothing has separated itself as a strength yet."));
-      return;
-    }
-    setHtml("body-strengths", strengths.map((s) => (
-      `<div class="strength">` +
-        `<span class="strength-mark">✓</span>` +
-        `<div><b>${escapeHtml(s.title)}</b><span>${escapeHtml(s.detail)}</span></div>` +
-      `</div>`
-    )).join(""));
+    const found = (pro().findings || []).filter((f) => f.kind === "strength" && f.level !== "early");
+    setHtml("body-strengths", found.length
+      ? found.slice(0, 5).map((s) => (
+        `<div class="strength"><span class="strength-mark" aria-hidden="true">✓</span>` +
+        `<div><b>${escapeHtml(s.title)} <span class="level is-${s.level}">${LEVEL[s.level][0]}</span></b>` +
+        `<span>${escapeHtml(s.detail)}</span></div></div>`)).join("")
+      : emptyBlock("Nothing stands out from the rest of your play yet."));
   }
 
   function renderElo(agg) {
     const elo = eloOnTable(agg.rows) || {};
-    const model = ((pro().headline || {}).elo_left_on_board || {}).model || "";
     if (!isNum(elo.points)) {
       setHtml("body-elo", emptyBlock("Needs a completed run with decided games."));
       return;
@@ -771,19 +766,20 @@
     const basisCopy = {
       findability: "moves a player at your level would realistically have found",
       mixed: `moves you could realistically have found (${elo.full_tier_games || 0} of ` +
-        `${elo.games || 0} games at full tier; the rest counted by outright blunders)`,
+        `${elo.games || 0} games were checked that closely; the rest count outright blunders)`,
       blunders: "outright blunders",
     }[elo.basis] || "recoverable mistakes";
 
     setHtml("body-elo",
       `<div class="stat-row">` +
-        `<div class="stat"><b>+${elo.points}</b><span>Elo</span></div>` +
-        `<div class="stat"><b class="neutral">${pct(elo.actual_score_pct, 1)}</b><span>Actual</span></div>` +
-        `<div class="stat"><b class="neutral">${pct(elo.potential_score_pct, 1)}</b><span>Potential</span></div>` +
+        `<div class="stat"><b>+${elo.points}</b><span>Rating</span></div>` +
+        `<div class="stat"><b>${pct(elo.actual_score_pct, 1)}</b><span>Your score</span></div>` +
+        `<div class="stat"><b>${pct(elo.potential_score_pct, 1)}</b><span>Without them</span></div>` +
       `</div>` +
       `<p>Recovering the win% you lost on ${basisCopy} would have been worth ` +
       `<strong>${num(elo.recoverable_score, 1)}</strong> extra game points across ${elo.games || 0} games.</p>` +
-      `<p style="font-size:0.8rem;color:var(--ins-mute)">${escapeHtml(model)}</p>`
+      `<p class="card-note">A game can only give back what it lost. The points become rating with the ` +
+      `standard FIDE table.</p>`
     );
   }
 
@@ -852,34 +848,24 @@
 
   function renderTrend() {
     const trend = currentMetrics.trend;
-    if (!trend) {
+    if (!trend || !(trend.rows || []).length) {
       setHtml("body-trend", emptyBlock(
-        "Run this window again later and this card compares the two automatically."
-      ));
+        "Your next report on the same games and time control is compared with this one here."));
       return;
     }
-    const rowFor = (label, d, invert) => {
-      if (!d || !isNum(d.pct)) return "";
-      const better = invert ? d.delta < 0 : d.delta > 0;
-      return (
-        `<div class="meta-row" style="display:flex;justify-content:space-between;gap:12px;font-size:0.86rem;padding:4px 0">` +
-        `<span style="color:var(--ins-dim)">${escapeHtml(label)}</span>` +
-        `<strong style="color:${better ? "var(--ins-green-hi)" : "var(--ins-bad)"}">${signed(d.pct, 0)}%</strong>` +
-        `</div>`
-      );
-    };
-    const phases = trend.phase_delta_w_per_move || {};
+    const show = (v, unit) => (unit === "%" ? `${num(v, 1)}%` : num(v, 1));
     setHtml("body-trend",
       (trend.highlights || []).map((h) => `<p><strong>${escapeHtml(h)}</strong></p>`).join("") +
-      `<div style="margin-top:10px">` +
-      rowFor("Fixable loss", trend.fixable_loss, true) +
-      rowFor("Total loss", trend.total_loss, true) +
-      Object.entries(phases).map(([p, d]) => rowFor(`${titleCase(p)} Δw/move`, d, true)).join("") +
-      `</div>` +
-      `<p style="margin-top:10px;font-size:0.8rem;color:var(--ins-mute)">` +
-      `Compared with your run from ${escapeHtml(dateShort(trend.previous_created_at))} ` +
-      `(${trend.previous_games_analyzed || 0} games).</p>`
-    );
+      `<table class="dash-table trend-table"><thead><tr><th></th><th class="num">Before</th><th class="num">Now</th></tr></thead><tbody>` +
+      trend.rows.map((r) => {
+        const sure = r.level && r.level !== "early";
+        return `<tr><td>${escapeHtml(r.label)}</td><td class="num">${show(r.previous, r.unit)}</td>` +
+          `<td class="num"><b class="${sure ? (r.better ? "up" : "down") : ""}"` +
+          ` title="${sure ? "Larger than the usual ups and downs" : "Within the usual ups and downs"}">` +
+          `${show(r.current, r.unit)}</b></td></tr>`;
+      }).join("") + `</tbody></table>` +
+      `<p class="card-note">Coloured when the change is larger than your usual ups and downs. ` +
+      `${trend.new_games ?? 0} new games since your report of ${escapeHtml(dateShort(trend.previous_created_at))}.</p>`);
   }
 
   // ── Section: Move quality ───────────────────────────────────────────────
@@ -935,7 +921,7 @@
               const b = agg.phases[p];
               return b.moves ? Number((b.accSum / b.moves).toFixed(1)) : 0;
             }),
-            backgroundColor: [C.info, C.warn, C.green],
+            backgroundColor: C.info,
             borderRadius: 6,
           }],
         },
@@ -951,7 +937,7 @@
       setHtml("body-phase-detail",
         `<div class="phase-detail">` +
         phaseKeys.map((p, i) =>
-          `<span><b>${num(perMove[i], 2)}</b><small>${escapeHtml(titleCase(p))} Δw/move</small></span>`
+          `<span><b>${num(perMove[i], 2)}</b><small>win% lost a move, ${escapeHtml(p)}</small></span>`
         ).join("") +
         `</div>`
       );
@@ -962,7 +948,7 @@
       `<div class="stat-row">` +
         `<div class="stat"><b class="bad">${num(100 * agg.blunders / (agg.userMoves || 1), 1)}</b><span>Blunders/100</span></div>` +
         `<div class="stat"><b class="warn">${num(100 * agg.mistakes / (agg.userMoves || 1), 1)}</b><span>Mistakes/100</span></div>` +
-        `<div class="stat"><b class="neutral">${num(100 * agg.inaccuracies / (agg.userMoves || 1), 1)}</b><span>Inacc./100</span></div>` +
+        `<div class="stat"><b>${num(100 * agg.inaccuracies / (agg.userMoves || 1), 1)}</b><span>Inacc./100</span></div>` +
       `</div>` +
       `<p>One blunder every <strong>${perBlunder ? num(perBlunder) : "—"}</strong> moves. ` +
       `<strong>${pct(agg.games ? agg.cleanGames / agg.games : null)}</strong> of games contain no blunder at all.</p>` +
@@ -993,7 +979,7 @@
             },
             {
               type: "line",
-              label: "Δw per move",
+              label: "Win% lost per move",
               data: timing.map((b) => Number(b.delta_w_per_move.toFixed(2))),
               borderColor: C.warn,
               backgroundColor: "transparent",
@@ -1022,16 +1008,19 @@
       }
     }
 
+    renderFirstSlips();
+    renderPieces();
+
     const tax = (currentMetrics.loss_taxonomy || {}).counts || {};
     const taxKeys = Object.keys(tax);
     if (!taxKeys.length) {
-      emptyChart("chart-loss-taxonomy", "No taxonomy data.");
+      emptyChart("chart-loss-taxonomy", "No lost games in this report.");
     } else {
       clearEmpty("chart-loss-taxonomy");
       renderChart("chart-loss-taxonomy", {
         type: "doughnut",
         data: {
-          labels: taxKeys.map(titleCase),
+          labels: taxKeys.map((k) => LOSS_SHAPE[k] || titleCase(k)),
           datasets: [{
             data: taxKeys.map((k) => tax[k]),
             backgroundColor: [C.bad, C.warn, C.info, C.mute, C.green, "#8a6fd1"],
@@ -1051,33 +1040,86 @@
     }
   }
 
+  const LOSS_SHAPE = {
+    cliff: "Even, then one blunder", converted_then_lost: "Winning, then blundered",
+    never_in_it: "Never in the game", bleed: "Lost slowly", scramble: "Fell apart short of time",
+  };
+  const view = () => currentMetrics.games_view || {};
+
+  /** A short list of positions that open the game at the move. */
+  function spotList(id, spots, text) {
+    $(id).insertAdjacentHTML("beforeend", `<ul class="spot-list">${spots.map((s) => (
+      `<li><a href="/game-review?game=${encodeURIComponent(s.game_id)}&ply=${s.ply}" data-spot-game="${escapeHtml(s.game_id)}" data-spot-ply="${s.ply}">` +
+      `<b>${escapeHtml(s.san)}</b>${s.best_san ? ` <span>instead of ${escapeHtml(s.best_san)}</span>` : ""}</a>` +
+      `<span>${escapeHtml(text(s))}</span></li>`)).join("")}</ul>`);
+    $(id).querySelectorAll("[data-spot-game]").forEach((a) => a.addEventListener("click", (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      goReview(a.dataset.spotGame, a.dataset.spotPly);
+    }));
+  }
+  const against = (s) => `vs ${s.opponent}, move ${s.move_no}`;
+
+  function renderFirstSlips() {
+    const slips = view().first_slips || {};
+    if (!slips.found) { setHtml("body-first-slips", emptyBlock("No lost games in this report.")); return; }
+    const phases = Object.entries(slips.by_phase || {}).sort((a, b) => b[1] - a[1]);
+    setHtml("body-first-slips",
+      `<div class="stat-row"><div class="stat"><b>move ${num(slips.median_move)}</b><span>Typical start</span></div>` +
+      phases.map(([p, n]) => `<div class="stat"><b>${n}</b><span>${escapeHtml(titleCase(p))}</span></div>`).join("") +
+      `</div><p>The move where each lost game turned, before the damage was done.</p>`);
+    spotList("body-first-slips", slips.games.slice(0, 8), (s) => `${against(s)} · −${num(s.cost)} win%`);
+  }
+
+  function renderPieces() {
+    const rows = (view().pieces || []).filter((r) => r.moves);
+    setHtml("body-pieces", rows.length
+      ? `<table class="dash-table"><thead><tr><th>Piece</th><th class="num">Moves</th><th class="num">Mistakes</th><th class="num">Theirs</th></tr></thead><tbody>` +
+        rows.map((r) => `<tr><td class="strong">${escapeHtml(titleCase(r.key))}</td><td class="num">${r.moves}</td>` +
+          `<td class="num">${pct(r.mistake_rate)}</td><td class="num">${pct(r.opponent_mistake_rate)}</td></tr>`).join("") +
+        `</tbody></table><p class="card-note">How often a move with that piece was a mistake or worse.</p>`
+      : emptyBlock("No moves to split."));
+  }
+
   // ── Section: Critical moments ───────────────────────────────────────────
+
+  const BUCKET = { critical: "Sharp", tense: "Tense", quiet: "Quiet" };
+
+  function renderMissedChances() {
+    const c = view().missed_chances || {};
+    if (!c.chances) { setHtml("body-missed-chances", emptyBlock("Your opponents gave you no clear chances in these games.")); return; }
+    setHtml("body-missed-chances",
+      `<div class="stat-row"><div class="stat"><b>${c.chances}</b><span>Chances</span></div>` +
+      `<div class="stat"><b class="${c.miss_rate > (c.opponent_miss_rate || 0) + 0.1 ? "bad" : "neutral"}">${pct(c.miss_rate)}</b><span>You missed</span></div>` +
+      `<div class="stat"><b>${pct(c.opponent_miss_rate)}</b><span>They missed</span></div></div>` +
+      `<p>How often a mistake went unpunished: theirs by you, and yours by them.</p>`);
+    spotList("body-missed-chances", (c.examples || []).slice(0, 6),
+      (s) => `${against(s)}, after ${s.their_move} · −${num(s.cost)} win%`);
+  }
 
   function renderCritical(agg) {
     const crit = pro().critical_moments || {};
+    const sharp = (pro().findings || []).find((f) => f.id === "critical" && f.level !== "early");
     const callout = $("critical-callout");
-    if (callout) {
-      const text = crit.note || crit.time_note || "";
-      callout.textContent = text;
-      callout.classList.toggle("is-warn", Boolean(crit.note && crit.criticality_gap > 10));
-    }
+    callout.textContent = sharp ? `${sharp.title}. ${sharp.detail}` : "";
+    callout.classList.toggle("is-warn", Boolean(sharp && sharp.kind === "leak"));
+    renderMissedChances();
 
     const buckets = crit.buckets || [];
     if (!buckets.some((b) => b.moves)) {
-      setHtml("body-critical-table", emptyBlock("No volatility data — reviews need the vol engine."));
+      setHtml("body-critical-table", emptyBlock("No positions to split yet."));
     } else {
       setHtml("body-critical-table",
         `<div class="table-scroll"><table class="dash-table">` +
         `<thead><tr><th>Position type</th><th class="num">Moves</th><th class="num">Accuracy</th>` +
-        `<th class="num">Δw / move</th><th class="num">Handled cleanly</th><th class="num">Blunder rate</th>` +
+        `<th class="num">Win% lost / move</th><th class="num">Blunder rate</th>` +
         `<th class="num">Avg time</th></tr></thead><tbody>` +
         buckets.map((b) => (
           `<tr>` +
-          `<td class="strong">${escapeHtml(b.label)}</td>` +
+          `<td class="strong">${escapeHtml(BUCKET[b.key] || b.label)}</td>` +
           `<td class="num">${b.moves}</td>` +
           `<td class="num">${isNum(b.accuracy) ? `${num(b.accuracy, 1)}%` : "—"}</td>` +
           `<td class="num">${num(b.delta_w_per_move, 2)}</td>` +
-          `<td class="num">${pct(b.handled_rate)}</td>` +
           `<td class="num">${pct(b.blunder_rate, 1)}</td>` +
           `<td class="num">${isNum(b.mean_time) ? `${num(b.mean_time, 1)}s` : "—"}</td>` +
           `</tr>`
@@ -1086,10 +1128,10 @@
         // The filtered restatement is only worth a sentence when a filter is
         // actually on; unfiltered it just repeated the same number back.
         (isNum(crit.criticality_gap)
-          ? `<p style="margin-top:12px">Criticality gap: <strong>${num(crit.criticality_gap, 1)} accuracy points</strong> ` +
-            `between quiet and critical positions.` +
+          ? `<p style="margin-top:12px">You are <strong>${num(Math.abs(crit.criticality_gap), 1)} accuracy points</strong> ` +
+            `${crit.criticality_gap >= 0 ? "less" : "more"} accurate in sharp positions than in quiet ones. Most players are less accurate there.` +
             (filtersActive()
-              ? ` Under the current filter that gap is ` +
+              ? ` With the filters on, the difference is ` +
                 `<strong>${isNum(agg.criticalityGap) ? num(agg.criticalityGap, 1) : "—"}</strong>.`
               : "") +
             `</p>`
@@ -1100,48 +1142,37 @@
     // Think time per bucket is already a column in the table above — a second
     // chart of the same three numbers was pure noise.
 
-    const fixable = currentMetrics.fixable_loss;
-    const sample = currentMetrics.fixable_sample_size || 0;
-    setHtml("body-fixable-loss",
-      `<div class="stat-row">` +
-        `<div class="stat"><b class="neutral">${num(currentMetrics.total_loss)}</b><span>Total Δw</span></div>` +
-        `<div class="stat"><b>${isNum(fixable) ? num(fixable) : "N/A"}</b><span>Fixable</span></div>` +
-      `</div>` +
-      `<p>Win% you dropped on moves a player at your level would realistically have found. ` +
-      (sample
-        ? `Based on <strong>${sample}</strong> full-tier reviews.`
-        : `Full-tier analysis is queued in the background — reopen this run shortly.`) +
-      `</p>` +
-      (isNum(fixable) && currentMetrics.total_loss
-        ? `<p><strong>${pct(fixable / currentMetrics.total_loss)}</strong> of your total loss was realistically avoidable; ` +
-          `the rest was engine-only.</p>`
-        : "")
-    );
+    // Only a full review scores how findable a move was, and only with a human
+    // model installed. Without either, nothing here is known, which is not zero.
+    const scored = agg.rows.filter((f) => f.findable_moves > 0);
+    const lost = scored.reduce((a, f) => a + (f.total_delta_w || 0), 0);
+    const within = scored.reduce((a, f) => a + (f.findable_delta_w || 0), 0);
+    setHtml("body-fixable-loss", scored.length && lost
+      ? `<div class="stat-row"><div class="stat"><b>${pct(within / lost)}</b><span>Within reach</span></div>` +
+        `<div class="stat"><b>${num(within / scored.length)}</b><span>Win% a game</span></div></div>` +
+        `<p>The share of your lost winning chances that went on moves players of your rating usually find. ` +
+        `Based on the ${scored.length} game${scored.length === 1 ? "" : "s"} checked that closely.</p>`
+      : emptyBlock("Needs full reviews of these games, with the human move model (Maia) installed."));
 
     const nat = currentMetrics.maia_naturalness || {};
-    setHtml("body-maia-intuition",
-      `<div class="stat-row">` +
-        `<div class="stat"><b>${isNum(nat.naturalness_rate) ? pct(nat.naturalness_rate) : "N/A"}</b><span>Findable share</span></div>` +
-      `</div>` +
-      `<p><strong>${escapeHtml(nat.label || "Needs full-tier review")}</strong>` +
-      (nat.sample_size ? ` · ${nat.sample_size} scored positions.` : "") + `</p>` +
-      `<p style="font-size:0.82rem;color:var(--ins-mute)">Share of your positions where the right move was one a ` +
-      `human policy at your rating would plausibly pick.</p>`
-    );
+    setHtml("body-maia-intuition", nat.sample_size
+      ? `<div class="stat-row"><div class="stat"><b>${pct(nat.naturalness_rate)}</b><span>Findable</span></div></div>` +
+        `<p>The share of your positions where players of your rating would usually find the right move, ` +
+        `from ${nat.sample_size} positions.</p>`
+      : emptyBlock("Needs full reviews of these games, with the human move model (Maia) installed."));
 
     const steer = currentMetrics.volatility_steering || {};
-    if (!steer.n_best && !steer.n_alt) {
-      setHtml("body-steering", emptyBlock("No steering data yet."));
-    } else {
-      setHtml("body-steering",
-        `<div class="stat-row">` +
-          `<div class="stat"><b class="neutral">${num(steer.mean_vol_played_best, 1)}</b><span>Played best</span></div>` +
-          `<div class="stat"><b class="neutral">${num(steer.mean_vol_played_alt, 1)}</b><span>Left the line</span></div>` +
-        `</div>` +
-        `<p>${escapeHtml(steer.note || "Your deviations do not systematically change how sharp the position becomes.")}</p>` +
-        `<p style="font-size:0.82rem;color:var(--ins-mute)">n = ${steer.n_best || 0} best / ${steer.n_alt || 0} alternatives.</p>`
-      );
-    }
+    const move = (v) => (!isNum(v) || Math.abs(v) < 0.5 ? "no change" : `${v > 0 ? "+" : "−"}${num(Math.abs(v), 1)}`);
+    setHtml("body-steering", isNum(steer.mean_change)
+      ? `<div class="stat-row"><div class="stat"><b>${move(steer.mean_change)}</b><span>Your moves</span></div>` +
+        `<div class="stat"><b>${move(steer.opponent_mean_change)}</b><span>Theirs</span></div></div>` +
+        `<p>${Math.abs(steer.mean_change - (steer.opponent_mean_change || 0)) < 1
+          ? "You and your opponents push the game the same way."
+          : steer.mean_change > (steer.opponent_mean_change || 0)
+            ? "Your moves leave the position sharper than theirs do."
+            : "Your moves leave the position calmer than theirs do."}</p>` +
+        `<p class="card-note">Change in sharpness, on a scale of 0 to 100, from ${steer.n} moves.</p>`
+      : emptyBlock("Not enough moves to tell."));
 
     const tags = (currentMetrics.missed_tactics || {}).tags || [];
     if (!tags.length) {
@@ -1152,7 +1183,7 @@
       renderChart("chart-missed-tactics", {
         type: "bar",
         data: {
-          labels: top.map((t) => titleCase(t.tag)),
+          labels: top.map((t) => t.label || titleCase(t.tag)),
           datasets: [
             {
               label: "Missed",
@@ -1161,7 +1192,7 @@
               borderRadius: 5,
             },
             {
-              label: "Findability > 60",
+              label: "Within reach at your level",
               data: top.map((t) => t.high_findability_n || 0),
               backgroundColor: "rgba(87, 232, 63, 0.6)",
               borderRadius: 5,
@@ -1174,11 +1205,11 @@
 
     const profile = (currentMetrics.volatility_profile || {}).buckets || [];
     if (!profile.some((b) => b.n)) {
-      setHtml("body-vol-profile", emptyBlock("No volatility profile yet."));
+      setHtml("body-vol-profile", emptyBlock("No games to split yet."));
     } else {
       setHtml("body-vol-profile",
-        profile.map((b) => barRow(b.label, b.win_rate, b.n)).join("") +
-        `<p style="font-size:0.82rem;color:var(--ins-mute)">Win rate by how sharp your games are on average.</p>`
+        profile.filter((b) => b.n).map((b) => barRow(b.label, b.win_rate, b.n)).join("") +
+        `<p style="font-size:0.82rem;color:var(--ins-mute)">Win rate by how sharp your games were on average, from 0 to 100.</p>`
       );
     }
   }
@@ -1214,16 +1245,17 @@
           `<div class="bar-row-head">` +
             `<span><b style="color:var(--ins-mute);font-variant-numeric:tabular-nums">` +
             `${i + 1}.</b> ${escapeHtml(r.opening)} ` +
-            `<small style="color:var(--ins-mute)">as ${escapeHtml(r.color)}</small></span>` +
+            `<small style="color:var(--ins-mute)">as ${escapeHtml(r.color)}</small>` +
+            `${r.level === "clear" || r.level === "maybe" ? "" : ` <span class="level">Too early</span>`}</span>` +
             `<span class="bar-row-value"><b>${num(r.points_per_100_games, 1)}</b>` +
-            `<small>pts / 100 games</small></span>` +
+            `<small>points in 100 games</small></span>` +
           `</div>` +
           `<div class="bar-cell"><div class="track is-bad">` +
           `<i style="width:${width}%"></i></div></div>` +
           `</div>` +
           `<p style="margin:3px 0 12px;font-size:0.78rem;color:var(--ins-mute)">` +
-          `${pct(r.score_pct)} scored vs ${pct(r.par_pct)} par · ` +
-          `${pct(r.share)} of your games (n=${r.n})` +
+          `You score ${pct(r.score_pct)}; ${pct(r.par_pct)} would be normal for you · ` +
+          `${pct(r.share)} of your games (${r.n})` +
           (gap !== null && Math.abs(gap) >= 1
             ? ` · you play it ${num(Math.abs(gap), 1)} accuracy points ` +
               `${gap > 0 ? "worse" : "better"} than usual`
@@ -1232,11 +1264,9 @@
         );
       }).join("") +
       `<p style="margin-top:4px;font-size:0.82rem;color:var(--ins-mute)">` +
-      `"Par" is the Elo expectancy of the opponents you actually faced in that line, ` +
-      `shifted by how you do in everything else — so 50% against equals is par, not a leak. ` +
-      `The number is what bringing the line back to par would return over 100 games, shrunk ` +
-      `for small samples; the ranking additionally favours lines you play worse than your ` +
-      `own norm, since a line you score badly in but play cleanly is not fixed by studying it.` +
+      `Normal is what the ratings of these opponents and your other games predict. The number is what ` +
+      `getting back to normal would bring in 100 games, held down where there are few games. Lines you ` +
+      `also play less accurately come first, because study helps those most.` +
       `</p>`
     );
   }
@@ -1253,8 +1283,8 @@
       setHtml("body-opening-tree",
         `<div class="table-scroll"><table class="dash-table">` +
         `<thead><tr><th>Opening</th><th>ECO</th><th>Side</th><th class="num">Games</th>` +
-        `<th>Score</th><th class="num">Accuracy</th><th class="num">Opening Δw/move</th>` +
-        `<th class="num">Leaves book</th><th class="num">Blunders/100</th></tr></thead><tbody>` +
+        `<th>Score</th><th class="num">Accuracy</th><th class="num">Win% lost / move</th>` +
+        `<th class="num">Leaves theory</th><th class="num">Blunders/100</th></tr></thead><tbody>` +
         rows.slice(0, 40).map((r) => {
           const scorePct = isNum(r.score_pct) ? r.score_pct : null;
           return (
@@ -1267,27 +1297,27 @@
             `<i style="width:${Math.round((scorePct || 0) * 100)}%"></i></div><b>${pct(scorePct)}</b></div></td>` +
             `<td class="num">${isNum(r.mean_accuracy) ? `${num(r.mean_accuracy, 1)}%` : "—"}</td>` +
             `<td class="num">${num(r.opening_delta_w_per_move, 2)}</td>` +
-            `<td class="num">${isNum(r.mean_deviation_ply) ? `ply ${num(r.mean_deviation_ply, 1)}` : "—"}</td>` +
+            `<td class="num">${isNum(r.mean_deviation_ply) ? `move ${num((r.mean_deviation_ply + 1) / 2)}` : "—"}</td>` +
             `<td class="num">${num(r.blunders_per_100, 1)}</td>` +
             `</tr>`
           );
         }).join("") +
         `</tbody></table></div>` +
         `<p style="margin-top:10px;font-size:0.82rem;color:var(--ins-mute)">` +
-        `Score is your points per game in that opening. "Leaves book" is the average ply at which you play the first ` +
-        `non-book move — the boundary between preparation and understanding.</p>`
+        `Score is your points per game. "Leaves theory" is the usual move where the game stops ` +
+        `following known openings.</p>`
       );
     }
 
     const rep = (currentMetrics.tier2 || {}).repertoire_depth || {};
     setHtml("body-repertoire-depth",
       `<div class="stat-row">` +
-        `<div class="stat"><b class="neutral">${isNum(rep.mean_leave_book_ply) ? num(rep.mean_leave_book_ply) : "—"}</b><span>Leave book (ply)</span></div>` +
-        `<div class="stat"><b class="${(rep.mean_delta_w_next_5 || 0) > 5 ? "bad" : ""}">${num(rep.mean_delta_w_next_5, 1)}</b><span>Next-5 Δw</span></div>` +
+        `<div class="stat"><b>${isNum(rep.mean_leave_book_ply) ? `move ${num((rep.mean_leave_book_ply + 1) / 2)}` : "—"}</b><span>Leave theory</span></div>` +
+        `<div class="stat"><b class="${(rep.mean_delta_w_next_5 || 0) > 5 ? "bad" : ""}">${num(rep.mean_delta_w_next_5, 1)}</b><span>Win% lost in the next 5</span></div>` +
       `</div>` +
-      `<p>How deep your preparation runs, and what the five moves right after it cost you. ` +
-      `A high next-5 number means the opening choice is fine but the resulting plans are not.</p>` +
-      (rep.n ? `<p style="font-size:0.82rem;color:var(--ins-mute)">n = ${rep.n} games.</p>` : "")
+      `<p>How long you follow known moves, and what the five moves after that cost. ` +
+      `If that is a lot, study the plans of the opening rather than more moves.</p>` +
+      (rep.n ? `<p class="card-note">From ${rep.n} games.</p>` : "")
     );
 
     const castling = agg.castling || {};
@@ -1299,7 +1329,7 @@
             const c = castling[k];
             return barRow(titleCase(k), c.decided ? c.score / c.decided : null, c.n);
           }).join("") +
-          `<p style="font-size:0.82rem;color:var(--ins-mute)">Points per game by where your king went — ` +
+          `<p style="font-size:0.82rem;color:var(--ins-mute)">Points per game by where your king went, ` +
           `and whether the kings ended up on the same side.</p>`
         : emptyBlock("No castling data.")
     );
@@ -1307,14 +1337,14 @@
     const eg = pro().endgame || {};
     setHtml("body-endgame",
       `<div class="stat-row">` +
-        `<div class="stat"><b class="neutral">${pct(eg.reach_rate)}</b><span>Reach endgame</span></div>` +
-        `<div class="stat"><b class="${(eg.delta_w_per_move || 0) > 4 ? "bad" : ""}">${num(eg.delta_w_per_move, 2)}</b><span>Δw / move</span></div>` +
+        `<div class="stat"><b>${pct(eg.reach_rate)}</b><span>Reach endgame</span></div>` +
+        `<div class="stat"><b class="${(eg.delta_w_per_move || 0) > 4 ? "bad" : ""}">${num(eg.delta_w_per_move, 2)}</b><span>Win% lost / move</span></div>` +
       `</div>` +
       ((eg.entry || []).some((e) => e.n)
         ? (eg.entry || []).filter((e) => e.n).map((e) => (
             `<div style="display:flex;justify-content:space-between;font-size:0.84rem;padding:3px 0">` +
             `<span style="color:var(--ins-dim)">${escapeHtml(e.label)}</span>` +
-            `<strong>${pct(e.score_pct)} <span style="color:var(--ins-mute);font-weight:600">n=${e.n}</span></strong></div>`
+            `<strong>${pct(e.score_pct)} <span style="color:var(--ins-mute);font-weight:600">${e.n} games</span></strong></div>`
           )).join("")
         : `<p>${eg.reached ? "Not enough decided endgames to split by entry evaluation." : "No endgames reached in this window."}</p>`)
     );
@@ -1325,14 +1355,16 @@
     setHtml("body-resilience",
       `<div class="stat-row">` +
         `<div class="stat"><b class="${(conv.score_pct || 0) < 0.8 ? "bad" : ""}">${pct(conv.score_pct)}</b><span>From winning</span></div>` +
-        `<div class="stat"><b class="neutral">${num(conv.points_dropped, 1)}</b><span>Points dropped</span></div>` +
+        `<div class="stat"><b>${num(conv.points_dropped, 1)}</b><span>Points dropped</span></div>` +
         `<div class="stat"><b>${pct(come.score_pct)}</b><span>From losing</span></div>` +
-        `<div class="stat"><b class="neutral">${num(come.points_rescued, 1)}</b><span>Points rescued</span></div>` +
+        `<div class="stat"><b>${num(come.points_rescued, 1)}</b><span>Points rescued</span></div>` +
       `</div>` +
       `<p>You reached a winning position (>${pct(conv.threshold)} win chance) in <strong>${conv.n || 0}</strong> games ` +
       `and a losing one (<${pct(come.threshold)}) in <strong>${come.n || 0}</strong>. ` +
-      `Conversion and comeback are the measurable version of "do I close games out".</p>`
+      `</p>`
     );
+
+    renderBook();
 
     const missed = res.missed_wins || {};
     setHtml("body-missed-wins",
@@ -1355,9 +1387,58 @@
     });
   }
 
+  function renderBook() {
+    const book = view().repertoire;
+    if (!book) {
+      setHtml("body-book", `<p>Save the moves you mean to play, and your reports will show where you leave them. ` +
+        `<a href="/openings">Build your openings</a></p>`);
+      return;
+    }
+    if (!book.games_reached) { setHtml("body-book", emptyBlock("None of these games reached a position you have saved.")); return; }
+    setHtml("body-book",
+      `<div class="stat-row"><div class="stat"><b>${book.games_reached}</b><span>Games in your book</span></div>` +
+      `<div class="stat"><b class="${book.games_left ? "warn" : ""}">${book.games_left}</b><span>You left it</span></div>` +
+      (isNum(book.cost_per_game) ? `<div class="stat"><b>${num(book.cost_per_game, 1)}</b><span>Win% it cost each time</span></div>` : "") +
+      `</div>` + (book.games_left ? "" : `<p>You played your saved move every time.</p>`));
+    if (book.games_left) {
+      spotList("body-book", book.examples.slice(0, 8).map((s) => ({ ...s, best_san: (s.saved || []).join(" or ") })),
+        (s) => `${against(s)} · ${s.opening || "Unknown opening"} · −${num(s.cost)} win%`);
+    }
+  }
+
   // ── Section: Time & mind ────────────────────────────────────────────────
 
+  /** Whether the drop is real is the server's call, not a rule of thumb here. */
+  function tiltText() {
+    const f = (pro().findings || []).find((x) => x.id === "tilt");
+    if (!f || f.level === "early") return "Too few to say whether a loss changes how you play.";
+    return `${f.title}. ${f.detail}`;
+  }
+
+  const PACE = { fast: "Much faster than usual", usual: "Your usual pace", slow: "Much slower than usual" };
+
+  function renderTimeUse() {
+    const use = view().time_use || {};
+    const rows = (use.rows || []).filter((r) => r.moves);
+    if (!rows.length) { setHtml("body-time-use", emptyBlock("These games came without clock times.")); return; }
+    setHtml("body-time-use",
+      `<div class="table-scroll"><table class="dash-table"><thead><tr><th>Position</th><th>Pace</th><th class="num">Moves</th>` +
+      `<th class="num">Seconds</th><th class="num">Mistakes</th><th class="num">Win% lost / move</th></tr></thead><tbody>` +
+      rows.map((r) => `<tr><td class="strong">${escapeHtml(titleCase(r.position))}</td><td>${PACE[r.pace] || escapeHtml(r.pace)}</td>` +
+        `<td class="num">${r.moves}</td><td class="num">${num(r.mean_seconds, 1)}</td><td class="num">${pct(r.mistake_rate)}</td>` +
+        `<td class="num">${num(r.loss_per_move, 2)}</td></tr>`).join("") + `</tbody></table></div>` +
+      (use.too_fast && use.too_fast.n
+        ? `<p style="margin-top:14px"><strong>${use.too_fast.n}</strong> mistakes were played much faster than your usual pace, with time on the clock.</p>` : "") +
+      (use.too_slow && use.too_slow.n
+        ? `<p><strong>${use.too_slow.n}</strong> easy moves took ${Math.round(use.too_slow.seconds / 60)} minutes in all that you may have needed later.</p>` : ""));
+    if (use.too_fast && use.too_fast.examples.length) {
+      spotList("body-time-use", use.too_fast.examples.slice(0, 6),
+        (s) => `${against(s)} · ${num(s.seconds)}s, usually ${num(s.usual_seconds)}s · −${num(s.cost)} win%`);
+    }
+  }
+
   function renderTime(agg) {
+    renderTimeUse();
     const scramble = (currentMetrics.time_scramble_decay || {}).buckets || [];
     if (!scramble.some((b) => b.moves)) {
       emptyChart("chart-scramble-decay", "These games carry no clock annotations.");
@@ -1369,7 +1450,7 @@
           labels: scramble.map((b) => b.label),
           datasets: [
             {
-              label: "Δw per move",
+              label: "Win% lost per move",
               data: scramble.map((b) => Number(b.delta_w_per_move.toFixed(2))),
               borderColor: C.bad,
               backgroundColor: "rgba(224, 68, 58, 0.16)",
@@ -1428,11 +1509,10 @@
       after.n
         ? `<div class="stat-row">` +
             `<div class="stat"><b class="${after.win_rate < (overallWin || 0) - 0.1 ? "bad" : ""}">${pct(after.win_rate)}</b><span>After a loss</span></div>` +
-            `<div class="stat"><b class="neutral">${pct(overallWin)}</b><span>Overall</span></div>` +
+            `<div class="stat"><b>${pct(overallWin)}</b><span>Overall</span></div>` +
           `</div>` +
           `<p>${after.n} games played immediately after a defeat` +
-          (isNum(after.mean_accuracy) ? `, averaging ${num(after.mean_accuracy, 1)}% accuracy` : "") + `. ` +
-          `${escapeHtml(tier3.note || "No clear tilt signal.")}</p>` +
+          (isNum(after.mean_accuracy) ? `, averaging ${num(after.mean_accuracy, 1)}% accuracy` : "") + `. ${escapeHtml(tiltText())}</p>` +
           `<p style="font-size:0.82rem;color:var(--ins-mute)">${tier3.sessions || 0} sessions detected (split on a 2h gap).</p>`
         : emptyBlock("No back-to-back games detected in this window.")
     );
@@ -1500,7 +1580,7 @@
       shown.length
         ? `<div class="table-scroll"><table class="dash-table">` +
           `<thead><tr><th>Opponent band</th><th class="num">Games</th><th>Win rate</th>` +
-          `<th class="num">Opening Δw/move</th><th class="num">Middlegame Δw/move</th><th class="num">Endgame Δw/move</th></tr></thead><tbody>` +
+          `<th class="num">Opening</th><th class="num">Middlegame</th><th class="num">Endgame</th></tr></thead><tbody>` +
           shown.map((b) => {
             const byPhase = Object.fromEntries((b.phase_attribution || []).map((p) => [p.phase, p]));
             const cell = (p) => {
@@ -1518,8 +1598,7 @@
             );
           }).join("") +
           `</tbody></table></div>` +
-          `<p style="margin-top:10px;font-size:0.82rem;color:var(--ins-mute)">Bands are ±100 rating points around your own rating in each game. ` +
-          `The classic pattern to look for: crushing lower-rated players tactically while collapsing against stronger ones in the endgame.</p>`
+          `<p style="margin-top:10px;font-size:0.82rem;color:var(--ins-mute)">The last three columns are win% lost per move. "Similar" is within 100 points of your own rating.</p>`
         : emptyBlock("No rated opponents in this window.")
     );
   }
@@ -1548,8 +1627,7 @@
       return av > bv ? mul : -mul;
     });
 
-    const title = $("games-title");
-    if (title) title.textContent = `${rows.length} game${rows.length === 1 ? "" : "s"}`;
+    $("games-title").textContent = `${rows.length} game${rows.length === 1 ? "" : "s"}`;
 
     gamesTable.querySelectorAll("th[data-sort]").forEach((th) => {
       th.classList.remove("sorted-asc", "sorted-desc");
@@ -1628,26 +1706,16 @@
   function renderPractice() {
     const flags = currentMetrics.practice_flags || {};
     const items = flags.items || [];
+    const again = view().repeats || [];
     const callout = $("practice-callout");
-    if (callout) {
-      // Most cards say "findability pending", so claiming the whole set is
-      // findable contradicts the cards right underneath it.
-      const known = items.filter((i) => isNum(i.findability)).length;
-      callout.textContent = items.length
-        ? `${items.length} positions from your own games where the miss was expensive ` +
-          `(Δw ≥ ${flags.delta_w_threshold || 15}). ` +
-          (known
-            ? `${known} of them are confirmed findable at your level; the rest are still on the ` +
-              `shallow pass. `
-            : "Findability needs the deeper pass, which is still pending on this snapshot. ") +
-          `This is the set worth drilling — not engine-move trivia.`
-        : "";
-    }
+    callout.textContent = !items.length ? "" :
+      `${items.length} positions from your own games where a much better move was there. ` +
+      (again.length ? `${again.length} of them you got wrong more than once.` : "They come back until you know them.");
 
     const grid = $("dash-practice-grid");
     if (!grid) return;
     if (!items.length) {
-      grid.innerHTML = emptyBlock("No flagged misses in this snapshot — a good sign.");
+      grid.innerHTML = emptyBlock("No costly mistakes in this report. A good sign.");
       return;
     }
 
@@ -1661,11 +1729,9 @@
         `</div>` +
         `<div class="practice-card-meta">` +
           `${it.opponent ? `vs ${escapeHtml(it.opponent)} · ` : ""}move ${Math.ceil((it.ply || 0) / 2)}` +
-          (isNum(it.volatility) ? ` · V ${num(it.volatility)}` : "") +
+          (it.tags && it.tags.length ? ` · ${escapeHtml(it.tags.map(titleCase).join(", ").toLowerCase())}` : "") +
         `</div>` +
-        `<span class="practice-card-find${findable ? "" : " is-shallow"}">` +
-          (findable ? `◉ findability ${it.findability}` : "◌ shallow tier — findability pending") +
-        `</span>` +
+        (findable ? `<span class="practice-card-find">${it.findability > 60 ? "Within reach at your level" : "Hard to see at your level"}</span>` : "") +
         `</button>`
       );
     }).join("");
@@ -1684,16 +1750,16 @@
     if (!modalOverlay) return;
     const set = (id, text) => { const el = $(id); if (el) el.textContent = text; };
 
-    set("modal-eyebrow", `Flagged miss · move ${Math.ceil((item.ply || 0) / 2)}`);
-    set("modal-title", `${item.san || item.move_uci || "Position"} — ${num(item.delta_w)} win% lost`);
+    set("modal-eyebrow", `${item.opponent ? `vs ${item.opponent}, move` : "Move"} ${Math.ceil((item.ply || 0) / 2)}`);
+    set("modal-title", `${item.san || item.move_uci || "Position"} · ${num(item.delta_w)} win% lost`);
     set("modal-move-played", item.san || item.move_uci || "—");
     set("modal-move-best", item.best_san || item.best_uci || "—");
-    set("modal-delta-w", `${num(item.delta_w)} win% points`);
-    set("modal-findability", isNum(item.findability) ? `${item.findability} / 100` : "Shallow tier");
-    set("modal-volatility", isNum(item.volatility) ? num(item.volatility) : "—");
+    set("modal-delta-w", `${num(item.delta_w)}`);
+    set("modal-findability", isNum(item.findability) ? `${item.findability} of 100` : "Needs a full review");
+    set("modal-volatility", isNum(item.volatility) ? `${num(item.volatility)} of 100` : "—");
     set("modal-caption", isNum(item.findability) && item.findability > 60
-      ? "Costly and highly findable at your level — exactly the kind of miss that repeats until it is drilled."
-      : "A costly miss. Open the full review to see the line the engine wanted.");
+      ? "Players at your level usually find this one, so it is worth drilling."
+      : "Open the game to see how the better move works.");
 
     const practiceBtn = $("modal-btn-practice");
     if (practiceBtn) practiceBtn.onclick = () => { hideModal(); goPractice("mistakes"); };
@@ -1744,27 +1810,20 @@
 
   async function rebuildRun() {
     if (!activeRunId) return;
-    setStatus("Rebuilding report from stored analysis…");
-    if (openBtn) openBtn.disabled = true;
+    setStatus("Bringing this report up to date…");
     try {
-      const resp = await api(`/api/insights/${activeRunId}/recompute`, { method: "POST" });
-      const data = await resp.json();
-      if (data.metrics) {
-        adoptMetrics(data.metrics, currentRunMeta);
-        setStatus("Report rebuilt. Open it below.");
-      } else {
-        setStatus("Nothing to rebuild — re-run Generate for this window.");
-      }
+      const data = await api(`/api/insights/${activeRunId}/recompute`, { method: "POST" });
+      if (data.metrics) adoptMetrics(data.metrics, currentRunMeta);
+      setStatus(data.metrics ? "The report is up to date." : "This one cannot be updated. Make a new report.");
     } catch (err) {
-      setStatus(`Rebuild failed: ${err.message}`);
-    } finally {
-      if (openBtn) openBtn.disabled = false;
+      setStatus(err.message);
     }
   }
 
   function adoptMetrics(metrics, meta) {
     currentMetrics = metrics;
     currentRunMeta = meta || {};
+    fillFilters();
     syncFormToRun(currentRunMeta);
     updateLauncher(metrics, meta);
     if (window.__postmortemAdopt) window.__postmortemAdopt(metrics, currentRunMeta);
@@ -1787,208 +1846,139 @@
     if (timeClassEl && tc && [...timeClassEl.options].some((o) => o.value === tc)) {
       timeClassEl.value = tc;
     }
+    ratedEl.value = meta.rated_only ? "1" : "";
+  }
+
+  const timeControls = (meta) =>
+    (meta.time_class === "all" ? "every time control" : meta.time_class || "—") + (meta.rated_only ? ", rated only" : "");
+
+  /** Games of the period that are not in the report, so its totals can be checked. */
+  function skippedText({ abandoned_lost: left = 0, abandoned_other: won = 0, no_clock: noClock = 0, unrated = 0 }) {
+    const games = (n) => `${n} game${n === 1 ? "" : "s"}`;
+    const why = [
+      left + won && `${games(left + won)} that ended because a player left${left ? ` (${left} time${left === 1 ? "" : "s"} it was you, a loss)` : ""}`,
+      noClock && `${games(noClock)} without clock times`,
+      unrated && `${unrated} unrated ${unrated === 1 ? "game" : "games"}`,
+    ].filter(Boolean);
+    return why.length ? `Not in this report: ${why.join(", ")}.` : "";
   }
 
   function updateLauncher(metrics, meta) {
     const agg = aggregate(facts());
-    // Prefer the fact table: it is what every panel, and the story, counts.
-    // `games_analyzed` is the ingest tally and can lag it after a refresh,
-    // which used to put "99 games analyzed" next to a 105-game W–D–L.
-    const games = agg.games || (meta && isNum(meta.games_analyzed) ? meta.games_analyzed : 0);
-
-    if (statGames) statGames.textContent = games ? String(games) : "—";
-    if (statFixable) {
-      statFixable.textContent = isNum(metrics.fixable_loss)
-        ? String(Math.round(metrics.fixable_loss)) : "—";
-    }
-    if (statFixableHint) {
-      statFixableHint.textContent = isNum(metrics.fixable_loss) && games
-        ? `win% you could have kept · ${num(metrics.fixable_loss / games, 1)} per game`
-        : "win% you could have kept";
-    }
+    const games = agg.games;
     const flagCount = (metrics.practice_flags && metrics.practice_flags.count) || 0;
-    if (statPractice) statPractice.textContent = flagCount ? String(flagCount) : "—";
-    if (dashPractice) dashPractice.disabled = flagCount <= 0;
-    if (refreshBtn) refreshBtn.disabled = generating || !activeRunId;
-
-    if (!readyCard) return;
-    if (!games) { readyCard.classList.add("hidden"); return; }
+    dashPractice.disabled = flagCount <= 0;
+    refreshBtn.disabled = generating || !activeRunId;
     readyCard.classList.remove("hidden");
 
-    const handle = (meta && (meta.handle || meta.chesscom_handle)) || "Your games";
-    if (readyTitle) readyTitle.textContent = handle;
-
-    // A run saved by an older build has none of the panels' inputs. Say so and
-    // offer the rebuild rather than opening a report full of dashes — it is
-    // pure arithmetic over stored moves, so it costs nothing.
-    if (isStale(metrics)) {
-      if (readySub) {
-        readySub.textContent =
-          `${games} games analyzed — this report predates the current metrics and needs rebuilding.`;
-      }
-      if (readyStats) readyStats.innerHTML = "";
-      if (readyLeak) {
-        readyLeak.innerHTML =
-          "<strong>No re-analysis needed.</strong> Rebuilding recomputes every metric " +
-          "from the moves already stored for these games.";
-      }
-      if (openBtn) {
-        openBtn.querySelector("span").textContent = "Rebuild report";
-        openBtn.onclick = rebuildRun;
-      }
-      if (playBtn) {
-        playBtn.querySelector("span").textContent = "Rebuild report";
-        playBtn.onclick = rebuildRun;
-      }
-      if (deepBtn) deepBtn.classList.add("hidden");
-      if (planBtn) planBtn.classList.add("hidden");
-      return;
-    }
-
-    if (playBtn) {
-      playBtn.querySelector("span").textContent = "Play your report";
-      playBtn.onclick = () => playReport();
-    }
-    if (openBtn) {
-      openBtn.querySelector("span").textContent = "Why you lose";
-      openBtn.onclick = () => openStory("verdict");
-    }
+    const verdict = (metrics.narrative && metrics.narrative.verdict) || {};
+    const period = { 7: "last 7 days", 30: "last 30 days", 90: "last 3 months", 365: "last year" };
+    readySub.textContent = [
+      (meta.handle || meta.chesscom_handle) && `${meta.handle || meta.chesscom_handle} on ${sourceLabel(meta.source)}`,
+      period[meta.window_days], timeControls(meta),
+    ].filter(Boolean).join(" · ");
+    readyTitle.textContent = games
+      ? (typeof verdict.headline === "string" && verdict.headline) || `${games} games`
+      : "No games in this period";
+    readyLeak.textContent = games ? verdict.diagnosis || "" : "Choose a longer period or another time control below.";
+    const skipped = skippedText(metrics.games_skipped || {});
+    $("insights-skipped").textContent = skipped;
+    $("insights-skipped").classList.toggle("hidden", !skipped);
+    readyStats.innerHTML = games
+      ? [
+        [`${agg.wins}–${agg.draws}–${agg.losses}`, "Won, drawn, lost"],
+        [isNum(agg.accuracy.mean) ? `${num(agg.accuracy.mean, 1)}%` : "—", "Accuracy"],
+        [num(100 * agg.blunders / (agg.userMoves || 1), 1), "Blunders per 100 moves"],
+      ].map(([v, label]) => `<div class="rs"><b>${v}</b><span>${label}</span></div>`).join("")
+      : "";
+    [playBtn, openBtn, planBtn, deepBtn].forEach((b) => b.classList.toggle("hidden", !games));
+    playBtn.onclick = () => playReport();
+    openBtn.onclick = () => openStory("verdict");
+    planBtn.onclick = openPlan;
+    deepBtn.onclick = () => openDashboard();
+    showFirstAction(metrics, games);
     if (window.__insightsCinema) window.__insightsCinema.adopt(metrics, meta);
     if (window.__studyPlanAdopt) window.__studyPlanAdopt(metrics, meta);
-    if (planBtn) {
-      planBtn.classList.remove("hidden");
-      planBtn.onclick = openPlan;
-    }
-    if (deepBtn) {
-      deepBtn.classList.remove("hidden");
-      deepBtn.onclick = openDashboard;
-    }
-    if (readySub) {
-      readySub.textContent =
-        `${sourceLabel(meta && meta.source)} · last ${meta && meta.window_days ? meta.window_days : "?"} days · ` +
-        `${meta && meta.time_class ? meta.time_class : "—"} · ${games} games analyzed`;
-    }
-    // Say what the buttons above will do now, instead of leaving the initial
-    // "pick a source and handle" prompt sitting under a finished report.
-    if (!generating) {
-      setStatus(
-        "Generate runs the settings above. Refresh re-runs this report " +
-        `(${handle} · last ${(meta && meta.window_days) || "?"} days · ` +
-        `${(meta && meta.time_class) || "—"}), analyzing only new games.`,
-      );
-    }
+    if (window.__insightsAnswers) window.__insightsAnswers(metrics, meta);
+  }
 
-    const head = (metrics.pro && metrics.pro.headline) || {};
-    const elo = head.elo_left_on_board || {};
-    if (readyStats) {
-      readyStats.innerHTML =
-        `<div class="rs"><b>${agg.wins}–${agg.draws}–${agg.losses}</b><span>W–D–L</span></div>` +
-        `<div class="rs"><b>${isNum(agg.accuracy.mean) ? `${num(agg.accuracy.mean, 1)}%` : "—"}</b><span>Accuracy</span></div>` +
-        `<div class="rs"><b>${agg.rating.perf ?? "—"}</b><span>Performance</span></div>` +
-        `<div class="rs"><b style="color:var(--ins-green-hi)">${isNum(elo.points) ? `+${elo.points}` : "—"}</b><span>Elo on table</span></div>`;
+  /** The first drill of the first block in the plan: one thing to click. */
+  function showFirstAction(metrics, games) {
+    const block = games ? ((metrics.study_plan || {}).blocks || [])[0] : null;
+    const drill = block && (block.drills || []).find((d) => d.route || d.game_id);
+    firstBtn.closest(".insights-ready-cta").classList.toggle("hidden", !games);
+    if (!drill) {
+      $("insights-first-title").textContent = "Play a few more games";
+      $("insights-first-why").textContent = "There is not enough here yet to say what to work on.";
+      firstBtn.textContent = "Solve puzzles meanwhile";
+      firstBtn.onclick = () => goPractice("puzzles");
+      return;
     }
-
-    const diagnosis = metrics.narrative && metrics.narrative.verdict
-      && metrics.narrative.verdict.diagnosis;
-    const leaks = (metrics.pro && metrics.pro.leaks) || [];
-    if (readyLeak) {
-      if (diagnosis) {
-        readyLeak.innerHTML = `<strong>The pattern:</strong> ${escapeHtml(diagnosis)}`;
-      } else if (leaks.length) {
-        readyLeak.innerHTML = `<strong>Top leak:</strong> ${escapeHtml(leaks[0].title)} — ` +
-          `${escapeHtml(leaks[0].detail)}`;
-      } else {
-        readyLeak.innerHTML = "";
-      }
-    }
+    $("insights-first-title").textContent = block.title;
+    $("insights-first-why").textContent = block.why;
+    firstBtn.textContent = drill.minutes ? `Start · ${drill.minutes} min` : "Start";
+    firstBtn.onclick = () => (drill.route
+      ? window.__shellNavigate(drill.route) : goReview(drill.game_id, drill.ply));
   }
 
   // ── Runs list ───────────────────────────────────────────────────────────
 
-  // Failures are stored as whatever the worker raised. A raw Python repr is
-  // not a message to a player — keep it on hover, show a sentence.
+  // A raw Python error is not a message to a player: keep it on hover.
   function runErrorText(detail) {
     const raw = String(detail || "").trim();
-    if (!raw) return "This run failed before it finished.";
-    if (/^[A-Za-z_.]*(Error|Exception)\b/.test(raw) || raw.includes("Traceback")) {
-      return "This run failed before it finished — press Generate to try again.";
+    if (!raw || /^[A-Za-z_.]*(Error|Exception)\b/.test(raw) || raw.includes("Traceback")) {
+      return "This report stopped before it was finished.";
     }
     return raw.length > 160 ? `${raw.slice(0, 157)}…` : raw;
   }
 
+  const isRunning = (run) => ["pending", "running"].includes(run.status);
+
+  /** Load the list. Returns it, or null when it could not be loaded. */
   async function loadRuns() {
+    let runs;
     try {
-      const resp = await api("/api/insights?limit=10");
-      const data = await resp.json();
-      const runs = data.runs || [];
-      // A bare "4" in the panel corner reads as a badge for nothing.
-      if (runCountEl) {
-        runCountEl.textContent = runs.length === 1 ? "1 snapshot" : `${runs.length} snapshots`;
-        runCountEl.title = "The ten most recent runs are kept";
-      }
-      if (!runList) return;
-      if (!runs.length) {
-        runList.innerHTML = '<li class="insights-empty">No runs yet — generate your first snapshot.</li>';
+      runs = (await api("/api/insights?limit=10")).runs || [];
+    } catch (err) {
+      runList.innerHTML = `<li class="insights-empty">${escapeHtml(err.message)}</li>`;
+      return null;
+    }
+    runCountEl.textContent = runs.length >= 10 ? "The 10 newest are kept" : "";
+    runList.innerHTML = runs.length ? runs.map((r) => {
+      const failed = r.status === "error";
+      const state = failed ? "Stopped" : isRunning(r) ? `${Math.round((r.progress || 0) * 100)}%` : dateShort(r.created_at);
+      return (
+        `<li class="${failed ? "is-error" : ""}${activeRunId === r.run_id ? " is-active" : ""}">` +
+        `<button type="button" data-run-id="${escapeHtml(r.run_id)}"${isRunning(r) ? " disabled" : ""}>` +
+        `<span class="run-title">${escapeHtml(r.handle || "—")}<small>${escapeHtml(state)}</small></span>` +
+        `<span class="meta">${escapeHtml(sourceLabel(r.source))} · ${r.window_days} days · ` +
+        `${escapeHtml(timeControls(r))} · ${r.games_analyzed ?? 0} games</span>` +
+        (failed ? `<span class="run-error" title="${escapeHtml(r.detail || "")}">${escapeHtml(runErrorText(r.detail))} Open to try again.</span>` : "") +
+        `</button></li>`
+      );
+    }).join("") : '<li class="insights-empty">No reports yet.</li>';
+    runList.querySelectorAll("[data-run-id]").forEach((btn) => btn.addEventListener("click", () => {
+      const run = runs.find((r) => r.run_id === btn.dataset.runId);
+      if (run.status === "error") {
+        syncFormToRun(run);
+        setStatus("The settings of that report are back in the form. Press New report to try again.");
+        usernameEl.focus();
         return;
       }
-      const byId = new Map(runs.map((r) => [r.run_id, r]));
-      runList.innerHTML = runs.map((r) => {
-        const handle = r.handle || r.chesscom_handle || "—";
-        const failed = String(r.status || "").toLowerCase() === "error";
-        const fixable = r.metrics && isNum(r.metrics.fixable_loss)
-          ? ` · fixable ${Math.round(r.metrics.fixable_loss)}` : "";
-        const active = activeRunId === r.run_id ? " is-active" : "";
-        // A failed run used to be a dead row: no reason, and clicking it only
-        // said "no metrics yet". Show why it failed and offer the rerun.
-        const why = failed && r.detail
-          ? `<div class="run-error" title="${escapeHtml(String(r.detail))}">` +
-            `${escapeHtml(runErrorText(r.detail))}</div>` : "";
-        return (
-          `<li class="${(active + (failed ? " is-error" : "")).trim()}" ` +
-          `data-run-id="${escapeHtml(r.run_id || "")}" ` +
-          `title="${escapeHtml(failed ? "Load these settings into the form" : "Open this report")}">` +
-          `<div><div class="run-title">${escapeHtml(handle)}</div>` +
-          `<div class="meta">${escapeHtml(sourceLabel(r.source))} · ${escapeHtml(String(r.window_days ?? "—"))}d ` +
-          `${escapeHtml(r.time_class || "—")} · ${r.games_analyzed ?? 0} games${fixable}</div>${why}</div>` +
-          statusPill(r.status) + `</li>`
-        );
-      }).join("");
-
-      runList.querySelectorAll("li[data-run-id]").forEach((li) => {
-        li.addEventListener("click", () => {
-          const run = byId.get(li.dataset.runId);
-          if (run && String(run.status || "").toLowerCase() === "error") {
-            syncFormToRun(run);
-            setStatus(
-              `${runErrorText(run.detail)} Its settings are now in the form above — ` +
-              "press Generate to try again.",
-            );
-            if (usernameEl) usernameEl.focus();
-            return;
-          }
-          loadRun(li.dataset.runId);
-        });
-      });
-    } catch (err) {
-      if (runList) runList.innerHTML = `<li class="insights-empty">${escapeHtml(err.message)}</li>`;
-    }
+      loadRun(run.run_id).then((data) => { if (data) readyCard.scrollIntoView({ block: "center" }); });
+    }));
+    return runs;
   }
 
   async function loadRun(runId) {
     if (!runId) return null;
     try {
-      const resp = await api(`/api/insights/${runId}`);
-      const data = await resp.json();
+      const data = await api(`/api/insights/${runId}`);
       if (!data.metrics) {
-        setStatus(`Run is ${data.status || "pending"} — no metrics yet.`);
+        setStatus("That report is not finished yet.");
         return data;
       }
-      activeRunId = runId;
-      runList.querySelectorAll("li").forEach((el) =>
-        el.classList.toggle("is-active", el.dataset.runId === runId));
-      adoptMetrics(data.metrics, data);
-      setDashHeader(data);
-      setStatus(`Loaded ${data.games_analyzed || 0} games.`);
+      adoptRun(runId, data);
       return data;
     } catch (err) {
       setStatus(err.message);
@@ -1996,169 +1986,187 @@
     }
   }
 
+  function adoptRun(runId, data) {
+    activeRunId = runId;
+    runList.querySelectorAll("[data-run-id]").forEach((el) =>
+      el.closest("li").classList.toggle("is-active", el.dataset.runId === runId));
+    adoptMetrics(data.metrics, data);
+    setDashHeader(data);
+    renderHistory();
+  }
+
+  // ── From report to report ───────────────────────────────────────────────
+
+  async function loadHistory() {
+    try { reports = (await api("/api/insights/history")).reports || []; } catch { reports = []; }
+    renderHistory();
+  }
+
+  /** Only reports about the same account and time control can be compared. */
+  function renderHistory() {
+    const m = currentRunMeta;
+    const rows = reports.filter((r) => r.handle === (m.handle || m.chesscom_handle)
+      && r.source === m.source && r.time_class === m.time_class && r.rated_only === m.rated_only);
+    $("insights-history").classList.toggle("hidden", rows.length < 2);
+    if (rows.length < 2) return;
+    const key = historyMetric.value;
+    const value = (r) => (isNum(r[key]) ? Number((key === "score_pct" ? r[key] * 100 : r[key]).toFixed(1)) : null);
+    const suffix = key === "score_pct" || key === "accuracy" ? "%" : "";
+    renderChart("chart-history", {
+      type: "line",
+      data: {
+        labels: rows.map((r) => dateShort(r.created_at)),
+        datasets: [{
+          data: rows.map(value), borderColor: C.green, backgroundColor: "transparent",
+          tension: 0.2, pointRadius: 5, spanGaps: true,
+        }],
+      },
+      options: baseOptions({
+        ySuffix: suffix,
+        tooltip: {
+          label: (ctx) => `${historyMetric.selectedOptions[0].textContent}: ${ctx.parsed.y}${suffix}`,
+          afterLabel: (ctx) => `${rows[ctx.dataIndex].games} games, last ${rows[ctx.dataIndex].window_days} days`,
+        },
+      }),
+    });
+  }
+  historyMetric.addEventListener("change", renderHistory);
+
   function setDashHeader(meta) {
     if (dashHandle) dashHandle.textContent = (meta && (meta.handle || meta.chesscom_handle)) || "Insights";
     if (dashChips) {
       dashChips.innerHTML = [
         sourceLabel(meta && meta.source),
         `${(meta && meta.window_days) || "?"} days`,
-        (meta && meta.time_class) || "—",
-        // Same count the KPI row and the story use — see updateLauncher.
+        timeControls(meta || {}),
         `${facts().length || (meta && meta.games_analyzed) || 0} games`,
       ].map((c) => `<span>${escapeHtml(c)}</span>`).join("");
     }
   }
 
-  async function loadLatest() {
-    try {
-      const resp = await api("/api/insights?limit=1");
-      const data = await resp.json();
-      const run = (data.runs || [])[0];
-      if (!run || !run.metrics) {
-        if (readyCard) readyCard.classList.add("hidden");
-        return;
-      }
-      const metrics = typeof run.metrics === "string" ? JSON.parse(run.metrics) : run.metrics;
-      activeRunId = run.run_id || activeRunId;
-      adoptMetrics(metrics, run);
-      setDashHeader(run);
-    } catch {
-      if (readyCard) readyCard.classList.add("hidden");
-    }
+  /**
+   * What to show on arrival: the newest finished report, and if another one is
+   * still being made, its progress next to it. Making a report never hides the
+   * last one.
+   */
+  async function arrive(wanted) {
+    const [runs] = await Promise.all([loadRuns(), loadHistory(), prefillForm()]);
+    if (!runs) return null;
+    const making = runs.find(isRunning);
+    if (making && !generating) follow(making);
+    const newest = runs.find((r) => r.has_report && r.status === "complete");
+    if (wanted) return loadRun(wanted);
+    if (currentMetrics && activeRunId && runs.some((r) => r.run_id === activeRunId)) return null;
+    if (newest) return loadRun(newest.run_id);
+    if (!making) setStatus("Enter your username and press New report. A month of blitz takes a few minutes.");
+    return null;
   }
 
-  // ── Generating ──────────────────────────────────────────────────────────
+  /** The accounts saved in the profile, so nobody types their name twice. */
+  async function prefillForm() {
+    if (usernameEl.value) return;
+    const saved = window.ChessMax.profile || await api("/api/profile").catch(() => ({}));
+    const names = { chesscom: saved.chesscom_username, lichess: saved.lichess_username };
+    const fill = () => { usernameEl.value = names[sourceEl.value] || ""; };
+    if (!names.chesscom && names.lichess) sourceEl.value = "lichess";
+    if (!usernameEl.value) fill();
+    sourceEl.onchange = () => {
+      if (!usernameEl.value || Object.values(names).includes(usernameEl.value)) fill();
+    };
+  }
 
-  async function generate() {
-    if (generating) return;
-    const username = (usernameEl && usernameEl.value.trim()) || "";
-    if (!username) {
+  // ── Making a report ─────────────────────────────────────────────────────
+
+  function generate() {
+    const handle = usernameEl.value.trim();
+    if (!handle) {
       setStatus("Enter a username first.");
-      if (usernameEl) usernameEl.focus();
+      usernameEl.focus();
       return;
     }
+    make(() => api("/api/insights", {
+      method: "POST",
+      body: {
+        handle, source: sourceEl.value,
+        window_days: Number(windowEl.value), time_class: timeClassEl.value,
+        rated_only: ratedEl.value === "1",
+      },
+    }), { handle, source: sourceEl.value });
+  }
+
+  /** The open report again, with the games played since. Ignores the form. */
+  function refreshRun() {
+    make(() => api(`/api/insights/${activeRunId}/refresh`, { method: "POST" }), currentRunMeta);
+  }
+
+  async function make(start, who) {
+    if (generating) return;
     setBusy(true);
-    if (capNote) capNote.classList.add("hidden");
+    capNote.classList.add("hidden");
     setStatus("Starting…");
     if (window.__insightsForge) {
-      window.__insightsForge.open(
-        { handle: username, source: (sourceEl && sourceEl.value) || "chesscom" },
-        // "Run in background" only dismisses the overlay — the poll below keeps
-        // going, so the report still lands on the launcher when it finishes.
-        { onBackground: () => setStatus("Still analyzing — this page will update when it lands.") },
-      );
+      // Closing the screen only hides it: the report is still being made.
+      window.__insightsForge.open(who, { onBackground: () => {} });
     }
     try {
-      const runId = await startRun(
-        username,
-        Number((windowEl && windowEl.value) || 30),
-        (timeClassEl && timeClassEl.value) || "blitz",
-        (sourceEl && sourceEl.value) || "chesscom",
-      );
-      if (runId) {
-        await pollRun(runId);
-        await loadRuns();
-      }
+      const { run_id: runId } = await start();
+      await pollRun(runId);
     } catch (err) {
       setStatus(err.message);
       if (window.__insightsForge) window.__insightsForge.fail(err.message);
     } finally {
       setBusy(false);
+      loadRuns();
     }
   }
 
-  // Refresh used to be Generate with a different status string — two buttons,
-  // one behaviour. It now re-runs the *loaded report's* settings through the
-  // endpoint built for exactly that, so editing the form no longer changes
-  // what "refresh this report" means.
-  async function refreshRun() {
-    if (generating) return;
-    if (!activeRunId) {
-      setStatus("Open a report first — Refresh re-runs the one you are looking at.");
-      return;
-    }
+  /** Pick up a report that was already being made when the page opened. */
+  async function follow(run) {
     setBusy(true);
-    if (capNote) capNote.classList.add("hidden");
-    setStatus("Refreshing this report — only new games are analyzed…");
-    if (window.__insightsForge) {
-      window.__insightsForge.open(
-        {
-          handle: (currentRunMeta && (currentRunMeta.handle || currentRunMeta.chesscom_handle)) || "",
-          source: (currentRunMeta && currentRunMeta.source) || "chesscom",
-        },
-        { onBackground: () => setStatus("Still refreshing — this page will update when it lands.") },
-      );
-    }
     try {
-      const resp = await api(`/api/insights/${activeRunId}/refresh`, { method: "POST" });
-      const data = await resp.json();
-      if (data.run_id) {
-        await pollRun(data.run_id);
-        await loadRuns();
-      }
+      await pollRun(run.run_id);
     } catch (err) {
       setStatus(err.message);
-      if (window.__insightsForge) window.__insightsForge.fail(err.message);
     } finally {
       setBusy(false);
+      loadRuns();
     }
-  }
-
-  async function startRun(username, windowDays, timeClass, source) {
-    const resp = await api("/api/insights", {
-      method: "POST",
-      body: JSON.stringify({
-        handle: username,
-        chesscom_handle: username,
-        source,
-        window_days: windowDays,
-        time_class: timeClass,
-      }),
-    });
-    const data = await resp.json();
-    return data.run_id;
   }
 
   async function pollRun(runId) {
-    setStatus("Analyzing games…");
-    activeRunId = runId;
-    for (let i = 0; i < 7200; i++) {
-      const resp = await api(`/api/insights/${runId}`);
-      const data = await resp.json();
-      if (data.games_capped && capNote) capNote.classList.remove("hidden");
-      const progress = Math.round((data.progress || 0) * 100);
-      setProgress(Math.max(8, progress));
-      setStatus(`${data.status || "running"} — ${data.games_analyzed || 0} games (${progress}%)`);
-      if (window.__insightsForge) window.__insightsForge.update(data);
-
-      if (data.status === "complete" || data.status === "done") {
-        setProgress(100);
-        if (data.metrics) {
-          adoptMetrics(data.metrics, data);
-          setDashHeader(data);
-        }
-        setStatus(`Done — ${data.games_analyzed || 0} games analyzed. Open the report below.`);
-        setBusy(false);
-        scheduleRecompute(runId);
-        // The forge does not just vanish — it holds a completion beat and then
-        // rolls the film, which is the whole point of generating a report.
-        if (window.__insightsForge && window.__insightsForge.isOpen()) {
-          window.__insightsForge.update(
-            Object.assign({}, data, { status: "complete", stage: "complete" }),
-          );
-          window.__insightsForge.ready(
-            `${data.games_analyzed || 0} games analyzed`,
-            () => playReport(),
-          );
-        }
-        return;
+    let misses = 0;
+    for (;;) {
+      let data = null;
+      try {
+        data = await api(`/api/insights/${runId}`);
+        misses = 0;
+      } catch (err) {
+        // One dropped request should not end the wait.
+        misses += 1;
+        if (misses >= 5 || (err.status && err.status < 500)) throw err;
       }
-      if (data.status === "error") {
-        throw new Error(runErrorText(data.detail) || data.message || "Insights run failed");
+      if (data) {
+        if (data.status === "error") throw new Error(runErrorText(data.detail));
+        capNote.classList.toggle("hidden", !data.games_capped);
+        const progress = Math.round((data.progress || 0) * 100);
+        setProgress(progress);
+        if (window.__insightsForge) window.__insightsForge.update(data);
+        if (data.status === "complete" && data.metrics) {
+          adoptRun(runId, data);
+          loadHistory();
+          setStatus(`Your report on ${facts().length} games is ready.`);
+          scheduleRecompute(runId);
+          if (window.__insightsForge && window.__insightsForge.isOpen()) {
+            window.__insightsForge.ready(`${data.games_analyzed || 0} games analyzed`, () => playReport());
+          }
+          return;
+        }
+        setStatus(data.games_total
+          ? `Making your report: ${data.games_analyzed || 0} of ${data.games_total} games (${progress}%). You can leave this page.`
+          : "Making your report: fetching your games. You can leave this page.");
       }
-      await new Promise((r) => setTimeout(r, 1000));
+      await new Promise((r) => setTimeout(r, 1500));
     }
-    setBusy(false);
   }
 
   /** Full-tier upgrades land after the run completes; fold them in when they do. */
@@ -2169,9 +2177,8 @@
     if (!queued) return;
     setTimeout(async () => {
       try {
-        const resp = await api(`/api/insights/${runId}/recompute`, { method: "POST" });
-        const data = await resp.json();
-        if (data.metrics) adoptMetrics(data.metrics, currentRunMeta);
+        const data = await api(`/api/insights/${runId}/recompute`, { method: "POST" });
+        if (data.metrics && activeRunId === runId) adoptMetrics(data.metrics, currentRunMeta);
       } catch {
         /* best effort */
       }
@@ -2192,19 +2199,14 @@
   // keeps the body scroll lock from leaking into the other tabs.
   window.__insightsSetActive = (active, path) => {
     if (active) {
-      loadRuns();
       const here = path || window.location.pathname;
-      // The film claims the path first; the story only sees what is left.
-      // A hard load on either deep link arrives before any run is in memory,
-      // so fetch the one the URL names and re-route once it lands.
       const wanted = String(here).match(/^\/insights\/([^/]+)\//);
       if (wanted && (!currentMetrics || activeRunId !== wanted[1])) {
-        loadRun(wanted[1]).then((data) => {
-          if (!data || !data.metrics) return;
-          routeDeepLink(here);
-        });
+        arrive(wanted[1]).then((data) => { if (data && data.metrics) routeDeepLink(here); });
         return;
       }
+      if (!currentMetrics) arrive();
+      else if (!generating) loadRuns();
       routeDeepLink(here);
     } else {
       closeDashboard();
@@ -2239,6 +2241,4 @@
   window.__insightsGoPractice = goPractice;
   window.__insightsGoReview = goReview;
 
-  loadRuns();
-  loadLatest();
 })();

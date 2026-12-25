@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 import chess
 
+from core.evaluation import delta_w, win_prob_cp
 from server.engine import MATE_SCORE_CP, analyze
 
 DEFAULT_CHECK_DEPTH = 14
@@ -33,6 +34,16 @@ class EvalCheck:
     game_over: bool                # the move ended the game
     mate_delivered: bool           # the mover checkmated the opponent
     drawn: bool                    # the move produced a drawn terminal position
+
+    @property
+    def win_loss(self) -> float:
+        """Win-probability points the move gave up, 0-100.
+
+        A pawn matters at 0.00 and barely matters at +8, so this, not the
+        centipawn drop, is what the training modes judge by.
+        """
+
+        return delta_w(win_prob_cp(self.best_eval_cp), win_prob_cp(self.played_eval_cp))
 
 
 def position_eval_cp(
@@ -99,10 +110,14 @@ def check_eval_drop(
             drawn=outcome.winner is None,
         )
 
-    after = analyzer(board.fen(), depth=depth, multipv=1).get("top_moves", [])
-    if not after:
-        raise RuntimeError("Engine returned no analysis for resulting position")
-    played_eval = -float(after[0]["eval"])
+    if move_uci == best_move_uci:
+        # Same line, same number: a second search would only add noise.
+        played_eval = best_eval
+    else:
+        after = analyzer(board.fen(), depth=depth, multipv=1).get("top_moves", [])
+        if not after:
+            raise RuntimeError("Engine returned no analysis for resulting position")
+        played_eval = -float(after[0]["eval"])
     drop = best_eval - played_eval
     return EvalCheck(
         ok=drop <= threshold_cp,

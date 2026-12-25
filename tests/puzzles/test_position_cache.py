@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 import chess
-import pytest
 
 from server import db
 from server.position_cache import CachingEngine, get_features, put_features
@@ -51,3 +50,13 @@ def test_caching_engine_hit_miss(tmp_path) -> None:
     assert cached.misses == 1
     assert len(inner.calls) == calls  # no second engine call
     assert second[0]["pv"][0].uci() == first[0]["pv"][0].uci()
+
+
+def test_another_engine_version_does_not_reuse_the_answers(tmp_path) -> None:
+    conn = db.connect(tmp_path / "c.db")
+    old, new = FakeEngine(producer=_producer), FakeEngine(producer=_producer)
+    old.version, new.version = "Stockfish 16", "Stockfish 17"
+    CachingEngine(old, conn).analyse(chess.Board(), depth=10, multipv=2)
+    upgraded = CachingEngine(new, conn)
+    upgraded.analyse(chess.Board(), depth=10, multipv=2)
+    assert (upgraded.hits, upgraded.misses) == (0, 1)

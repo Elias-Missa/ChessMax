@@ -34,21 +34,27 @@ Three things are load-bearing here:
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
-from typing import Any, Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import chess
+import chess.pgn
 
 from core.opening_book import (
-    Candidate,
     OpeningBookConstants,
     build_candidates,
     rank_candidates,
 )
-from core.opening_signals import MoveSignals, row_games, signals_for_position
-from core.repertoire import BLACK, WHITE, canonical_fen, position_key
-from pipeline.lichess_explorer import rating_band
-from server import opening_cache
+from core.opening_signals import row_games, signals_for_position
+from core.openings import named_position
+from core.repertoire import BLACK, WHITE, position_key
+from pipeline.lichess_explorer import LICHESS, MASTERS
+from server import opening_cache, position_cache
+from server.opening_settings import load_settings
+
+logger = logging.getLogger(__name__)
 
 COLORS: tuple[str, ...] = (WHITE, BLACK)
 MINE = "mine"
@@ -66,16 +72,74 @@ MaiaFn = Callable[..., Sequence[str] | None]
 # --------------------------------------------------------------------------- #
 
 
-def user_rating(connection: sqlite3.Connection, user_id: int) -> int | None:
+#: Marks what this panel stored in ``position_cache``. An evaluation of an
+#: opening position does not change enough between Stockfish versions to ask again.
+_CACHE_TAG = "openings"
+#: Depth for one move that was not among the engine's own first choices.
+SINGLE_MOVE_DEPTH = 14
+#: Depth for a first look, about half a second where the full depth takes four.
+QUICK_DEPTH = 12
+
+
+def engine_lines(
+    connection: sqlite3.Connection,
+    fen: str,
+    analyze_fn: AnalyzeFn | None,
+    *,
+    depth: int,
+    multipv: int,
+) -> tuple[list[dict[str, Any]] | None, str]:
+    """The engine's first choices, remembered, and where they came from."""
+
+    board = chess.Board(fen)
+    if analyze_fn is None or board.is_game_over():
+        return None, "off"
+    known = position_cache.get_features(
+        connection, board, depth=depth, multipv=multipv, engine_version=_CACHE_TAG
+    )
+    if known is not None:
+        return known["top_moves"], "engine"
     try:
-        row = connection.execute(
-            "SELECT rating FROM users WHERE id = ?", (user_id,)
-        ).fetchone()
-    except sqlite3.Error:
-        return None
-    if row is None or row["rating"] is None:
-        return None
-    return int(row["rating"])
+        found = [
+            {"move": str(m["move"]), "eval": m.get("eval"), "pv": list(m.get("pv") or [])[:8]}
+            for m in analyze_fn(fen, depth=depth, multipv=multipv).get("top_moves") or []
+        ]
+    except Exception:  # noqa: BLE001 - a missing binary must not take the panel down
+        logger.warning("no engine for an opening position", exc_info=True)
+        return None, "unavailable"
+    if not found:
+        return None, "empty"
+    position_cache.put_features(
+        connection, board, depth=depth, multipv=multipv, features={"top_moves": found},
+        engine_version=_CACHE_TAG,
+    )
+    return found, "engine"
+
+
+def evals_for(
+    connection: sqlite3.Connection, fen: str, ucis: Sequence[str], analyze_fn: AnalyzeFn | None
+) -> dict[str, int]:
+    """Centipawns for the mover after each move, for moves the engine did not list."""
+
+    out: dict[str, int] = {}
+    for uci in ucis:
+        board = chess.Board(fen)
+        move = chess.Move.from_uci(uci)
+        if move not in board.legal_moves:
+            continue
+        board.push(move)
+        lines, _ = engine_lines(
+            connection, board.fen(), analyze_fn, depth=SINGLE_MOVE_DEPTH, multipv=1
+        )
+        if lines and lines[0]["eval"] is not None:
+            out[uci] = -int(lines[0]["eval"])
+    return out
+
+
+def band_of(connection: sqlite3.Connection, user_id: int) -> tuple[int, int]:
+    """The Lichess rating groups whose games count as the player's level."""
+
+    return load_settings(connection, user_id).band
 
 
 def gather_evidence(
@@ -87,6 +151,7 @@ def gather_evidence(
     maia_fn: MaiaFn | None = None,
     constants: OpeningBookConstants | None = None,
     allow_network: bool = True,
+    quick: bool = False,
 ) -> dict[str, Any]:
     """Everything known about one position, with each source failing alone.
 
@@ -99,25 +164,19 @@ def gather_evidence(
     constants = constants or OpeningBookConstants.load()
     board = chess.Board(fen)
 
-    explorer = opening_cache.lookup_both(
+    explorer = opening_cache.begin(  # answers while the engine thinks
         connection,
         fen,
-        ratings=list(rating_band(user_rating(connection, user_id))),
+        ratings=list(band_of(connection, user_id)),
         allow_network=allow_network,
     )
 
-    engine_top: list[dict[str, Any]] | None = None
-    engine_source = "off"
-    if analyze_fn is not None and not board.is_game_over():
-        try:
-            result = analyze_fn(
-                fen, depth=constants.default_depth, multipv=constants.default_multipv
-            )
-            raw = list(result.get("top_moves") or [])
-            engine_top = raw or None
-            engine_source = "engine" if raw else "empty"
-        except Exception:  # noqa: BLE001 — a missing binary must not 500 the panel
-            engine_top, engine_source = None, "unavailable"
+    asked = {"depth": constants.default_depth, "multipv": constants.default_multipv}
+    if quick and position_cache.get_features(
+        connection, board, engine_version=_CACHE_TAG, **asked
+    ) is None:
+        asked["depth"] = QUICK_DEPTH
+    engine_top, engine_source = engine_lines(connection, fen, analyze_fn, **asked)
 
     maia_top: list[str] | None = None
     maia_source = "off"
@@ -129,13 +188,17 @@ def gather_evidence(
         except Exception:  # noqa: BLE001 — same contract as the engine above
             maia_top, maia_source = None, "unavailable"
 
+    answers = explorer()
+    masters, masters_source = answers[MASTERS]
+    peers, peers_source = answers[LICHESS]
     return {
-        "masters": explorer["masters"],
-        "peers": explorer["peers"],
+        "masters": masters,
+        "peers": peers,
         "engine_top": engine_top,
         "maia_top": maia_top,
         "sources": {
-            **explorer["sources"],
+            "masters": masters_source,
+            "peers": peers_source,
             "engine": engine_source,
             "maia": maia_source,
             "maia_rating": constants.maia_rating,
@@ -153,6 +216,7 @@ def candidates_for(
     maia_fn: MaiaFn | None = None,
     constants: OpeningBookConstants | None = None,
     allow_network: bool = True,
+    quick: bool = False,
 ) -> dict[str, Any]:
     """Ranked candidates for one position, each with its three dots."""
 
@@ -166,6 +230,7 @@ def candidates_for(
         maia_fn=maia_fn,
         constants=constants,
         allow_network=allow_network,
+        quick=quick,
     )
 
     peers = evidence["peers"] or {}
@@ -209,6 +274,13 @@ def candidates_for(
         constants=constants,
     )
 
+    for candidate in ranked:
+        after = chess.Board(fen)
+        after.push_uci(candidate.uci)
+        named = named_position(after.epd())
+        if named:
+            candidate.opening_name, candidate.opening_eco = named.name, named.eco
+    here = named_position(position_key(fen))
     return {
         "fen": fen,
         "fen_key": position_key(fen),
@@ -218,8 +290,12 @@ def candidates_for(
         "legal_moves": sorted(legal),
         "candidates": [c.as_dict() for c in ranked],
         "chosen": chosen,
-        "opening_name": (peers.get("opening_name") or masters.get("opening_name")),
-        "opening_eco": (peers.get("opening_eco") or masters.get("opening_eco")),
+        "opening_name": here.name if here else (
+            peers.get("opening_name") or masters.get("opening_name")
+        ),
+        "opening_eco": here.eco if here else (
+            peers.get("opening_eco") or masters.get("opening_eco")
+        ),
         "sources": evidence["sources"],
         "totals": {
             "masters": sum(row_games(r) for r in (masters.get("moves") or [])),
@@ -240,56 +316,6 @@ def find_node(
         "SELECT * FROM opening_nodes WHERE user_id = ? AND color = ? AND fen_key = ?",
         (user_id, color, position_key(fen)),
     ).fetchone()
-
-
-def ensure_node(
-    connection: sqlite3.Connection,
-    user_id: int,
-    *,
-    color: str,
-    fen: str,
-    path_uci: Sequence[str] = (),
-    opening_name: str | None = None,
-    opening_eco: str | None = None,
-) -> sqlite3.Row:
-    """Find or create the node for this position. Idempotent by ``fen_key``.
-
-    A second arrival by a different move order updates nothing but the opening
-    name (when we learn one) — in particular it does **not** overwrite
-    ``path_uci``, so the first route found stays the one the UI explains.
-    """
-
-    existing = find_node(connection, user_id, color=color, fen=fen)
-    if existing is not None:
-        if opening_name and not existing["opening_name"]:
-            connection.execute(
-                "UPDATE opening_nodes SET opening_name = ?, opening_eco = ? WHERE id = ?",
-                (opening_name, opening_eco, existing["id"]),
-            )
-            connection.commit()
-            return find_node(connection, user_id, color=color, fen=fen)  # type: ignore[return-value]
-        return existing
-
-    board = chess.Board(fen)
-    connection.execute(
-        """
-        INSERT INTO opening_nodes
-            (user_id, color, fen_key, fen, ply, path_uci, opening_name, opening_eco)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            user_id,
-            color,
-            position_key(fen),
-            canonical_fen(fen),
-            board.ply(),
-            " ".join(path_uci),
-            opening_name,
-            opening_eco,
-        ),
-    )
-    connection.commit()
-    return find_node(connection, user_id, color=color, fen=fen)  # type: ignore[return-value]
 
 
 def load_edges(
@@ -344,78 +370,211 @@ def add_edge(
     ``dev_labels`` storing the score it was shown.
     """
 
-    board = chess.Board(fen)
-    move = chess.Move.from_uci(uci)
-    if move not in board.legal_moves:
-        raise ValueError(f"{uci} is not legal in that position")
-
-    san = board.san(move)
-    role = MINE if (board.turn == chess.WHITE) == (color == WHITE) else THEIRS
-
-    node = ensure_node(
-        connection,
-        user_id,
-        color=color,
-        fen=fen,
-        path_uci=path_uci,
-        opening_name=opening_name,
-        opening_eco=opening_eco,
+    move = NewMove(
+        fen=fen, uci=uci, path=tuple(path_uci), note=note, signals=signals,
+        opening_name=opening_name, opening_eco=opening_eco,
     )
-    connection.execute(
-        """
-        INSERT INTO opening_edges (user_id, node_id, uci, san, role, note, signals)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(node_id, uci) DO UPDATE SET
-            note = COALESCE(excluded.note, opening_edges.note),
-            signals = COALESCE(excluded.signals, opening_edges.signals)
-        """,
-        (
-            user_id,
-            int(node["id"]),
-            uci,
-            san,
-            role,
-            note,
-            json.dumps(dict(signals)) if signals else None,
-        ),
-    )
+    return add_moves(connection, user_id, color=color, moves=[move])[0]
 
-    board.push(move)
-    child = ensure_node(
-        connection,
-        user_id,
-        color=color,
-        fen=board.fen(),
-        path_uci=[*path_uci, uci],
-    )
-    connection.commit()
-    return {
-        "node_id": int(node["id"]),
-        "child_id": int(child["id"]),
-        "uci": uci,
-        "san": san,
-        "role": role,
-        "fen_after": board.fen(),
+
+@dataclass(frozen=True)
+class NewMove:
+    """One move to put in a repertoire, and where it is played."""
+
+    fen: str
+    uci: str
+    path: tuple[str, ...] = ()
+    note: str | None = None
+    signals: Mapping[str, Any] | None = None
+    opening_name: str | None = None
+    opening_eco: str | None = None
+
+
+def add_moves(
+    connection: sqlite3.Connection, user_id: int, *, color: str, moves: Iterable[NewMove]
+) -> list[dict[str, Any]]:
+    """Save moves in one transaction. Raises ``ValueError`` for an illegal one.
+
+    Each answer says whether the move is ``new``, so that an import can be
+    undone without touching what was there before.
+    """
+
+    nodes = {
+        str(row["fen_key"]): int(row["id"])
+        for row in connection.execute(
+            "SELECT id, fen_key FROM opening_nodes WHERE user_id = ? AND color = ?",
+            (user_id, color),
+        )
     }
+
+    def node_id(board: chess.Board, path: Sequence[str], name: str | None, eco: str | None) -> int:
+        key = board.epd()
+        if key not in nodes:
+            known = named_position(key)
+            nodes[key] = int(connection.execute(
+                """
+                INSERT INTO opening_nodes
+                    (user_id, color, fen_key, fen, ply, path_uci, opening_name, opening_eco)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                """,
+                (
+                    user_id, color, key, board.fen(), board.ply(), " ".join(path),
+                    known.name if known else name, known.eco if known else eco,
+                ),
+            ).fetchone()[0])
+        elif name:
+            connection.execute(
+                "UPDATE opening_nodes SET opening_name = ?, opening_eco = ? "
+                "WHERE id = ? AND opening_name IS NULL",
+                (name, eco, nodes[key]),
+            )
+        return nodes[key]
+
+    saved = []
+    with connection:
+        for wanted in moves:
+            board = chess.Board(wanted.fen)
+            move = chess.Move.from_uci(wanted.uci)
+            if move not in board.legal_moves:
+                raise ValueError(f"{wanted.uci} is not legal in that position")
+            san = board.san(move)
+            role = MINE if (board.turn == chess.WHITE) == (color == WHITE) else THEIRS
+            parent = node_id(board, wanted.path, wanted.opening_name, wanted.opening_eco)
+            board.push(move)
+            child = node_id(board, [*wanted.path, wanted.uci], None, None)
+            before = connection.execute(
+                "SELECT id FROM opening_edges WHERE node_id = ? AND uci = ?", (parent, wanted.uci)
+            ).fetchone()
+            edge = connection.execute(
+                """
+                INSERT INTO opening_edges
+                    (user_id, node_id, uci, san, role, note, signals, child_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(node_id, uci) DO UPDATE SET
+                    note = COALESCE(excluded.note, opening_edges.note),
+                    signals = COALESCE(excluded.signals, opening_edges.signals)
+                RETURNING id
+                """,
+                (
+                    user_id, parent, wanted.uci, san, role, wanted.note,
+                    json.dumps(dict(wanted.signals)) if wanted.signals else None, board.epd(),
+                ),
+            ).fetchone()
+            saved.append({
+                "edge_id": int(edge[0]), "new": before is None,
+                "node_id": parent, "child_id": child,
+                "uci": wanted.uci, "san": san, "role": role, "fen_after": board.fen(),
+            })
+    return saved
+
+
+def moves_of_line(base: str, line: Sequence[str]) -> list[NewMove]:
+    """A line of moves from ``base``, each with the position it is played in."""
+
+    board = chess.Board(base)
+    from_start = board.fen() == START_FEN
+    out = []
+    for index, uci in enumerate(line):
+        out.append(NewMove(board.fen(), uci, tuple(line[:index]) if from_start else ()))
+        try:
+            board.push_uci(uci)
+        except ValueError as exc:
+            raise ValueError(f"{uci} is not legal in that position") from exc
+    return out
+
+
+def set_note(
+    connection: sqlite3.Connection, user_id: int, *, color: str, fen: str, uci: str, note: str
+) -> bool:
+    node = find_node(connection, user_id, color=color, fen=fen)
+    if node is None:
+        return False
+    with connection:
+        return connection.execute(
+            "UPDATE opening_edges SET note = ? WHERE node_id = ? AND uci = ?",
+            (note.strip() or None, int(node["id"]), uci),
+        ).rowcount > 0
 
 
 def remove_edge(
     connection: sqlite3.Connection, user_id: int, *, color: str, fen: str, uci: str
-) -> bool:
-    """Unchoose a move. Leaves orphaned child nodes alone deliberately —
-    a node with no edges is a position you might come back to, and deleting the
-    subtree would silently discard choices made further down a line you are only
-    temporarily removing a move from."""
+) -> list[dict[str, Any]]:
+    """Take a move out, with whatever only that move led to.
 
-    node = find_node(connection, user_id, color=color, fen=fen)
-    if node is None:
-        return False
-    cursor = connection.execute(
-        "DELETE FROM opening_edges WHERE user_id = ? AND node_id = ? AND uci = ?",
-        (user_id, int(node["id"]), uci),
-    )
-    connection.commit()
-    return cursor.rowcount > 0
+    A position another line still reaches keeps its moves. Returns everything
+    taken out, in a form :func:`restore` puts back, and an empty list when the
+    move was not there.
+    """
+
+    links = _links(connection, user_id, color)
+    key = position_key(fen)
+    target = [e for e in links if e["fen_key"] == key and e["uci"] == uci]
+    if not target:
+        return []
+    led_to = {e["child_key"] for e in links}
+    roots = {e["fen_key"] for e in links} - led_to
+    rest = [e for e in links if e is not target[0]]
+    by_node: dict[str, list[sqlite3.Row]] = {}
+    for edge in rest:
+        by_node.setdefault(edge["fen_key"], []).append(edge)
+    reached: set[str] = set()
+    todo = list(roots)
+    while todo:
+        here = todo.pop()
+        if here not in reached:
+            reached.add(here)
+            todo.extend(e["child_key"] for e in by_node.get(here, []))
+    return _delete(connection, target + [e for e in rest if e["fen_key"] not in reached])
+
+
+def remove_edges(
+    connection: sqlite3.Connection, user_id: int, edge_ids: Sequence[int]
+) -> int:
+    """Undo an import or a fill: take out exactly these moves."""
+
+    with connection:
+        return sum(
+            connection.execute(
+                "DELETE FROM opening_edges WHERE user_id = ? AND id = ?", (user_id, int(i))
+            ).rowcount
+            for i in edge_ids
+        )
+
+
+def clear(connection: sqlite3.Connection, user_id: int, *, color: str) -> list[dict[str, Any]]:
+    """Empty one repertoire."""
+
+    return _delete(connection, _links(connection, user_id, color))
+
+
+def restore(
+    connection: sqlite3.Connection, user_id: int, *, color: str, moves: Sequence[Mapping[str, Any]]
+) -> int:
+    """Put back what :func:`remove_edge` or :func:`clear` took out."""
+
+    return len(add_moves(connection, user_id, color=color, moves=[
+        NewMove(str(m["fen"]), str(m["uci"]), tuple(str(m.get("path") or "").split()), m.get("note"))
+        for m in moves
+    ]))
+
+
+def _links(connection: sqlite3.Connection, user_id: int, color: str) -> list[sqlite3.Row]:
+    return connection.execute(
+        """
+        SELECT e.id, e.uci, e.note, e.child_key, n.fen_key, n.fen, n.path_uci
+        FROM opening_edges e JOIN opening_nodes n ON n.id = e.node_id
+        WHERE e.user_id = ? AND n.color = ? ORDER BY n.ply, e.id
+        """,
+        (user_id, color),
+    ).fetchall()
+
+
+def _delete(connection: sqlite3.Connection, edges: Sequence[sqlite3.Row]) -> list[dict[str, Any]]:
+    with connection:
+        connection.executemany("DELETE FROM opening_edges WHERE id = ?", [(e["id"],) for e in edges])
+    return [
+        {"fen": e["fen"], "uci": e["uci"], "path": e["path_uci"], "note": e["note"]} for e in edges
+    ]
 
 
 def load_tree(
@@ -550,6 +709,43 @@ def build_lines(
     return lines
 
 
+def book_pgn(tree: Mapping[str, Any]) -> str:
+    """The book as PGN: one game per starting position, choices as variations.
+
+    What :mod:`server.opening_import` reads back, and what every study tool
+    accepts. A position reached a second time is not written out again.
+    """
+
+    by_key: dict[str, list[Mapping[str, Any]]] = {}
+    for edge in tree["edges"]:
+        by_key.setdefault(position_key(edge["fen"]), []).append(edge)
+
+    def add(node: chess.pgn.GameNode, seen: set[str]) -> None:
+        key = position_key(node.board().fen())
+        if key in seen:
+            if key in by_key:
+                node.comment = " ".join(filter(None, (node.comment, "Transposes to a line above.")))
+            return
+        seen.add(key)
+        for edge in by_key.get(key, []):
+            child = node.add_variation(
+                chess.Move.from_uci(edge["uci"]), comment=str(edge["note"] or "")
+            )
+            add(child, seen)
+
+    games = []
+    for root in build_graph(tree["nodes"], tree["edges"])["nodes"]:
+        if root["parent"] is not None:
+            continue
+        game = chess.pgn.Game()
+        game.headers["Event"] = f"My repertoire as {str(tree['color']).title()}"
+        if root["key"] != position_key(chess.STARTING_FEN):
+            game.setup(root["fen"])
+        add(game, set())
+        games.append(str(game))
+    return "\n\n".join(games) + "\n" if games else ""
+
+
 # --------------------------------------------------------------------------- #
 # The graph                                                                    #
 # --------------------------------------------------------------------------- #
@@ -665,7 +861,7 @@ def coverage_for(
     peers, source = opening_cache.lookup(
         connection,
         fen,
-        ratings=list(rating_band(user_rating(connection, user_id))),
+        ratings=list(band_of(connection, user_id)),
         allow_network=allow_network,
     )
     node = find_node(connection, user_id, color=color, fen=fen)
@@ -707,16 +903,24 @@ __all__ = [
     "ROLES",
     "START_FEN",
     "THEIRS",
+    "NewMove",
     "add_edge",
+    "add_moves",
+    "band_of",
     "build_graph",
     "build_lines",
     "candidates_for",
+    "clear",
     "coverage_for",
-    "ensure_node",
+    "engine_lines",
+    "evals_for",
     "find_node",
     "gather_evidence",
     "load_edges",
     "load_tree",
+    "moves_of_line",
     "remove_edge",
-    "user_rating",
+    "remove_edges",
+    "restore",
+    "set_note",
 ]

@@ -16,7 +16,6 @@ from server.insights_pro import (
     accuracy_for_delta_w,
     compute_blunder_timing,
     compute_headline,
-    compute_leaks,
     performance_rating,
     rating_difference,
 )
@@ -214,6 +213,7 @@ def _facts(**overrides):
         "accuracy": 80.0,
         "user_moves": 30,
         "blunders": 0,
+        "blunder_delta_w": 0.0,
         "mistakes": 0,
         "inaccuracies": 0,
         "classification_counts": {"best": 10},
@@ -279,11 +279,11 @@ def test_elo_left_on_board_is_capped_by_the_result_actually_dropped() -> None:
 
 
 def test_elo_left_on_board_falls_back_to_blunders_without_full_tier() -> None:
-    facts = [_facts(points=0.0, blunders=2, findable_delta_w=None, outcome="loss")]
+    facts = [_facts(points=0.0, blunders=2, blunder_delta_w=50.0, findable_delta_w=None, outcome="loss")]
     elo = compute_headline(facts, total_loss=100.0, fixable_loss=None)["elo_left_on_board"]
 
     assert elo["basis"] == "blunders"
-    # 2 blunders × 25 win% = 0.5 of a game point, and a full point was dropped.
+    # Two blunders worth 50 win% between them = 0.5 of a game point, and a full point was dropped.
     assert elo["recoverable_score"] == pytest.approx(0.5)
 
 
@@ -326,63 +326,37 @@ def _row(**kwargs):
 # ── Leak board ────────────────────────────────────────────────────────────────
 
 
-def test_leaks_rank_by_impact_and_carry_a_practice_route() -> None:
-    move_quality = {
-        "by_phase": [
-            {"phase": "opening", "moves": 100, "accuracy": 92.0, "delta_w_per_move": 1.0,
-             "total_delta_w": 100.0, "blunder_rate": 0.0},
-            {"phase": "endgame", "moves": 100, "accuracy": 60.0, "delta_w_per_move": 9.0,
-             "total_delta_w": 900.0, "blunder_rate": 0.2},
-        ],
-    }
-    critical = {
-        "buckets": [
-            {"key": "critical", "moves": 40, "accuracy": 55.0, "delta_w_per_move": 8.0,
-             "handled_rate": 0.4, "mean_time": 4.0},
-            {"key": "tense", "moves": 40, "accuracy": 70.0, "delta_w_per_move": 4.0,
-             "handled_rate": 0.6, "mean_time": 8.0},
-            {"key": "quiet", "moves": 40, "accuracy": 90.0, "delta_w_per_move": 1.0,
-             "handled_rate": 0.9, "mean_time": 12.0},
-        ],
-        "criticality_gap": 35.0,
-        "critical_conversion": 0.4,
-        "time_note": "inverted budget",
-    }
-    leaks = compute_leaks(
-        [{"outcome": "win"}] * 10,
-        move_quality=move_quality,
-        critical=critical,
-        resilience={"conversion": {"n": 5, "score_pct": 0.5, "points_dropped": 2.5}},
-        openings={"worst": None},
-        blunder_timing={"worst_window": None, "buckets": []},
-        scramble={"buckets": []},
-        tier3={"after_loss": {}},
-        missed_tactics={"tags": []},
+def test_leaks_are_the_findings_that_hold_up(connection: sqlite3.Connection) -> None:
+    """One list feeds every page. What is only "too early to say" is never a leak."""
+
+    # Fine in calm positions, bad in sharp ones; the opponents are fine in both.
+    moves = [
+        {
+            "ply": ply, "is_user": ply % 2 == 1, "vol": 80 if ply % 4 < 2 else 20,
+            "dw": 12.0 if ply % 4 == 1 else 2.0,
+        }
+        for ply in range(21, 61)
+    ]
+    for i in range(30):
+        _seed_game(
+            connection, game_id=f"g{i}", review_id=f"r{i}", result="1-0" if i % 2 else "0-1",
+            played_at=f"2026-06-{i % 28 + 1:02d}T12:00:00", moves=moves,
+        )
+    pro = compute_tier1_metrics(
+        connection, review_ids=[f"r{i}" for i in range(30)]
+    )["pro"]
+    findings = {f["id"]: f for f in pro["findings"]}
+    impacts = {level: [
+        f["impact_win_pct_per_game"] for f in pro["leaks"] if f["level"] == level
+    ] for level in ("clear", "maybe")}
+
+    assert findings["critical"]["level"] == "clear"
+    assert all(findings[leak["id"]]["level"] in ("clear", "maybe") for leak in pro["leaks"])
+    assert all(leak["practice"] and leak["severity"] for leak in pro["leaks"])
+    assert all(rows == sorted(rows, reverse=True) for rows in impacts.values())
+    assert [leak["level"] for leak in pro["leaks"]] == sorted(
+        leak["level"] for leak in pro["leaks"]
     )
-
-    ids = [l["id"] for l in leaks]
-    assert "phase" in ids and "critical" in ids and "conversion" in ids
-    # Ranked by cost, descending.
-    impacts = [l["impact_win_pct_per_game"] for l in leaks]
-    assert impacts == sorted(impacts, reverse=True)
-    # Every leak is actionable.
-    assert all(l["practice"] for l in leaks)
-    assert all(l["severity"] in ("high", "medium", "low") for l in leaks)
-
-
-def test_leaks_stay_silent_when_nothing_is_measurable() -> None:
-    leaks = compute_leaks(
-        [{"outcome": "win"}],
-        move_quality={"by_phase": []},
-        critical={"buckets": [], "criticality_gap": None},
-        resilience={"conversion": {"n": 0}},
-        openings={"worst": None},
-        blunder_timing={"worst_window": None, "buckets": []},
-        scramble={"buckets": []},
-        tier3={"after_loss": {}},
-        missed_tactics={"tags": []},
-    )
-    assert leaks == []
 
 
 # ── End-to-end through compute_tier1_metrics ──────────────────────────────────
@@ -724,37 +698,3 @@ def test_opening_roi_shrinks_small_samples_instead_of_hiding_them() -> None:
     assert rare["n"] == 1
     assert rare["confidence"] == pytest.approx(1 / (1 + ROI_PRIOR_GAMES))
     assert 0 < rare["roi_score"] < roi["top"][0]["roi_score"]
-
-
-def test_opening_leak_is_the_roi_leader() -> None:
-    """The leak board ranks the opening worth practising, not the worst score."""
-
-    from server.insights_pro import compute_opening_tree
-
-    # A quarter of the window spent 20% in one line — a leak worth naming.
-    facts = [
-        _roi_fact(i, "Sicilian Najdorf", 1.0 if i % 5 == 0 else 0.0, accuracy=60.0,
-                  opening_loss=10.0)
-        for i in range(25)
-    ] + [
-        _roi_fact(25 + i, "Italian Game", float(i % 2), accuracy=85.0, opening_loss=3.0)
-        for i in range(75)
-    ]
-    openings = compute_opening_tree(facts)
-    leaks = compute_leaks(
-        facts,
-        move_quality={"by_phase": []},
-        critical={},
-        resilience={},
-        openings=openings,
-        blunder_timing={},
-        scramble={},
-        tier3={},
-        missed_tactics={},
-    )
-    opening_leak = next(l for l in leaks if l["id"] == "opening")
-
-    assert "Sicilian Najdorf" in opening_leak["title"]
-    assert opening_leak["impact_win_pct_per_game"] == pytest.approx(
-        openings["roi"]["top"][0]["points_per_100_games"], abs=0.05
-    )

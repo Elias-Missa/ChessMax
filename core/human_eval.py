@@ -9,7 +9,12 @@ is lost on the engine's terms and perfectly fine on a 1400's, because nobody at
 So this takes the same MultiPV the volatility pass already produced and asks a
 rating-conditioned human policy how likely each of those moves actually is::
 
-    human_cp = Σ π_R(m) · eval(m)   +   tail · eval(worst known line)
+    human_wp = Σ π_R(m) · win_prob(m)   +   tail · win_prob(worst known line)
+
+and reports the centipawns that mean ``human_wp``. The average is taken over
+**win probability**, never over centipawns: a mate is stored as about 2000, so
+averaging centipawns let a 30% chance of finding a mate outvote a 70% chance of
+standing lost, and showed an 81% win for a position that is really about even.
 
 The tail matters. MultiPV covers the top handful of moves, so the policy's
 remaining probability mass sits on moves we have no evaluation for.
@@ -39,6 +44,7 @@ from typing import Any
 
 import chess
 
+from core.evaluation import cp_for_win_prob, win_prob_cp
 from core.findability import PolicyFn
 
 _CONSTANTS_PATH = Path(__file__).resolve().parent / "constants" / "review_advice.json"
@@ -48,7 +54,7 @@ _CONSTANTS_PATH = Path(__file__).resolve().parent / "constants" / "review_advice
 class HumanEvalConstants:
     """Tunables, loaded from JSON so a refit never touches code."""
 
-    rating_offset: int = 500
+    rating_offset: int = 0
     rating_default: int = 1500
     rating_min: int = 600
     rating_max: int = 2600
@@ -71,10 +77,10 @@ class HumanEvalConstants:
         with open(target, encoding="utf-8") as handle:
             return cls.from_dict(json.load(handle))
 
-    def rating_for(self, user_rating: int | None) -> int:
-        """The rating the policy is asked at: the user's, plus the offset."""
+    def rating_for(self, mover_rating: int | None) -> int:
+        """The rating the policy is asked at: the mover's, plus the offset."""
 
-        base = self.rating_default if user_rating is None else int(user_rating)
+        base = self.rating_default if mover_rating is None else int(mover_rating)
         return max(self.rating_min, min(self.rating_max, base + self.rating_offset))
 
 
@@ -91,7 +97,7 @@ class HumanEval:
     than the engine says — the usual case, since engine-only refutations get
     discounted. Large negative means the *opponent's* best try is easy to find."""
     rating: int
-    """The rating the policy was queried at (user rating + offset)."""
+    """The rating the policy was queried at: the player to move, plus the offset."""
     coverage: float
     """Share of the policy's probability mass the MultiPV actually covered."""
     top_move_uci: str | None
@@ -117,7 +123,7 @@ def human_eval(
     move_evals: list[tuple[chess.Move, int]],
     policy_fn: PolicyFn,
     *,
-    user_rating: int | None = None,
+    mover_rating: int | None = None,
     constants: HumanEvalConstants | None = None,
 ) -> HumanEval | None:
     """Policy-weighted evaluation of ``fen``, or ``None`` when not measurable.
@@ -132,7 +138,7 @@ def human_eval(
         return None
 
     board = chess.Board(fen)
-    rating = constants.rating_for(user_rating)
+    rating = constants.rating_for(mover_rating)
     moves = [move for move, _ in move_evals]
 
     try:
@@ -154,9 +160,11 @@ def human_eval(
     tail_mass = max(0.0, 1.0 - coverage)
 
     expected = sum(
-        max(0.0, policy.get(move, 0.0)) * float(cp) for move, cp in move_evals
+        max(0.0, policy.get(move, 0.0)) * win_prob_cp(cp) for move, cp in move_evals
     )
-    expected += tail_mass * float(tail_stm)
+    expected += tail_mass * win_prob_cp(tail_stm)
+    # Coverage can pass 1 by rounding in the policy; keep it an average.
+    expected /= max(1.0, coverage + tail_mass)
 
     best_move, best_p = max(
         ((move, max(0.0, policy.get(move, 0.0))) for move in moves),
@@ -166,7 +174,7 @@ def human_eval(
     # Everything above is side-to-move POV, which is what the engine reports.
     # The bar is White POV, like the eval bar it sits beside.
     flip = 1 if board.turn == chess.WHITE else -1
-    human_cp = int(round(expected)) * flip
+    human_cp = int(round(cp_for_win_prob(expected))) * flip
     engine_cp = engine_stm * flip
 
     return HumanEval(

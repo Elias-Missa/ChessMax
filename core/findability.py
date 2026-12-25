@@ -20,7 +20,7 @@ functional of that:
     findability (0-100, rating-free)  = 100 * mean over the grid of
                                         1 / (1 + 10 ** ((D - r) / 400))
     personal    (needs user_rating)   = that same expectancy at R_user,
-                                        times the time modifier
+                                        odds scaled by the time modifier
     alternate move                    = argmax pi_tilde(m) over A, when m* is
                                         effectively unfindable for the user
 
@@ -288,7 +288,8 @@ class PositionFindability:
     crosses 0.5)."""
     band: str
     personal: float | None
-    """C_A(R_user) * time-modifier; ``None`` when no user rating supplied."""
+    """C_A(R_user) with its odds scaled by the time modifier, always in
+    ``[0, 1]``; ``None`` when no user rating supplied."""
     personal_star: float | None
     """C_star(R_user) — drives the alternate-move test; ``None`` without a rating."""
     curve: list[tuple[int, float]]
@@ -421,11 +422,51 @@ def _time_modifier(
     t_expected: float | None,
     constants: FindabilityConstants,
 ) -> float:
-    """``clamp(log(t_spent/t_expected + 1), t_mod_min, t_mod_max)`` (spec §3.3 Step 7)."""
+    """``clamp(log2(t_spent/t_expected + 1), t_mod_min, t_mod_max)``.
+
+    Base 2, so that a move at the usual pace changes nothing. The spec's natural
+    logarithm gave 0.69 there, which marked every ordinary move down.
+    """
     if not t_spent or not t_expected or t_expected <= 0:
         return 1.0
-    raw = math.log(t_spent / t_expected + 1.0)
+    raw = math.log2(t_spent / t_expected + 1.0)
     return max(constants.t_mod_min, min(constants.t_mod_max, raw))
+
+
+def _apply_time(probability: float, t_mod: float) -> float:
+    """Scale the *odds* by the time modifier, so the result stays under 100%.
+
+    Under the calibrated mode this is the same as moving the player's rating:
+    more time counts as playing a little above it, less time a little below.
+    """
+    if probability <= 0.0 or probability >= 1.0:
+        return probability
+    odds = probability / (1.0 - probability) * t_mod
+    return odds / (1.0 + odds)
+
+
+def unlisted_acceptable_share(
+    probs: list[float], tau: float, unlisted: int
+) -> float:
+    """Of the legal moves the engine did not list, how many are probably fine?
+
+    The lines are sorted, so once the worst listed move already costs more than
+    ``tau`` nothing below it can be acceptable: the answer is exactly 0, which
+    is the case for nearly every tactical position. When the worst listed move
+    is *still* acceptable, the position has more good moves than lines, and
+    counting the rest as failures made quiet positions look hard. The loss is
+    then assumed to keep growing by the same step per move.
+    """
+    if unlisted <= 0 or len(probs) < 2:
+        return 0.0
+    ranked = sorted(probs, reverse=True)
+    worst_loss = (ranked[0] - ranked[-1]) * 100.0
+    if worst_loss > tau:
+        return 0.0
+    step = worst_loss / (len(ranked) - 1)
+    if step <= 1e-9:
+        return 1.0
+    return max(0.0, min(1.0, (tau - worst_loss) / step / unlisted))
 
 
 def score_position(
@@ -480,6 +521,9 @@ def score_position(
         tau_max=constants.tau_volatility_max,
     )
     acceptable = acceptable_set(probs, tau)
+    tail_ok = unlisted_acceptable_share(
+        list(probs.values()), tau, board.legal_moves.count() - len(moves)
+    )
 
     # Reweight ingredients are rating-independent — compute once. The shipped
     # mode reweights by centred visibility; the legacy modes keep the ``calc``
@@ -512,6 +556,7 @@ def score_position(
         pi_tilde = reweight(pi, weight_by_move, beta=beta)
         c_star = pi_tilde.get(m_star, 0.0)
         c_a = sum(pi_tilde.get(m, 0.0) for m in acceptable)
+        c_a += tail_ok * max(0.0, 1.0 - sum(pi_tilde.values()))
         return pi_tilde, c_star, c_a
 
     grid = list(constants.rating_grid)
@@ -581,7 +626,7 @@ def score_position(
             # points and stays meaningful outside the grid's range.
             c_a_user = constants.calibration.apply(difficulty, user_rating)
             c_star_user = constants.calibration.apply(star_difficulty, user_rating)
-        personal = max(0.0, min(1.0, c_a_user)) * t_mod
+        personal = _apply_time(max(0.0, min(1.0, c_a_user)), t_mod)
         personal_star = c_star_user
 
     return PositionFindability(

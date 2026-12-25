@@ -27,17 +27,17 @@ disagree is worse than one that can be wrong.
 
 from __future__ import annotations
 
-import io
 import json
 import sqlite3
 from collections import Counter
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 import chess
 import chess.pgn
 
 from core.repertoire import BLACK, WHITE, canonical_fen, position_key
 from server import openings_build
+from server.replay import mainline
 
 #: How deep a prep line is allowed to run. Past this it stops being an opening
 #: decision and becomes a middlegame you happen to have reached — the same
@@ -129,26 +129,9 @@ def game_mainlines(
 
     out: list[list[str]] = []
     for row in rows:
-        pgn = str(row["pgn"] or "")
-        if not pgn.strip():
-            continue
-        try:
-            game = chess.pgn.read_game(io.StringIO(pgn))
-        except Exception:  # noqa: BLE001 — a bad archive row is not an error here
-            continue
-        if game is None:
-            continue
-        board = game.board()
-        line: list[str] = []
-        for move in game.mainline_moves():
-            if len(line) >= max_plies:
-                break
-            if move not in board.legal_moves:
-                break
-            line.append(move.uci())
-            board.push(move)
-        if line:
-            out.append(line)
+        line = mainline(str(row["pgn"] or ""))
+        if line is not None and line.moves:
+            out.append(list(line.moves[:max_plies]))
     return out
 
 

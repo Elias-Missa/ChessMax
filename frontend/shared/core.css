@@ -1,0 +1,106 @@
+/* Loaded on every tab. Rules here must not depend on an app root. */
+
+.cm-sr {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+/* ── Promotion picker: four squares down the promotion file ─────────────── */
+.cm-promotion {
+  background: rgba(8, 10, 12, 0.55);
+  height: 100%;
+  inset: 0;
+  position: absolute;
+  width: 100%;
+  z-index: 20;
+}
+.cm-promotion button[data-piece] {
+  all: unset;
+  background: #f4f4e8;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+  box-sizing: border-box;
+  cursor: pointer;
+  height: 12.5%;
+  position: absolute;
+  width: 12.5%;
+}
+.cm-promotion button[data-piece]:nth-child(1) { top: 0; }
+.cm-promotion button[data-piece]:nth-child(2) { top: 12.5%; }
+.cm-promotion button[data-piece]:nth-child(3) { top: 25%; }
+.cm-promotion button[data-piece]:nth-child(4) { top: 37.5%; }
+.cm-promotion.is-bottom button[data-piece]:nth-child(1) { top: 87.5%; }
+.cm-promotion.is-bottom button[data-piece]:nth-child(2) { top: 75%; }
+.cm-promotion.is-bottom button[data-piece]:nth-child(3) { top: 62.5%; }
+.cm-promotion.is-bottom button[data-piece]:nth-child(4) { top: 50%; }
+.cm-promotion button[data-piece]:hover,
+.cm-promotion button[data-piece]:focus-visible {
+  background: #f5f682;
+  box-shadow: inset 0 0 0 3px #44d62c;
+}
+.cm-promotion piece {
+  height: 100%;
+  pointer-events: none;
+  position: absolute;
+  transform: none;
+  width: 100%;
+}
+
+/* ── Board colours: chosen on the profile page ──────────────────────────── */
+:root[data-board="brown"] cg-board { background-image: url("/static/board/squares-brown.svg"); }
+:root[data-board="blue"] cg-board { background-image: url("/static/board/squares-blue.svg"); }
+:root[data-board="grey"] cg-board { background-image: url("/static/board/squares-grey.svg"); }
+
+.boot-error {
+  background: #3a1613;
+  border-bottom: 1px solid #f28b82;
+  color: #ffe3df;
+  padding: 0.75rem 1.25rem;
+}
+.boot-error.hidden { display: none; }
+
+/* Coordinates sit in the corners of the edge squares, where no piece reaches. */
+:root .cg-wrap coords { font: 600 12px/1 sans-serif; opacity: 0.85; }
+:root .cg-wrap coords.files { left: 0; bottom: 1px; height: auto; text-align: right; text-transform: none; }
+:root .cg-wrap coords.files coord { padding-right: 3px; }
+:root .cg-wrap coords.ranks { left: 3px; top: 1px; width: auto; }
+:root .cg-wrap coords.ranks coord { transform: none; }
+
+.cm-move-box { display: flex; gap: 0.5rem; margin-top: 0.7rem; }
+.cm-move-box input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  color: inherit;
+}
+.cm-move-box input[aria-invalid="true"] { border-color: #f28b82; }
+.cm-move-box button {
+  font: inherit;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* ── Arrow colours for colour blindness: Okabe and Ito's set ────────────── */
+:root[data-arrows="distinct"] .cg-shapes [stroke="#15781B"] { stroke: #009E73; }
+:root[data-arrows="distinct"] .cg-shapes [fill="#15781B"] { fill: #009E73; }
+:root[data-arrows="distinct"] .cg-shapes [stroke="#882020"] { stroke: #D55E00; }
+:root[data-arrows="distinct"] .cg-shapes [fill="#882020"] { fill: #D55E00; }
+:root[data-arrows="distinct"] .cg-shapes [stroke="#003088"] { stroke: #56B4E9; }
+:root[data-arrows="distinct"] .cg-shapes [fill="#003088"] { fill: #56B4E9; }
+:root[data-arrows="distinct"] .cg-shapes [stroke="#e68f00"] { stroke: #F0E442; }
+:root[data-arrows="distinct"] .cg-shapes [fill="#e68f00"] { fill: #F0E442; }
+:root[data-arrows="distinct"] .cg-shapes [stroke="#ec4899"] { stroke: #0072B2; }
+:root[data-arrows="distinct"] .cg-shapes [fill="#ec4899"] { fill: #0072B2; }
+:root { --arrow-best: #a855f7; --arrow-usual: #ec4899; }
+:root[data-arrows="distinct"] { --arrow-best: #0072B2; --arrow-usual: #E69F00; }

@@ -55,6 +55,7 @@ from chess_vol.config import (
 from chess_vol.engine import Engine, EngineNotFoundError
 from chess_vol.findability_review import attach_findability
 from chess_vol.game_review import build_game_review_summary
+from core.positions import check_searchable
 from core.findability import PolicyFn
 from core.human import best_available_policy
 from core.volatility import EngineLike, compute_volatility
@@ -165,7 +166,9 @@ def _sse_event(event: str, payload: dict[str, Any]) -> _SseEvent:
     return {"event": event, "data": json.dumps(payload, separators=(",", ":"))}
 
 
-def _attach_findability_if_available(results: list[PlyResult], user_rating: int | None) -> None:
+def _attach_findability_if_available(
+    results: list[PlyResult], user_rating: int | None, pgn: str = "*"
+) -> None:
     """Populate the human-model layers: findability, Human Eval, steering advice.
 
     All three go through one policy binding on purpose — the Maia backend owns
@@ -178,8 +181,9 @@ def _attach_findability_if_available(results: list[PlyResult], user_rating: int 
     disabled in tests). Never raises — an additive layer must not sink an
     otherwise-complete review.
     """
-    from chess_vol.human_review import attach_human_eval, attach_vol_advice
+    from chess_vol.human_review import attach_human_eval, attach_vol_advice, game_ratings
 
+    ratings = game_ratings(pgn, user_rating=user_rating)
     policy = POLICY_FACTORY()
     if policy is not None:
         try:
@@ -188,10 +192,10 @@ def _attach_findability_if_available(results: list[PlyResult], user_rating: int 
             if hasattr(policy, "__enter__"):
                 with policy as bound:
                     attach_findability(results, bound, user_rating=user_rating)
-                    attach_human_eval(results, bound, user_rating=user_rating)
+                    attach_human_eval(results, bound, ratings=ratings)
             else:
                 attach_findability(results, policy, user_rating=user_rating)
-                attach_human_eval(results, policy, user_rating=user_rating)
+                attach_human_eval(results, policy, ratings=ratings)
         except Exception:  # noqa: BLE001 — additive; degrade gracefully
             logger.exception("human-model enrichment failed; review returned without it")
 
@@ -231,6 +235,7 @@ def analyze_fen_endpoint(req: AnalyzeFenRequest) -> JSONResponse:
 
     try:
         board = chess.Board(req.fen.strip())
+        check_searchable(board)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"invalid FEN: {exc}") from exc
 
@@ -297,7 +302,7 @@ async def analyze_pgn_endpoint(req: AnalyzePgnRequest, request: Request) -> Even
                     recurse_k=req.recurse_k,
                     child_depth=req.child_depth,
                 )
-            _attach_findability_if_available(results, req.user_rating)
+            _attach_findability_if_available(results, req.user_rating, req.pgn)
             total_analyses = sum(r.volatility.analyses for r in results)
             schedule(
                 _sse_event(

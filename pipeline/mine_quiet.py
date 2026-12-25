@@ -21,7 +21,7 @@ from typing import TextIO
 import chess
 import chess.pgn
 
-from pipeline.import_puzzles import ensure_positions_schema
+from pipeline.import_puzzles import default_db_path, ensure_positions_schema
 from pipeline.io_utils import open_text_source
 from server.engine import StockfishAnalyzer, analyze, is_quiet_position
 
@@ -29,7 +29,19 @@ from server.engine import StockfishAnalyzer, analyze, is_quiet_position
 MIN_PLAYER_RATING = 1500
 MAX_PLAYER_RATING = 2200
 MIN_GAME_LENGTH_MOVES = 25
-QUIET_POSITION_RATING = 1500
+# PLACEHOLDER estimate, corrected by play afterwards: a position where the fifth
+# choice is as good as the first is easy; one where it costs 1.5 pawns is not.
+QUIET_RATING_FLOOR = 1200
+QUIET_RATING_CEILING = 1800
+QUIET_FULL_GAP_CP = 150.0
+
+
+def estimate_quiet_rating(evals: Sequence[float]) -> int:
+    """Starting rating for a mined position, from how forgiving it is."""
+
+    gap = max(0.0, evals[0] - evals[-1]) if evals else 0.0
+    share = min(1.0, gap / QUIET_FULL_GAP_CP)
+    return round(QUIET_RATING_FLOOR + share * (QUIET_RATING_CEILING - QUIET_RATING_FLOOR))
 MAX_LOPSIDED_EVAL_CP = 400
 DEFAULT_BATCH_SIZE = 500
 DEFAULT_TARGET_COUNT = 100
@@ -45,6 +57,7 @@ class QuietPosition:
     side_to_move: str
     best_move: str
     best_eval: float
+    rating: int = 1500
 
 
 def game_passes_filters(game: chess.pgn.Game) -> bool:
@@ -94,6 +107,7 @@ def sample_quiet_position(
                     side_to_move="w" if board.turn == chess.WHITE else "b",
                     best_move=str(top_moves[0]["move"]),
                     best_eval=best_eval,
+                    rating=estimate_quiet_rating([float(m["eval"]) for m in top_moves]),
                 )
             )
 
@@ -216,7 +230,7 @@ def insert_quiet_positions(
                 position.best_eval,
                 None,
                 None,
-                QUIET_POSITION_RATING,
+                position.rating,
                 None,
             )
             for position in positions
@@ -306,7 +320,7 @@ def _main() -> None:
     parser.add_argument(
         "--db",
         type=Path,
-        default=Path("data") / "trainer.db",
+        default=default_db_path(),
         help="SQLite database path to create or update",
     )
     parser.add_argument("--target-count", type=int, default=DEFAULT_TARGET_COUNT)

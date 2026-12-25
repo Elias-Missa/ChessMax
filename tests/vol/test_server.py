@@ -242,7 +242,8 @@ class TestAnalyzePgn:
 
         done_payload = events[-1][1]
         assert done_payload["plies_analysed"] == 4
-        assert done_payload["total_analyses"] == engine.call_count
+        # The position after the last move is searched too, outside the volatility budget.
+        assert done_payload["total_analyses"] == engine.call_count - 1
         assert done_payload["game_review"]["accuracy"]["white"] is not None
         assert done_payload["game_review"]["accuracy"]["black"] is not None
         assert done_payload["game_review"]["coach"]

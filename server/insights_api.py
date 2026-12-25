@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 import threading
@@ -13,12 +12,16 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from pipeline import chesscom
-from server import db
+from server import db, study_progress
 from server.deps import current_user, get_connection
-from server.insights_run import run_insights
+from server.insights_metrics import current_metrics
+from server.insights_run import ALL_TIME_CLASSES, run_insights
+from server.insights_trend import history
+from server.study_plan import build_study_plan
 
 logger = logging.getLogger("server.insights")
 
+VALID_TIME_CLASSES = frozenset({*chesscom.VALID_TIME_CLASSES, ALL_TIME_CLASSES})
 VALID_SOURCES = frozenset({"chesscom", "lichess"})
 
 
@@ -26,8 +29,9 @@ class InsightsStartRequest(BaseModel):
     chesscom_handle: str | None = Field(default=None, max_length=64)
     handle: str | None = Field(default=None, max_length=64)
     source: Literal["chesscom", "lichess"] = "chesscom"
-    window_days: Literal[7, 30] = 30
+    window_days: Literal[7, 30, 90, 365] = 30
     time_class: str = Field(default="blitz", max_length=16)
+    rated_only: bool = False
 
     def resolved_handle(self) -> str:
         raw = (self.handle or self.chesscom_handle or "").strip()
@@ -49,6 +53,7 @@ def _default_run(
     fetch_text: Any = None,
     run_id: str | None = None,
     source: str = "chesscom",
+    rated_only: bool = False,
 ) -> dict[str, Any]:
     from chess_vol.engine import Engine
     from core.human import best_available_policy
@@ -72,6 +77,7 @@ def _default_run(
             is_cancelled=is_cancelled,
             run_id=run_id,
             source=source,
+            rated_only=rated_only,
             policy_fn=best_available_policy(),
         )
 
@@ -93,10 +99,10 @@ def build_insights_router(app: FastAPI) -> APIRouter:
                 detail=f"source must be one of {sorted(VALID_SOURCES)}",
             )
         time_class = body.time_class.strip().lower()
-        if time_class not in chesscom.VALID_TIME_CLASSES:
+        if time_class not in VALID_TIME_CLASSES:
             raise HTTPException(
                 status_code=422,
-                detail=f"time_class must be one of {sorted(chesscom.VALID_TIME_CLASSES)}",
+                detail=f"time_class must be one of {sorted(VALID_TIME_CLASSES)}",
             )
         user_id = int(user["id"])
         with lock:
@@ -114,10 +120,13 @@ def build_insights_router(app: FastAPI) -> APIRouter:
                 """
                 INSERT INTO insight_runs (
                     run_id, user_id, chesscom_handle, source, window_days, time_class,
-                    status, progress
-                ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0)
+                    rated_only, status, progress
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0)
                 """,
-                (run_id, user_id, handle, source, int(body.window_days), time_class),
+                (
+                    run_id, user_id, handle, source, int(body.window_days), time_class,
+                    int(body.rated_only),
+                ),
             )
             bootstrap.commit()
         finally:
@@ -141,6 +150,7 @@ def build_insights_router(app: FastAPI) -> APIRouter:
                     fetch_text=fetch_text,
                     run_id=run_id,
                     source=source,
+                    rated_only=body.rated_only,
                 )
                 if run_fn is not None:
                     run_fn(connection, **kwargs)
@@ -168,6 +178,21 @@ def build_insights_router(app: FastAPI) -> APIRouter:
     ) -> dict[str, object]:
         return _start(body, user)
 
+    @router.get("/insights/history")
+    def insights_history(
+        handle: str | None = None,
+        window_days: int | None = None,
+        time_class: str | None = None,
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> dict[str, object]:
+        """The headline numbers of every report, oldest first."""
+
+        return {"reports": history(
+            connection, int(user["id"]), handle=handle, window_days=window_days,
+            time_class=time_class,
+        )}
+
     @router.get("/insights/{run_id}")
     def get_insights_run(
         run_id: str,
@@ -180,16 +205,7 @@ def build_insights_router(app: FastAPI) -> APIRouter:
         ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Insights run not found")
-        metrics = None
-        if row["metrics"]:
-            try:
-                metrics = json.loads(row["metrics"])
-            except json.JSONDecodeError:
-                metrics = None
-        if metrics is not None:
-            from server.insights_narrative import ensure_narrative
-            from server.study_plan import ensure_study_plan
-            metrics = ensure_study_plan(ensure_narrative(metrics))
+        metrics = current_metrics(connection, row)
         source = row["source"] if "source" in row.keys() else "chesscom"
         keys = row.keys()
         return {
@@ -208,6 +224,7 @@ def build_insights_router(app: FastAPI) -> APIRouter:
             "source": source or "chesscom",
             "window_days": row["window_days"],
             "time_class": row["time_class"],
+            "rated_only": bool(row["rated_only"]),
             "metrics": metrics,
             "detail": row["detail"],
             "created_at": row["created_at"],
@@ -234,29 +251,23 @@ def build_insights_router(app: FastAPI) -> APIRouter:
             clauses.append("time_class = ?")
             params.append(time_class.strip().lower())
         params.append(max(1, min(50, int(limit))))
+        # A report is a few hundred kilobytes; a list of ten needs none of them.
         rows = connection.execute(
-            f"SELECT * FROM insight_runs WHERE {' AND '.join(clauses)} "
-            f"ORDER BY created_at DESC LIMIT ?",
+            "SELECT run_id, chesscom_handle, chesscom_handle AS handle, source, window_days, "
+            "time_class, rated_only, status, progress, stage, stage_detail, games_total, games_analyzed, "
+            "games_capped, detail, created_at, updated_at, metrics IS NOT NULL AS has_report, "
+            "json_extract(metrics, '$.narrative.verdict.headline') AS headline "
+            f"FROM insight_runs WHERE {' AND '.join(clauses)} ORDER BY created_at DESC LIMIT ?",
             params,
         ).fetchall()
-        runs = []
-        from server.insights_narrative import ensure_narrative
-        from server.study_plan import ensure_study_plan
-        for row in rows:
-            metrics = None
-            if row["metrics"]:
-                try:
-                    metrics = json.loads(row["metrics"])
-                except json.JSONDecodeError:
-                    metrics = None
-            if metrics is not None:
-                metrics = ensure_study_plan(ensure_narrative(metrics))
-            runs.append({
-                **dict(row),
-                "metrics": metrics,
-                "games_capped": bool(row["games_capped"]),
-            })
-        return {"runs": runs}
+        return {"runs": [
+            {
+                **dict(row), "games_capped": bool(row["games_capped"]),
+                "rated_only": bool(row["rated_only"]),
+                "has_report": bool(row["has_report"]),
+            }
+            for row in rows
+        ]}
 
     @router.post("/insights/{run_id}/refresh")
     def refresh_insights(
@@ -277,6 +288,7 @@ def build_insights_router(app: FastAPI) -> APIRouter:
                 source=source or "chesscom",  # type: ignore[arg-type]
                 window_days=int(row["window_days"]),  # type: ignore[arg-type]
                 time_class=row["time_class"],
+                rated_only=bool(row["rated_only"]),
             ),
             user,
         )
@@ -314,26 +326,22 @@ def build_insights_router(app: FastAPI) -> APIRouter:
         ``metrics.study_plan`` holds the default-budget copy for the launcher.
         """
 
-        from server.study_plan import build_study_plan
-
         row = connection.execute(
-            "SELECT metrics FROM insight_runs WHERE run_id = ? AND user_id = ?",
+            "SELECT * FROM insight_runs WHERE run_id = ? AND user_id = ?",
             (run_id, user["id"]),
         ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Insights run not found")
-        metrics = None
-        if row["metrics"]:
-            try:
-                metrics = json.loads(row["metrics"])
-            except json.JSONDecodeError:
-                metrics = None
+        metrics = current_metrics(connection, row)
         if metrics is None:
             raise HTTPException(
                 status_code=409,
                 detail="This run has no metrics yet — wait for it to finish.",
             )
-        plan = build_study_plan(metrics, hours_per_week=hours_per_week, weeks=weeks)
+        plan = build_study_plan(
+            metrics, hours_per_week=hours_per_week, weeks=weeks,
+            focus=study_progress.focus_of(connection, int(user["id"])),
+        )
         return {"run_id": run_id, "study_plan": plan}
 
     @router.post("/insights/{run_id}/recompute")

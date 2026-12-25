@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timezone
 from typing import Any
 
@@ -98,6 +99,33 @@ def test_filters_variants_old_clockless_and_foreign_games() -> None:
 
     assert len(results) == 1
     assert results[0][1]["url"] == "https://chess.com/game/keep"
+
+
+def test_games_left_out_are_counted_by_reason() -> None:
+    gone, stayed = {"result": "abandoned"}, {"result": "win"}
+    games = [
+        base_game(white={"username": "alice", **gone}, black={"username": "bob", **stayed}),
+        base_game(white={"username": "alice", **stayed}, black={"username": "bob", **gone}),
+        base_game(pgn=PGN_NO_CLK),
+        base_game(rated=False),
+        base_game(),
+        # Not of this period or this time control, so nobody would miss them.
+        base_game(end_time=ts(2026, 1, 1), rated=False),
+        base_game(time_class="bullet", rated=False),
+    ]
+    fetch = make_fetch([ARCHIVE_JUN], {ARCHIVE_JUN: {"games": games}})
+
+    def run(rated_only: bool) -> tuple[int, dict[str, int]]:
+        skipped: Counter[str] = Counter()
+        kept, _ = chesscom.collect_games(
+            "alice", SINCE, fetch_json=fetch, time_class="blitz", rated_only=rated_only,
+            skipped=skipped,
+        )
+        return len(kept), dict(skipped)
+
+    left_out = {"abandoned_lost": 1, "abandoned_other": 1, "no_clock": 1}
+    assert run(False) == (2, left_out)
+    assert run(True) == (1, {**left_out, "unrated": 1})
 
 
 def test_old_archive_month_is_not_fetched() -> None:

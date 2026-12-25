@@ -7,9 +7,14 @@ The public functions in this module intentionally match the M1 API from
 from __future__ import annotations
 
 import argparse
-import atexit
 import json
+import logging
+import os
 import threading
+from collections.abc import Iterator
+from concurrent.futures import CancelledError
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +22,10 @@ import chess
 import chess.engine
 
 from chess_vol.engine import EngineNotFoundError, _resolve_path as _vol_resolve_path
+from core.positions import check_searchable
 
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_ENGINE_COMMAND = "stockfish"
 MATE_SCORE_CP = 100_000
@@ -81,18 +89,48 @@ def analyze(
         return analyzer.analyze(fen, depth=depth, multipv=multipv)
 
 
-class SharedStockfishAnalyzer:
-    """Process-lifetime Stockfish shared across requests.
+_BACKGROUND: ContextVar[bool] = ContextVar("engine_background", default=False)
 
-    Lazily starts on first use, serializes access with a lock
-    (``SimpleEngine`` is not thread-safe), and restarts the engine process
-    once if it has died.
+
+@contextmanager
+def background_work() -> Iterator[None]:
+    """Mark searches made inside as nobody's in a hurry for.
+
+    The pool always keeps one engine out of their reach, so a player waiting for
+    a move never queues behind a warm-up or a sync.
     """
 
-    def __init__(self, engine_command: str = DEFAULT_ENGINE_COMMAND) -> None:
+    token = _BACKGROUND.set(True)
+    try:
+        yield
+    finally:
+        _BACKGROUND.reset(token)
+
+
+def pool_size() -> int:
+    configured = os.environ.get("CHESS_TRAINER_ENGINES", "")
+    if configured.isdigit() and int(configured) > 0:
+        return int(configured)
+    return max(1, min(3, (os.cpu_count() or 2) // 2))
+
+
+class SharedStockfishAnalyzer:
+    """A few process-lifetime Stockfishes shared across requests.
+
+    Engines start on first use, one search runs per engine (``SimpleEngine`` is
+    not thread-safe), and an engine that has died is replaced.
+    """
+
+    def __init__(
+        self, engine_command: str = DEFAULT_ENGINE_COMMAND, size: int | None = None
+    ) -> None:
         self._command = engine_command
+        self._size = size or pool_size()
+        self._slots = threading.Semaphore(self._size)
+        self._background = threading.Semaphore(max(1, self._size - 1))
         self._lock = threading.Lock()
-        self._analyzer: StockfishAnalyzer | None = None
+        self._idle: list[StockfishAnalyzer] = []
+        self._watching_exit = False
 
     def __call__(
         self,
@@ -100,36 +138,72 @@ class SharedStockfishAnalyzer:
         depth: int = 20,
         multipv: int = 5,
     ) -> dict[str, list[dict[str, int | str]]]:
-        with self._lock:
+        gate = self._background if _BACKGROUND.get() else nullcontext()
+        with gate, self._slots:
             last_error: Exception | None = None
-            for _attempt in range(2):
+            # Every idle engine may be dead, and then a new one is needed.
+            for _attempt in range(self._size + 1):
+                analyzer: StockfishAnalyzer | None = None
                 try:
-                    if self._analyzer is None:
-                        analyzer = StockfishAnalyzer(self._command)
-                        analyzer.__enter__()
-                        self._analyzer = analyzer
-                    return self._analyzer.analyze(fen, depth=depth, multipv=multipv)
-                except (chess.engine.EngineError, BrokenPipeError, OSError) as exc:
+                    analyzer = self._take()
+                    result = analyzer.analyze(fen, depth=depth, multipv=multipv)
+                # Cancelled is what python-chess says when it died while idle.
+                except (chess.engine.EngineError, CancelledError, BrokenPipeError, OSError) as exc:
                     last_error = exc
-                    self._close_locked()
+                    if analyzer is not None:
+                        _quit(analyzer)
+                    continue
+                except BaseException:
+                    if analyzer is not None:
+                        self._give_back(analyzer)
+                    raise
+                self._give_back(analyzer)
+                return result
             raise RuntimeError(f"Stockfish analysis failed: {last_error}") from last_error
+
+    def _take(self) -> StockfishAnalyzer:
+        with self._lock:
+            if self._idle:
+                return self._idle.pop()
+            self._close_when_the_program_ends()
+        analyzer = StockfishAnalyzer(self._command)
+        analyzer.__enter__()
+        return analyzer
+
+    def _give_back(self, analyzer: StockfishAnalyzer) -> None:
+        with self._lock:
+            self._idle.append(analyzer)
+
+    def _close_when_the_program_ends(self) -> None:
+        """``atexit`` is too late: Python joins python-chess's engine thread
+        first, and that thread only ends when its engine quits, so the process
+        would hang on exit forever."""
+
+        if self._watching_exit:
+            return
+        self._watching_exit = True
+
+        def watch() -> None:
+            threading.main_thread().join()
+            self.close()
+
+        threading.Thread(target=watch, name="stockfish-pool-exit", daemon=True).start()
 
     def close(self) -> None:
         with self._lock:
-            self._close_locked()
+            idle, self._idle = self._idle, []
+        for analyzer in idle:
+            _quit(analyzer)
 
-    def _close_locked(self) -> None:
-        analyzer = self._analyzer
-        self._analyzer = None
-        if analyzer is not None:
-            try:
-                analyzer.__exit__(None, None, None)
-            except Exception:  # noqa: BLE001 — best-effort teardown
-                pass
+
+def _quit(analyzer: StockfishAnalyzer) -> None:
+    try:
+        analyzer.__exit__(None, None, None)
+    except Exception:  # noqa: BLE001 — best-effort teardown
+        logger.debug("Stockfish did not quit cleanly", exc_info=True)
 
 
 _SHARED_ANALYZER = SharedStockfishAnalyzer()
-atexit.register(_SHARED_ANALYZER.close)
 
 
 class StockfishAnalyzer:
@@ -176,10 +250,14 @@ class StockfishAnalyzer:
             raise RuntimeError("StockfishAnalyzer must be used as a context manager")
 
         board = chess.Board(fen)
+        check_searchable(board)
         raw_infos = self.engine.analyse(
             board,
             chess.engine.Limit(depth=depth),
             multipv=multipv,
+            # A fresh marker clears the hash, so a position scores the same
+            # whatever was searched before it.
+            game=object(),
         )
         return analysis_to_top_moves(board, raw_infos)
 

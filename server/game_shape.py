@@ -14,11 +14,12 @@ means what they think it means.
 
 from __future__ import annotations
 
-import io
+import re
 from typing import Any
 
 import chess
-import chess.pgn
+
+from server.replay import mainline
 
 #: Files that make up "the centre" for the pawn-structure rule. c and f are in
 #: because a locked d/e chain is nearly always braced by one of them, and a
@@ -114,26 +115,20 @@ def board_at_ply(pgn: Any, ply: int) -> chess.Board | None:
 
     if not pgn or ply is None or int(ply) < 1:
         return None
-    try:
-        game = chess.pgn.read_game(io.StringIO(str(pgn)))
-    except (ValueError, RuntimeError):
+    line = mainline(str(pgn))
+    if line is None or len(line.moves) < int(ply) - 1:
         return None
-    if game is None:
-        return None
-    board = game.board()
-    target = int(ply) - 1
-    played = 0
-    try:
-        for move in game.mainline_moves():
-            if played >= target:
-                break
-            board.push(move)
-            played += 1
-    except (ValueError, AssertionError):
-        return None
-    if played < target:
-        return None
+    board = chess.Board(line.start_fen)
+    for uci in line.moves[:int(ply) - 1]:
+        board.push_uci(uci)
     return board
+
+
+def lost_on_time(pgn: Any) -> bool:
+    """Chess.com writes "somebody won on time", Lichess "Time forfeit"."""
+
+    how = re.search(r'\[Termination "([^"]*)"', str(pgn or ""))
+    return how is not None and re.search(r"\btime\b", how[1], re.IGNORECASE) is not None
 
 
 def game_shape(

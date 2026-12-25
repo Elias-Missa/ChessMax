@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from typing import Any
@@ -12,7 +13,11 @@ import chess.engine
 import chess.polyglot
 
 from core.cache import zobrist_key
+from core.evaluation import to_white
 
+logger = logging.getLogger("server.position_cache")
+
+#: Stands for an engine that does not say which version it is.
 ENGINE_VERSION = "stockfish"
 DEFAULT_MAIA_VERSION = ""
 
@@ -115,7 +120,7 @@ def features_to_infos(features: dict[str, Any], turn: chess.Color) -> list[dict[
             white_mate = mate if turn == chess.WHITE else -mate
             score = chess.engine.PovScore(chess.engine.Mate(white_mate), chess.WHITE)
         elif cp is not None:
-            white_cp = cp if turn == chess.WHITE else -cp
+            white_cp = to_white(cp, turn)
             score = chess.engine.PovScore(chess.engine.Cp(white_cp), chess.WHITE)
         else:
             continue
@@ -142,13 +147,13 @@ class CachingEngine:
         inner: Any,
         connection: sqlite3.Connection,
         *,
-        engine_version: str = ENGINE_VERSION,
         maia_version: str = DEFAULT_MAIA_VERSION,
         lock: threading.Lock | None = None,
     ) -> None:
         self._inner = inner
         self._connection = connection
-        self._engine_version = engine_version
+        # Evaluations from another version are not this engine's answers.
+        self.engine_version = getattr(inner, "version", "") or ENGINE_VERSION
         self._maia_version = maia_version
         # Reviews may walk a game on several engines at once; one SQLite
         # connection is shared, so cache reads and writes are serialised. The
@@ -170,7 +175,7 @@ class CachingEngine:
                 board,
                 depth=depth,
                 multipv=multipv,
-                engine_version=self._engine_version,
+                engine_version=self.engine_version,
                 maia_version=self._maia_version,
             )
         if cached is not None:
@@ -183,15 +188,20 @@ class CachingEngine:
             self.misses += 1
         infos = self._inner.analyse(board, depth=depth, multipv=multipv)
         with self._lock:
-            put_features(
-                self._connection,
-                board,
-                depth=depth,
-                multipv=multipv,
-                features=infos_to_features(infos, board.turn),
-                engine_version=self._engine_version,
-                maia_version=self._maia_version,
-            )
+            try:
+                put_features(
+                    self._connection,
+                    board,
+                    depth=depth,
+                    multipv=multipv,
+                    features=infos_to_features(infos, board.turn),
+                    engine_version=self.engine_version,
+                    maia_version=self._maia_version,
+                )
+            except sqlite3.OperationalError:
+                # The answer is good; only remembering it failed.
+                self._connection.rollback()
+                logger.warning("position not cached", exc_info=True)
         return infos
 
     def __getattr__(self, name: str) -> Any:

@@ -58,7 +58,8 @@ import chess
 import chess.pgn
 
 from chess_vol.engine import Engine
-from core.piece_features import CLASSIC_VALUES_CP, material_balance_cp
+from core.evaluation import to_white
+from core.piece_features import CLASSIC_VALUES_CP
 from core.piece_values import (
     EvalScale,
     PieceValueConstants,
@@ -99,7 +100,7 @@ def _default_db_path() -> str:
 def _white_cp(engine: Engine, board: chess.Board, depth: int) -> int:
     infos = engine.analyse(board, depth=depth, multipv=1)
     cp = info_to_cp(infos[0], board.turn)
-    return cp if board.turn == chess.WHITE else -cp
+    return to_white(cp, board.turn)
 
 
 # --------------------------------------------------------------------------- #

@@ -15,7 +15,7 @@ import chess
 import pytest
 from fastapi.testclient import TestClient
 
-from server import opening_cache
+from server import db, opening_cache
 from server.main import create_app
 
 START = chess.Board().fen()
@@ -241,6 +241,66 @@ def test_an_unreachable_explorer_is_reported_not_raised(
     body = resp.json()
     assert body["sources"]["peers"] == "unavailable"
     assert body["candidates"][0]["signals"]["results"] is None
+
+
+def test_an_unreachable_explorer_is_left_alone_for_a_while(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+
+    def refuse(url: str, ua: str) -> Any:
+        calls.append(url)
+        raise OSError("network is unreachable")
+
+    monkeypatch.setattr(opening_cache, "FETCH_JSON", refuse)
+    client = client_for(create_app(tmp_path / "t.db"))
+    client.app.state.analyze_fn = client.app.state.maia_topk_fn = None
+    for _ in range(3):
+        client.get("/api/opening-book/candidates")
+    assert len(calls) == 1
+    monkeypatch.setattr(opening_cache, "RETRY_SECONDS", 0.0)
+    client.get("/api/opening-book/candidates")
+    assert len(calls) == 3
+
+
+def test_an_old_answer_is_refreshed_and_kept_when_that_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connection = db.connect(tmp_path / "t.db")
+    monkeypatch.setattr(
+        opening_cache, "FETCH_JSON",
+        FakeExplorer({START: explorer_payload(("e2e4", "e4", 5, 5, 5))}),
+    )
+    assert opening_cache.lookup(connection, START)[1] == "network"
+    connection.execute("UPDATE explorer_cache SET fetched_at = datetime('now', '-91 days')")
+
+    monkeypatch.setattr(opening_cache, "FETCH_JSON", lambda url, ua: 1 / 0)
+    payload, source = opening_cache.lookup(connection, START)
+    assert source == "cache" and payload and payload["moves"][0]["uci"] == "e2e4"
+
+    monkeypatch.setattr(
+        opening_cache, "FETCH_JSON",
+        FakeExplorer({START: explorer_payload(("d2d4", "d4", 5, 5, 5))}),
+    )
+    payload, source = opening_cache.lookup(connection, START)
+    assert source == "network" and payload and payload["moves"][0]["uci"] == "d2d4"
+    assert opening_cache.lookup(connection, START)[1] == "cache"
+
+
+def test_the_book_leaves_as_pgn_and_comes_back_the_same(tmp_path: Path) -> None:
+    client = client_for(create_app(tmp_path / "t.db"))
+    pgn = "1. e4 c5 (1... e5 2. Nf3) 2. Nf3 (2. Nc3 Nc6) d6 *"
+    assert client.post("/api/opening-book/import", json={"color": "white", "pgn": pgn}).json()["added"]
+    text = client.get("/api/opening-book/export?color=white").text
+    other = client_for(create_app(tmp_path / "u.db"))
+    other.post("/api/opening-book/import", json={"color": "white", "pgn": text})
+
+    def edges(c: TestClient) -> set[tuple[str, str]]:
+        tree = c.get("/api/opening-book/tree?color=white").json()
+        return {(e["fen"], e["uci"]) for e in tree["edges"]}
+
+    assert edges(other) == edges(client) and len(edges(client)) == 8
+    assert client.get("/api/opening-book/export?color=black").text == ""
 
 
 def test_the_rating_band_is_part_of_the_cache_key(tmp_path: Path) -> None:

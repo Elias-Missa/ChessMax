@@ -1,8 +1,6 @@
-import random
 import sqlite3
 from pathlib import Path
 
-import pytest
 
 from server import db
 from server.selection import roll_bucket, select_next_position

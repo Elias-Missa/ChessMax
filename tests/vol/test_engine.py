@@ -7,6 +7,7 @@ spawn a real Stockfish and are skipped automatically if none is available.
 from __future__ import annotations
 
 import os
+import signal
 from pathlib import Path
 
 import chess
@@ -124,3 +125,15 @@ def test_path_property_requires_enter() -> None:
     engine = Engine(path=os.devnull)
     with pytest.raises(RuntimeError):
         _ = engine.path
+
+
+@pytest.mark.integration
+@requires_stockfish
+def test_a_crashed_engine_is_started_again() -> None:
+    board = chess.Board()
+    with Engine() as eng:
+        before = eng.analyse(board, depth=6, multipv=2)
+        process = eng._engine.transport.get_pid()  # type: ignore[union-attr]
+        os.kill(process, signal.SIGKILL)
+        after = eng.analyse(board, depth=6, multipv=2)
+    assert [i["pv"][0] for i in after] == [i["pv"][0] for i in before]

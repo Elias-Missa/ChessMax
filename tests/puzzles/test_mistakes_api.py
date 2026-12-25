@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,6 @@ from server.mistakes_run import generate_mistakes
 from tests.puzzles.test_mistakes_detect import (
     FENS,
     MISTAKE_PLY,
-    MOVES,
     neutral_white_nodes,
     scripted_analysis,
 )
@@ -183,12 +183,14 @@ def _pgn_with_mistake() -> str:
 
 
 def _fetch_stub(url: str, user_agent: str) -> dict[str, Any]:
+    # This month's archive, always: a fixed one ages out of the lookback window.
+    now = datetime.now(timezone.utc)
     if url.endswith("/games/archives"):
-        return {"archives": ["https://api.chess.com/pub/player/alice/games/2026/06"]}
+        return {"archives": [f"https://api.chess.com/pub/player/alice/games/{now:%Y/%m}"]}
     return {
         "games": [{
             "rules": "chess", "time_class": "blitz", "rated": True,
-            "end_time": 4102444800,  # far-future so it's always within lookback
+            "end_time": int(now.timestamp()),
             "url": "https://chess.com/game/1", "uuid": "uuid-1",
             "pgn": _pgn_with_mistake(),
             "white": {"username": "alice", "rating": 1500, "result": "win"},
@@ -203,6 +205,10 @@ def _install_fake_generate(client: TestClient) -> None:
         {"move": "f3g5", "eval": 300, "pv": ["f3g5", "d7d6"]},
         {"move": "f1c4", "eval": 120},
     ]
+    # Black's answer to the move played, which says whether it allowed a tactic.
+    after = chess.Board(FENS[MISTAKE_PLY])
+    after.push_uci("f1c4")
+    script[after.fen()] = [{"move": "g8f6", "eval": -120, "pv": ["g8f6"]}]
 
     def fake_generate(connection, **kw: Any) -> dict[str, int]:
         return generate_mistakes(

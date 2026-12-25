@@ -2,39 +2,50 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ChessMax — Trainer + Volatility</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>ChessMax</title>
     <link rel="icon"
       href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M9 26h14v3H9zm1.5-3 1-3h9l1 3zM12 18c-2-3 1-6 3-7l-1-3 3-1v3c3 1 6 3 6 8v2H12z' fill='%2339ff14'/></svg>" />
+    <link rel="manifest" href="/static/app/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/static/app/icon-192.png" />
+    <meta name="theme-color" content="#0b0d10" />
     <!-- Chessground layout first; ChessMax theme (green board + Merida pieces) wins after. -->
     <link rel="stylesheet" href="/static/vendor/lichess/chessground.css" />
     <link rel="stylesheet" href="/vendor/chessground/assets/chessground.base.css" />
     <link rel="stylesheet" href="/static/board/theme.css?v=merida" />
+    <link rel="stylesheet" href="/static/shared/core.css" />
     <link rel="stylesheet" href="/static/style.css" />
     <link rel="stylesheet" href="/static/vol/styles.css" />
     <link rel="stylesheet" href="/static/shell.css" />
     <link rel="stylesheet" href="/static/home/styles.css?v=8" />
-    <link rel="stylesheet" href="/static/elo/styles.css" />
-    <link rel="stylesheet" href="/static/eval/styles.css" />
+    <link rel="stylesheet" href="/static/duels/styles.css" />
     <link rel="stylesheet" href="/static/insights/styles.css" />
     <link rel="stylesheet" href="/static/insights/postmortem.css?v=story-3" />
     <link rel="stylesheet" href="/static/insights/cinema.css?v=film-1" />
     <link rel="stylesheet" href="/static/insights/studyplan.css?v=plan-1" />
+    <link rel="stylesheet" href="/static/insights/answers.css" />
     <link rel="stylesheet" href="/static/daily/styles.css?v=1" />
+    <link rel="stylesheet" href="/static/today/styles.css" />
+    <link rel="stylesheet" href="/static/openings/styles.css" />
     <link rel="stylesheet" href="/static/dev/styles.css" />
+    <link rel="stylesheet" href="/static/shared/touch.css" />
   </head>
   <body>
     <div id="bootError" class="boot-error hidden" role="alert"></div>
 
-    <!-- ── Auth gate: covers the app until a session is established ───────── -->
-    <div id="auth-overlay" class="auth-overlay">
+    <!-- Sign-in. Opens over any page that needs an account; the home page and
+         the anonymous game review work without one. -->
+    <div id="auth-overlay" class="auth-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
       <div class="auth-card">
-        <h1 class="auth-title">ChessMax</h1>
+        <h2 class="auth-title" id="auth-title">ChessMax</h2>
         <p class="auth-sub" id="auth-subtitle">Sign in to your account</p>
         <form id="auth-form" class="auth-form" novalidate>
-          <input id="auth-email" type="email" placeholder="Email" autocomplete="username" required />
-          <input id="auth-password" type="password" placeholder="Password" autocomplete="current-password" required />
-          <input id="auth-confirm" type="password" placeholder="Confirm password" autocomplete="new-password" class="hidden" />
+          <label for="auth-email">Email</label>
+          <input id="auth-email" type="email" autocomplete="username" required />
+          <label for="auth-password">Password</label>
+          <input id="auth-password" type="password" autocomplete="current-password" required />
+          <label for="auth-confirm" class="hidden" id="auth-confirm-label">Password again</label>
+          <input id="auth-confirm" type="password" autocomplete="new-password" class="hidden" />
           <p id="auth-error" class="auth-error hidden" role="alert"></p>
           <button id="auth-submit" type="submit" class="auth-submit">Log in</button>
         </form>
@@ -42,56 +53,77 @@
           <span id="auth-toggle-text">No account?</span>
           <button id="auth-toggle-btn" type="button" class="auth-link">Create one</button>
         </p>
+        <p class="auth-toggle"><a class="auth-link" href="/">Look around first</a></p>
       </div>
     </div>
 
-    <!-- ── ChessMax shell: five top-level apps + nested Training / Review ─── -->
+    <!-- Top navigation. On a phone the same links become a bottom bar, with
+         Insights, Duels and the profile behind "More" (shell.css). -->
     <header class="shell-header">
-      <!-- The wordmark is the way home; `data-route` is all shell.js needs. -->
-      <h1 class="shell-title">
-        <button type="button" class="shell-home" data-route="/" aria-label="ChessMax home">ChessMax</button>
-      </h1>
-      <nav class="shell-tabs" role="tablist" aria-label="ChessMax sections">
-        <button class="shell-tab" type="button" role="tab" data-top="home" data-tab="home" data-route="/" aria-selected="false">Home</button>
-        <button class="shell-tab" type="button" role="tab" data-top="daily" data-tab="daily" data-route="/daily" aria-selected="false">Daily</button>
-        <button class="shell-tab active" type="button" role="tab" data-top="puzzles" data-tab="train" data-route="/puzzles" aria-selected="true">Puzzles</button>
-        <button class="shell-tab" type="button" role="tab" data-top="training" data-tab="evalhold" data-route="/training" aria-selected="false">Training</button>
-        <button class="shell-tab" type="button" role="tab" data-top="game-review" data-tab="game" data-route="/game-review" aria-selected="false">Game Review</button>
-        <button class="shell-tab" type="button" role="tab" data-top="insights" data-tab="insights" data-route="/insights" aria-selected="false">Insights</button>
-        <button class="shell-tab shell-tab--accent" type="button" role="tab" data-top="duels" data-tab="eloduels" data-route="/duels" aria-selected="false">Duels</button>
-        <!-- Internal: manual volatility / findability labelling over every
-             stored review position. `margin-left: auto` parks it at the far
-             right, away from the six product tabs. -->
-        <button class="shell-tab shell-tab--dev" type="button" role="tab" data-top="dev" data-tab="dev" data-route="/dev" aria-selected="false" title="Calibration labelling (internal)">Dev</button>
+      <p class="shell-title"><a class="shell-home" href="/" aria-label="ChessMax home">ChessMax</a></p>
+      <nav class="shell-tabs" id="shell-tabs" aria-label="ChessMax sections">
+        <a class="shell-tab" data-top="home" href="/"><span class="shell-tab-icon" aria-hidden="true">⌂</span><span>Home</span></a>
+        <a class="shell-tab" data-top="daily" href="/daily"><span class="shell-tab-icon" aria-hidden="true">☀</span><span>Daily</span></a>
+        <a class="shell-tab" data-top="openings" href="/openings"><span class="shell-tab-icon" aria-hidden="true">♙</span><span>Openings</span></a>
+        <a class="shell-tab" data-top="puzzles" href="/puzzles"><span class="shell-tab-icon" aria-hidden="true">♞</span><span>Puzzles</span></a>
+        <a class="shell-tab" data-top="training" href="/training"><span class="shell-tab-icon" aria-hidden="true">⚔</span><span>Training</span></a>
+        <a class="shell-tab" data-top="game-review" href="/game-review"><span class="shell-tab-icon" aria-hidden="true">♟</span><span>Game Review</span></a>
+        <a class="shell-tab" data-top="insights" href="/insights"><span class="shell-tab-icon" aria-hidden="true">▤</span><span>Insights</span></a>
+        <a class="shell-tab" data-top="duels" href="/duels"><span class="shell-tab-icon" aria-hidden="true">⚑</span><span>Duels</span></a>
+        <a class="shell-tab shell-tab--dev hidden" id="dev-tab" data-top="dev" href="/dev"><span class="shell-tab-icon" aria-hidden="true">⚙</span><span>Dev</span></a>
+        <button type="button" class="shell-tab shell-more" id="shell-more" aria-expanded="false" aria-controls="shell-tabs"><span class="shell-tab-icon" aria-hidden="true">⋯</span><span>More</span></button>
       </nav>
-      <div class="shell-user hidden" id="shell-user-wrap">
-        <span class="shell-user-email" id="shell-user"></span>
-        <button class="shell-logout" id="logout-btn" type="button">Log out</button>
+      <div class="shell-user">
+        <a class="shell-profile hidden" id="shell-user" href="/profile">Profile</a>
+        <button class="shell-logout hidden" id="logout-btn" type="button">Log out</button>
+        <button class="shell-logout hidden" id="login-btn" type="button">Log in</button>
       </div>
     </header>
 
+    <nav id="openings-subnav" class="shell-subnav hidden" aria-label="Openings pages">
+      <a data-tab="op-home" href="/openings">Overview</a>
+      <a data-tab="op-build" href="/openings/build">Build</a>
+      <a data-tab="op-practice" href="/openings/practice">Practise</a>
+      <a data-tab="op-games" href="/openings/games">Your games</a>
+      <a data-tab="op-import" href="/openings/import">Import</a>
+      <a data-tab="op-map" href="/openings/map">Map</a>
+      <a data-tab="op-opponent" href="/openings/opponent">Opponent</a>
+    </nav>
+
     <nav id="training-subnav" class="shell-subnav hidden" aria-label="Training modes">
-      <button type="button" role="tab" data-tab="evalhold" aria-selected="false">Eval Hold</button>
-      <button type="button" role="tab" data-tab="defense" aria-selected="false">Defense Gym</button>
-      <button type="button" role="tab" data-tab="endgame" aria-selected="false">Endgame Arena</button>
-      <button type="button" role="tab" data-tab="forced" aria-selected="false">Forced Lines</button>
-      <button type="button" role="tab" data-tab="guess" aria-selected="false">Guess Eval</button>
-      <button type="button" role="tab" data-tab="mistakes" aria-selected="false">Your Mistakes</button>
-      <button type="button" role="tab" data-tab="playout" aria-selected="false">Play Out</button>
-      <button type="button" role="tab" data-tab="stats" aria-selected="false">Stats</button>
+      <a data-tab="hub" href="/training">Overview</a>
+      <a data-tab="practice" href="/training/practice">Practice</a>
+      <a data-tab="mistakes" href="/training/mistakes">Your Mistakes</a>
+      <a data-tab="debrief" href="/training/debrief">Debrief</a>
+      <a data-tab="safe" href="/training/safe">Is This Safe?</a>
+      <a data-tab="plans" href="/training/plans">Plans</a>
+      <a data-tab="endgame" href="/training/endgame">Endgame Arena</a>
+      <a data-tab="forced" href="/training/forced">Forced Lines</a>
+      <a data-tab="evalhold" href="/training/eval-hold">Eval Hold</a>
+      <a data-tab="defense" href="/training/defense">Defense Gym</a>
+      <a data-tab="guess" href="/training/guess-eval">Guess Eval</a>
+      <a data-tab="playout" href="/training/playout">Play Out</a>
+      <a data-tab="stats" href="/training/stats">Stats</a>
     </nav>
 
     <nav id="game-review-subnav" class="shell-subnav hidden" aria-label="Game Review panels">
-      <button type="button" role="tab" data-tab="game" aria-selected="false">Review</button>
-      <button type="button" role="tab" data-tab="editor" aria-selected="false">Position Editor</button>
-      <button type="button" role="tab" data-tab="library" aria-selected="false">Library</button>
-      <button type="button" role="tab" data-tab="about" aria-selected="false">Why</button>
+      <a data-tab="game" href="/game-review">Review</a>
+      <a data-tab="editor" href="/game-review/editor">Position Editor</a>
+      <a data-tab="library" href="/game-review/library">Library</a>
+      <a data-tab="about" href="/game-review/why">Why</a>
     </nav>
 
     <nav id="duels-subnav" class="shell-subnav hidden" aria-label="Duel modes">
-      <button type="button" role="tab" data-tab="eloduels" aria-selected="false">Guess the Elo</button>
-      <button type="button" role="tab" data-tab="evalduels" aria-selected="false">Guess the Eval</button>
+      <a data-tab="eloduels" href="/duels/elo">Guess the Elo</a>
+      <a data-tab="evalduels" href="/duels/eval">Guess the Eval</a>
     </nav>
+
+    <p id="shell-loading" class="shell-loading hidden" role="status">Loading…</p>
+
+    <!-- Signed-in front page and profile: markup in frontend/today and frontend/profile. -->
+    <div id="today-root" class="hidden"></div>
+    <div id="openings-root" class="hidden"></div>
+    <div id="profile-root" class="hidden"></div>
 
     <!-- ═════════════════════════════ HOME SCREEN ══════════════════════════ -->
     <!-- Landing page at `/`. Every navigation is a <button> that hands off to
@@ -259,13 +291,33 @@
             <span>Volatility</span><i></i><span>Findability 0–100</span><i></i>
             <span>Maia-3 conditioned on your rating</span><i></i><span>Win %, never centipawns</span><i></i>
             <span>4.29M puzzles indexed</span><i></i><span>Leaks priced in rating points</span><i></i>
-            <span>Stockfish depth 20 · MultiPV 6</span><i></i><span>Free and open</span><i></i>
+            <span>Stockfish depth 18 · six lines</span><i></i><span>Free and open</span><i></i>
             <span>Volatility</span><i></i><span>Findability 0–100</span><i></i>
             <span>Maia-3 conditioned on your rating</span><i></i><span>Win %, never centipawns</span><i></i>
             <span>4.29M puzzles indexed</span><i></i><span>Leaks priced in rating points</span><i></i>
-            <span>Stockfish depth 20 · MultiPV 6</span><i></i><span>Free and open</span><i></i>
+            <span>Stockfish depth 18 · six lines</span><i></i><span>Free and open</span><i></i>
           </div>
         </div>
+
+        <!-- ── One puzzle, playable without an account ─────────────────── -->
+        <section class="hm-section hm-try" aria-labelledby="hmTryTitle">
+          <div class="hm-try-board" id="hmTryBoard"></div>
+          <div class="hm-try-copy">
+            <h2 class="hm-section-title" id="hmTryTitle">Your move</h2>
+            <p>Morphy’s game from the panel above, two moves before the end. Can you find what he found?</p>
+            <p class="hm-try-status" id="hmTryStatus" role="status"></p>
+            <form class="hm-try-form" id="hmTryForm">
+              <label for="hmTryMove">Or type a move</label>
+              <input id="hmTryMove" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Nf3" />
+              <button type="submit" class="hm-btn hm-btn--ghost hm-btn--sm">Play</button>
+              <button type="button" class="hm-btn hm-btn--ghost hm-btn--sm" id="hmTryRestart">Start over</button>
+            </form>
+            <p class="hm-cta hidden" id="hmTryMore">
+              <a class="hm-btn hm-btn--primary" href="/puzzles">More puzzles</a>
+              <a class="hm-btn hm-btn--ghost" href="/game-review?example=1">See this game reviewed</a>
+            </p>
+          </div>
+        </section>
 
         <!-- ── The tools ─────────────────────────────────────────────── -->
         <section class="hm-section">
@@ -733,12 +785,9 @@
     <!-- ════════════════════════════ PUZZLES APP ═══════════════════════════ -->
     <!-- `data-view` is authored so the hero/topbar swap is right on first paint;
          `switchTab` keeps it in sync from then on. -->
-    <div id="puzzles-root" data-view="train">
-      <header class="topbar">
-        <div>
-          <p id="topbar-tagline">Decide if there is a tactic — or just make a solid move.</p>
-        </div>
-      </header>
+    <div id="puzzles-root" class="hidden" data-view="train">
+      <header class="topbar"><p id="topbar-tagline"></p>
+        <div class="eg-clock eg-clock--top hidden" aria-hidden="true"><span>Your time</span><b></b></div></header>
 
       <!-- Puzzles home hero — shown on the Puzzles feed only (data-view="train").
            Authored collapsed so the board is full size on first paint; app.js
@@ -815,421 +864,236 @@
       </section>
 
       <main class="layout">
-        <section class="board-panel">
+        <section class="board-panel" aria-label="Board">
           <div id="board" class="board"></div>
+          <p id="board-empty" class="board-empty"></p>
+          <div id="board-actions" class="board-actions"></div>
+          <div class="board-tools">
+            <button type="button" class="btn-ghost" id="board-flip">Flip board</button>
+            <button type="button" class="btn-ghost" id="calc-toggle" aria-pressed="false"
+              title="Move pieces freely to work out a line. The real position comes back when you stop.">Calculate</button>
+            <form id="move-form" autocomplete="off">
+              <label class="cm-sr" for="move-input">Type a move, for example Nf3</label>
+              <input id="move-input" type="text" placeholder="Move: Nf3" autocapitalize="off" spellcheck="false" />
+            </form>
+          </div>
         </section>
 
         <section class="side-panel">
+          <!-- ── Puzzles ───────────────────────────────────────────────── -->
           <section id="view-train" class="view">
             <div class="card puzzle-rating-card">
               <div class="puzzle-rating">
                 <span class="puzzle-rating-label">Puzzle rating</span>
-                <div class="puzzle-rating-row">
-                  <strong id="rating">1500</strong>
-                  <span id="rating-delta" class="puzzle-rating-delta"></span>
-                </div>
+                <div class="puzzle-rating-row"><strong id="rating">1500</strong><span id="rating-delta" class="puzzle-rating-delta"></span></div>
               </div>
               <div class="puzzle-turn" id="turn-chip" data-side="w">
                 <span class="puzzle-turn-dot" aria-hidden="true"></span>
                 <span class="puzzle-turn-text"><strong id="side-to-move">-</strong> to move</span>
               </div>
             </div>
-
-            <div class="puzzle-session" aria-label="This session">
+            <div class="card hidden" id="practice-active">
+              <div class="mode-title-row"><h3>Practice: <span id="practice-label"></span></h3><span class="chip">not rated</span></div>
+              <button type="button" class="btn-ghost btn-wide" id="practice-stop">Back to rated puzzles</button>
+            </div>
+            <div class="puzzle-session" id="puzzle-session" aria-label="This session">
               <div><span class="label">Seen</span><strong id="session-seen">0</strong></div>
               <div><span class="label">Solved</span><strong id="session-solved">0</strong></div>
               <div><span class="label">Streak</span><strong id="session-streak">0</strong></div>
             </div>
-
             <div class="card puzzle-prompt-card">
-              <p id="status">Loading first puzzle…</p>
-              <div id="feedback" class="feedback hidden"></div>
+              <p id="status" data-status>Loading…</p>
+              <div id="feedback" class="feedback hidden" aria-live="polite"></div>
+              <button id="next-button" type="button" class="btn-primary btn-wide hidden">Next puzzle</button>
+              <div class="btn-row">
+                <button id="hint-button" type="button" class="btn-ghost" title="Marks the piece to move. The puzzle is then not rated.">Hint</button>
+                <button id="reveal-button" type="button" class="btn-ghost" title="Counts as a miss.">Show answer</button>
+                <button id="skip-button" type="button" class="btn-ghost">Skip</button>
+                <button id="retry-button" type="button" class="btn-ghost hidden">Try again</button>
+                <button id="replay-button" type="button" class="btn-ghost hidden">Show the line</button>
+              </div>
               <div id="playout-start" class="playout-start hidden">
-                <label for="maia-rating">Opponent rating</label>
-                <select id="maia-rating">
-                  <option value="1100">Maia 1100</option>
-                  <option value="1300">Maia 1300</option>
-                  <option value="1500">Maia 1500</option>
-                  <option value="1700">Maia 1700</option>
-                  <option value="1900">Maia 1900</option>
-                </select>
-                <button id="playout-button" type="button">Play it out</button>
+                <label for="maia-rating">Play it out against</label>
+                <select id="maia-rating"></select>
+                <button id="playout-button" type="button" class="btn-secondary">Start</button>
               </div>
-              <button id="next-button" type="button" disabled>Next Puzzle</button>
             </div>
+            <details class="card" id="practice-picker">
+              <summary>Practise one theme</summary>
+              <form id="practice-form">
+                <label class="field-row"><span>Theme</span><select id="practice-theme"><option value="">Any</option></select></label>
+                <label class="field-row"><span>Opening</span><select id="practice-opening"><option value="">Any</option></select></label>
+                <label class="field-row"><span>Difficulty</span><select id="practice-level">
+                  <option value="">Around my rating</option><option value="easier">Easier</option>
+                  <option value="level">Close to my rating</option><option value="harder">Harder</option></select></label>
+                <p class="hint">Practice is not rated, because knowing the theme gives half the answer away.</p>
+                <button type="submit" class="btn-secondary btn-wide">Start practice</button>
+              </form>
+            </details>
           </section>
 
-          <!-- ── Eval Hold ─────────────────────────────────────────────── -->
-          <section id="view-evalhold" class="view hidden">
-            <div class="card mode-header-card">
-              <div class="mode-title-row">
-                <h3>Eval Hold</h3>
-                <span class="streak-badge" id="evalhold-streak-badge" title="Current survival streak">streak 0</span>
-              </div>
-              <p class="mode-desc">Play N consecutive moves without ever dropping more than the ceiling. One slip ends the run.</p>
-            </div>
-
-            <div class="card" id="evalhold-setup">
-              <div class="field-row">
-                <label for="evalhold-moves">Moves to survive</label>
-                <select id="evalhold-moves">
-                  <option value="3">3</option>
-                  <option value="5" selected>5</option>
-                  <option value="8">8</option>
-                  <option value="12">12</option>
-                </select>
-              </div>
-              <div class="field-row">
-                <label for="evalhold-threshold">Drop ceiling</label>
-                <select id="evalhold-threshold">
-                  <option value="50">50 cp — strict</option>
-                  <option value="100" selected>100 cp — default</option>
-                  <option value="150">150 cp — relaxed</option>
-                </select>
-              </div>
-              <div class="field-row">
-                <label for="evalhold-opponent">Opponent</label>
-                <select id="evalhold-opponent">
-                  <option value="1100">Maia 1100</option>
-                  <option value="1300">Maia 1300</option>
-                  <option value="1500" selected>Maia 1500</option>
-                  <option value="1700">Maia 1700</option>
-                  <option value="1900">Maia 1900</option>
-                </select>
-              </div>
-              <button id="evalhold-start" type="button" class="btn-primary">Start run</button>
-            </div>
-
-            <div class="card hidden" id="evalhold-live">
-              <div class="hold-progress">
-                <div class="hold-progress-track"><div class="hold-progress-fill" id="evalhold-progress"></div></div>
-                <span class="hold-progress-label" id="evalhold-counter">0 / 5</span>
-              </div>
-              <div class="meta-row"><span>Baseline eval</span><strong id="evalhold-baseline">—</strong></div>
-              <div class="meta-row"><span>Last move</span><strong id="evalhold-last-delta">—</strong></div>
-              <p id="evalhold-status" class="mode-status">Your move.</p>
-              <button id="evalhold-giveup" type="button" class="btn-ghost">Give up</button>
-            </div>
-
-            <div id="evalhold-feedback" class="feedback hidden"></div>
-
-            <div class="card">
-              <div class="stats-grid">
-                <div><span class="label">Runs</span><strong id="evalhold-total">0</strong></div>
-                <div><span class="label">Passed</span><strong id="evalhold-passed">0</strong></div>
-                <div><span class="label">Streak</span><strong id="evalhold-streak">0</strong></div>
-                <div><span class="label">Best streak</span><strong id="evalhold-best-streak">0</strong></div>
-              </div>
-            </div>
-          </section>
-
-          <!-- ── Defense Gym ───────────────────────────────────────────── -->
-          <section id="view-defense" class="view hidden">
-            <div class="card mode-header-card">
-              <div class="mode-title-row">
-                <h3>Defense Gym</h3>
-                <span class="streak-badge" id="defense-streak-badge" title="Current survival streak">streak 0</span>
-              </div>
-              <p class="mode-desc">You start worse (about −1 to −2). The goal flips from winning to surviving: don't let the eval collapse.</p>
-            </div>
-
-            <div class="card" id="defense-setup">
-              <div class="field-row">
-                <label for="defense-moves">Moves to hold</label>
-                <select id="defense-moves">
-                  <option value="4">4</option>
-                  <option value="6" selected>6</option>
-                  <option value="8">8</option>
-                  <option value="12">12</option>
-                </select>
-              </div>
-              <div class="field-row">
-                <label for="defense-threshold">Collapse floor</label>
-                <select id="defense-threshold">
-                  <option value="75">75 cp — strict</option>
-                  <option value="100" selected>100 cp — default</option>
-                  <option value="150">150 cp — relaxed</option>
-                </select>
-              </div>
-              <div class="field-row">
-                <label for="defense-opponent">Opponent</label>
-                <select id="defense-opponent">
-                  <option value="1100">Maia 1100</option>
-                  <option value="1300">Maia 1300</option>
-                  <option value="1500" selected>Maia 1500</option>
-                  <option value="1700">Maia 1700</option>
-                  <option value="1900">Maia 1900</option>
-                </select>
-              </div>
-              <button id="defense-start" type="button" class="btn-primary">Find a bad position</button>
-            </div>
-
-            <div class="card hidden" id="defense-live">
-              <div class="hold-progress">
-                <div class="hold-progress-track"><div class="hold-progress-fill" id="defense-progress"></div></div>
-                <span class="hold-progress-label" id="defense-counter">0 / 6</span>
-              </div>
-              <div class="meta-row"><span>Starting eval</span><strong id="defense-baseline">—</strong></div>
-              <div class="meta-row"><span>Current eval</span><strong id="defense-current">—</strong></div>
-              <p id="defense-status" class="mode-status">Hold the line.</p>
-              <button id="defense-giveup" type="button" class="btn-ghost">Resign</button>
-            </div>
-
-            <div id="defense-feedback" class="feedback hidden"></div>
-
-            <div class="card">
-              <div class="stats-grid">
-                <div><span class="label">Runs</span><strong id="defense-total">0</strong></div>
-                <div><span class="label">Held</span><strong id="defense-passed">0</strong></div>
-                <div><span class="label">Streak</span><strong id="defense-streak">0</strong></div>
-                <div><span class="label">Best streak</span><strong id="defense-best-streak">0</strong></div>
-              </div>
-            </div>
-          </section>
+          <!-- Built by frontend/trainer/hold.js and practice.js -->
+          <section id="view-evalhold" class="view hidden"></section>
+          <section id="view-defense" class="view hidden"></section>
+          <section id="view-practice" class="view hidden"></section>
+          <section id="view-mistakes" class="view hidden"></section>
+          <section id="view-safe" class="view hidden"></section>
+          <section id="view-debrief" class="view hidden"></section>
+          <section id="view-plans" class="view hidden"></section>
 
           <!-- ── Forced Lines ──────────────────────────────────────────── -->
           <section id="view-forced" class="view hidden">
             <div class="card mode-header-card">
-              <div class="mode-title-row">
-                <h3>Forced Lines</h3>
-                <span class="streak-badge" id="forced-streak-badge" title="Current streak">streak 0</span>
-              </div>
-              <p class="mode-desc">Calculate first, move second. Enter the entire line — your moves <em>and</em> the opponent's best replies — then submit it for validation.</p>
+              <div class="mode-title-row"><h3>Forced Lines</h3><span class="streak-badge" id="forced-streak-badge">streak 0</span></div>
+              <p class="mode-desc">Calculate first, move second. Enter the whole line, your moves <em>and</em> the best replies, then have it checked.</p>
             </div>
-
             <div class="card">
-              <div class="meta-row"><span>Line length</span><strong id="forced-ply-count">—</strong></div>
+              <div class="meta-row"><span>Line</span><strong id="forced-ply-count">—</strong></div>
+              <div class="meta-row"><span>Puzzle rating</span><strong id="forced-rating">—</strong></div>
               <div class="meta-row"><span>Entered</span><strong id="forced-entered">0</strong></div>
               <ol id="forced-line" class="move-list forced-line-list"></ol>
               <div class="btn-row">
                 <button id="forced-undo" type="button" class="btn-ghost" disabled>Undo</button>
-                <button id="forced-reset" type="button" class="btn-ghost" disabled>Reset</button>
+                <button id="forced-reset" type="button" class="btn-ghost" disabled>Start over</button>
               </div>
-              <button id="forced-submit" type="button" class="btn-primary" disabled>Submit line</button>
-              <button id="forced-next" type="button" class="btn-secondary">New puzzle</button>
+              <button id="forced-submit" type="button" class="btn-primary btn-wide" disabled>Check line</button>
+              <button id="forced-next" type="button" class="btn-secondary btn-wide">New puzzle</button>
             </div>
-
-            <div id="forced-feedback" class="feedback hidden"></div>
-
-            <div class="card">
-              <div class="stats-grid">
-                <div><span class="label">Attempts</span><strong id="forced-total">0</strong></div>
-                <div><span class="label">Solved</span><strong id="forced-passed">0</strong></div>
-                <div><span class="label">Streak</span><strong id="forced-streak">0</strong></div>
-              </div>
+            <div id="forced-feedback" class="feedback hidden" aria-live="polite" data-status></div>
+            <div class="card stats-grid">
+              <div><span class="label">Attempts</span><strong id="forced-total">0</strong></div>
+              <div><span class="label">Solved</span><strong id="forced-passed">0</strong></div>
+              <div><span class="label">Streak</span><strong id="forced-streak">0</strong></div>
             </div>
           </section>
 
-          <!-- ── Eval + Sharpness Guess ────────────────────────────────── -->
+          <!-- ── Guess Eval ────────────────────────────────────────────── -->
           <section id="view-guess" class="view hidden">
             <div class="card mode-header-card">
-              <div class="mode-title-row">
-                <h3>Eval &amp; Sharpness Guess</h3>
-              </div>
-              <p class="mode-desc">No bars, no hints. Read the position, then guess the engine eval and the volatility score.</p>
+              <div class="mode-title-row"><h3>Guess Eval</h3></div>
+              <p class="mode-desc">Read the position, then say who is better and how sharp it is. <span id="guess-side"></span></p>
             </div>
-
-            <div class="card" id="guess-inputs">
+            <div class="card">
               <div class="guess-slider-block">
-                <div class="guess-slider-head">
-                  <label for="guess-eval">Eval (White POV)</label>
-                  <strong id="guess-eval-value" class="guess-value">0.00</strong>
-                </div>
+                <div class="guess-slider-head"><label for="guess-eval">Evaluation (plus is White)</label><strong id="guess-eval-value" class="guess-value">+0.00</strong></div>
                 <input type="range" id="guess-eval" min="-800" max="800" step="10" value="0" />
                 <div class="guess-scale"><span>−8</span><span>0</span><span>+8</span></div>
               </div>
               <div class="guess-slider-block">
-                <div class="guess-slider-head">
-                  <label for="guess-sharp">Sharpness</label>
-                  <strong id="guess-sharp-value" class="guess-value">50</strong>
-                </div>
+                <div class="guess-slider-head"><label for="guess-sharp">Sharpness</label><strong id="guess-sharp-value" class="guess-value">50</strong></div>
                 <input type="range" id="guess-sharp" min="0" max="100" step="1" value="50" />
-                <div class="guess-scale"><span>calm</span><span>50</span><span>knife-edge</span></div>
+                <div class="guess-scale"><span>calm</span><span>50</span><span>one move decides</span></div>
               </div>
-              <button id="guess-submit" type="button" class="btn-primary">Lock in guess</button>
-              <button id="guess-next" type="button" class="btn-secondary">Skip position</button>
+              <button id="guess-submit" type="button" class="btn-primary btn-wide" disabled>Lock in guess</button>
+              <button id="guess-next" type="button" class="btn-secondary btn-wide">Skip position</button>
             </div>
-
-            <div id="guess-reveal" class="card hidden"></div>
-
-            <div class="card">
-              <h3 class="card-title">Calibration over time</h3>
-              <div class="guess-chart-block">
-                <span class="label">Eval — guess vs actual</span>
-                <canvas id="guess-eval-chart" height="150"></canvas>
-              </div>
-              <div class="guess-chart-block">
-                <span class="label">Sharpness — guess vs actual</span>
-                <canvas id="guess-sharp-chart" height="150"></canvas>
-              </div>
+            <div id="guess-reveal" class="card hidden" aria-live="polite" data-status></div>
+            <div class="card hidden" id="guess-charts">
+              <h3 class="card-title">Your guesses against the engine</h3>
+              <p class="hint" id="guess-bias"></p>
+              <span class="label">Evaluation</span>
+              <div class="guess-chart"><canvas id="guess-eval-chart"></canvas></div>
+              <span class="label">Sharpness</span>
+              <div class="guess-chart"><canvas id="guess-sharp-chart"></canvas></div>
             </div>
           </section>
 
-          <!-- ── Your Mistakes ─────────────────────────────────────────── -->
-          <section id="view-mistakes" class="view hidden">
-            <div class="card mode-header-card">
-              <div class="mode-title-row">
-                <h3>Your Mistakes</h3>
-                <span class="streak-badge" id="mistakes-bucket-badge" title="Puzzle type">—</span>
-              </div>
-              <p class="mode-desc">Puzzles mined from your own games on Chess.com or Lichess — the wins you missed and the moves you blundered. Solve it, then see what you actually played, side by side with the right move.</p>
-            </div>
-
-            <div class="card" id="mistakes-generate">
-              <p class="mode-status" id="mistakes-gen-status">Mine puzzles from your Chess.com games on the Insights tab, then practice them here.</p>
-              <button id="mistakes-to-insights" type="button" class="btn-secondary">Open Insights</button>
-              <!-- Hidden username kept for API prefill compatibility -->
-              <input type="hidden" id="mistakes-username" value="" />
-              <button id="mistakes-generate-btn" type="button" class="hidden" aria-hidden="true">Generate</button>
-            </div>
-
-            <div class="card">
-              <p id="mistakes-prompt" class="mode-status">Generate puzzles from Insights to begin.</p>
-              <div id="mistakes-feedback" class="feedback hidden"></div>
-              <button id="mistakes-next" type="button" disabled>Next mistake</button>
-            </div>
-          </section>
-
-          <!-- ── Endgame Arena ──────────────────────────────────────────── -->
-          <!-- Mined endgames played out against a laddered Maia: drawn at your
-               level, winning against the level above, losing against the one
-               below. The draw offer is the teaching mechanism — Maia only
-               accepts when it is not winning. -->
+          <!-- ── Endgame Arena ─────────────────────────────────────────── -->
           <section id="view-endgame" class="view hidden">
             <div class="card eg-card">
               <div class="eg-head">
-                <div class="eg-title">
-                  <span class="eg-badge" id="eg-bucket-badge" data-bucket="">—</span>
-                  <strong id="eg-headline">Endgame Arena</strong>
-                </div>
-                <p class="eg-scope" id="eg-scope">
-                  Drawn endings against your own level, won ones against the level
-                  above, lost ones against the level below. Hold, convert, or save.
-                </p>
+                <div class="eg-title"><span class="eg-badge" id="eg-bucket-badge" data-bucket="">Arena</span><strong id="eg-headline">Endgame Arena</strong></div>
+                <p class="eg-scope" id="eg-scope">Level endings against your own level, won ones against the level above, lost ones against the level below.</p>
               </div>
-
               <div class="eg-pickers" id="eg-pickers">
                 <button type="button" class="eg-pick" data-bucket="">Surprise me</button>
                 <button type="button" class="eg-pick" data-bucket="drawn">Hold a draw</button>
                 <button type="button" class="eg-pick" data-bucket="winning">Convert a win</button>
                 <button type="button" class="eg-pick" data-bucket="losing">Save a loss</button>
               </div>
-
-              <div class="meta-row">
-                <span>Opponent</span>
-                <strong id="eg-opponent">—</strong>
-              </div>
-              <div class="meta-row">
-                <span>From</span>
-                <strong id="eg-source">—</strong>
-              </div>
-              <div class="meta-row">
-                <span>Takebacks</span>
-                <strong id="eg-takebacks">0</strong>
-              </div>
-
-              <label class="eg-toggle" for="eg-analysis-toggle">
-                <input type="checkbox" id="eg-analysis-toggle" />
-                <span>Live analysis</span>
-                <em class="eg-legend">
-                  <i class="eg-key eg-key--best"></i>engine
-                  <i class="eg-key eg-key--human"></i>your level
-                </em>
-              </label>
-
-              <div class="eg-actions">
-                <button type="button" id="eg-takeback" class="eg-ghost" disabled>Take back</button>
-                <button type="button" id="eg-draw" class="eg-ghost" disabled>Offer draw</button>
-                <button type="button" id="eg-resign" class="eg-ghost" disabled>Resign</button>
-              </div>
-
-              <p class="eg-status" id="eg-status">Pick a challenge to begin.</p>
-
-              <!-- Shown once the game is over: what it was, what you did with
-                   it, and a hand-off into the full review. -->
-              <div class="eg-result hidden" id="eg-result">
-                <strong id="eg-result-title">—</strong>
-                <p id="eg-result-detail"></p>
-                <div class="eg-result-actions">
-                  <button type="button" id="eg-again" class="eg-primary">Another</button>
-                  <button type="button" id="eg-analyse" class="eg-ghost">Full review</button>
+              <label class="field-row"><span>Classic endings</span><select id="eg-study"><option value="">Choose…</option></select></label>
+              <label class="field-row"><span>Your time for the whole ending</span><select id="eg-clock">
+                <option value="">No clock</option><option value="30">30 seconds</option><option value="60">1 minute</option>
+                <option value="120">2 minutes</option><option value="180">3 minutes</option></select></label>
+              <p class="eg-status" id="eg-status" data-status></p>
+              <div class="eg-live hidden" id="eg-live">
+                <div class="eg-clock eg-clock--side hidden"><span>Your time</span><b id="eg-clock-left" role="timer">—</b></div>
+                <div class="meta-row"><span>Opponent</span><strong id="eg-opponent">—</strong></div>
+                <p class="hint" id="eg-note"></p>
+                <div class="meta-row"><span>From</span><strong id="eg-source">—</strong></div>
+                <div class="meta-row" id="eg-takebacks-row"><span>Takebacks</span><strong id="eg-takebacks">0</strong></div>
+                <label class="eg-toggle" id="eg-analysis-row">
+                  <input type="checkbox" id="eg-analysis-toggle" /><span>Show best moves</span>
+                  <em class="eg-legend"><i class="eg-key eg-key--best"></i>engine <i class="eg-key eg-key--human"></i>your level</em>
+                </label>
+                <div class="eg-actions">
+                  <button type="button" id="eg-takeback" class="btn-ghost">Take back</button>
+                  <button type="button" id="eg-draw" class="btn-ghost">Offer draw</button>
+                  <button type="button" id="eg-resign" class="btn-ghost">Resign</button>
                 </div>
               </div>
-
+              <div class="eg-result hidden" id="eg-result" aria-live="polite">
+                <strong id="eg-result-title"></strong><p id="eg-result-detail"></p>
+                <div class="eg-result-actions">
+                  <button type="button" id="eg-again" class="btn-primary">Another</button>
+                  <button type="button" id="eg-analyse" class="btn-ghost">Full review</button>
+                </div>
+              </div>
               <div class="eg-record" id="eg-record"></div>
             </div>
           </section>
 
+          <!-- ── Play Out ──────────────────────────────────────────────── -->
           <section id="view-playout" class="view hidden">
+            <details class="card" id="playout-new" open>
+              <summary>Play from any position</summary>
+              <form id="playout-form">
+                <label class="field-stack"><span>Position (FEN)</span><input id="playout-fen" type="text" required spellcheck="false" placeholder="Paste a FEN" /></label>
+                <label class="field-row"><span>You play</span><select id="playout-color"><option value="w">White</option><option value="b">Black</option></select></label>
+                <label class="field-row"><span>Opponent rating</span><select id="playout-rating"></select></label>
+                <button type="submit" class="btn-primary btn-wide">Start game</button>
+              </form>
+            </details>
             <div class="card">
-              <div class="meta-row">
-                <span>Opponent</span>
-                <strong id="playout-engine">-</strong>
-              </div>
-              <div class="meta-row">
-                <span>Status</span>
-                <strong id="playout-status">Start from a finished puzzle.</strong>
-              </div>
-              <div class="meta-row">
-                <span>Move</span>
-                <strong id="playout-move-counter">0 / 0</strong>
-              </div>
+              <div class="meta-row"><span>Opponent</span><strong id="playout-engine">—</strong></div>
+              <p class="hint" id="playout-note"></p>
+              <p class="mode-status" id="playout-status" data-status></p>
               <div class="playout-nav">
-                <button id="playout-prev-button" type="button">◀ Prev</button>
-                <button id="playout-next-button" type="button">Next ▶</button>
+                <button id="playout-prev-button" type="button" class="btn-ghost" aria-label="Previous move">◀</button>
+                <span id="playout-move-counter">0 / 0</span>
+                <button id="playout-next-button" type="button" class="btn-ghost" aria-label="Next move">▶</button>
+              </div>
+              <div class="btn-row">
+                <button id="playout-takeback-button" type="button" class="btn-ghost" disabled>Take back</button>
+                <button id="playout-end-button" type="button" class="btn-ghost" disabled>End game</button>
+                <button id="playout-review-button" type="button" class="btn-secondary hidden">Review this game</button>
               </div>
             </div>
-            <div class="card">
-              <button id="playout-end-button" type="button" disabled>End game</button>
-              <button id="playout-takeback-button" type="button" disabled>Take back</button>
-              <button id="playout-back-button" type="button">Back to Train</button>
-            </div>
-            <div class="card">
-              <h3>Move list</h3>
-              <ol id="playout-moves" class="move-list"></ol>
-            </div>
+            <div class="card"><h3 class="card-title">Moves</h3><ol id="playout-moves" class="move-list"></ol></div>
           </section>
 
+          <!-- ── Training overview ─────────────────────────────────────── -->
+          <section id="view-hub" class="view hidden">
+            <h2 class="hub-title">What do you want to work on?</h2>
+            <p class="mode-status" data-status></p>
+            <div class="hub-cards" id="hub-cards"></div>
+          </section>
+
+          <!-- ── Stats ─────────────────────────────────────────────────── -->
           <section id="view-stats" class="view hidden">
-            <div class="card">
-              <div class="stats-grid">
-                <div>
-                  <span class="label">Overall accuracy</span>
-                  <strong id="stats-overall">-</strong>
-                </div>
-                <div>
-                  <span class="label">Quiet accuracy</span>
-                  <strong id="stats-quiet">-</strong>
-                </div>
-                <div>
-                  <span class="label">Tactical accuracy</span>
-                  <strong id="stats-tactical">-</strong>
-                </div>
-                <div>
-                  <span class="label">Playout record</span>
-                  <strong id="stats-playouts">-</strong>
-                </div>
-              </div>
+            <p class="mode-status" data-status></p>
+            <div class="card stats-grid" id="stats-ratings"></div>
+            <div class="card stats-grid">
+              <div><span class="label">All puzzles</span><strong id="stats-overall">—</strong></div>
+              <div><span class="label">Tactics</span><strong id="stats-tactical">—</strong></div>
+              <div><span class="label">Quiet moves</span><strong id="stats-quiet">—</strong></div>
+              <div><span class="label">Playouts</span><strong id="stats-playouts">—</strong></div>
             </div>
-            <div class="card">
-              <h3>Rating history</h3>
-              <canvas id="stats-chart" width="340" height="160"></canvas>
-            </div>
-            <div class="card">
-              <h3>By theme</h3>
-              <ul id="stats-themes" class="stats-list"></ul>
-            </div>
-            <div class="card">
-              <h3>By opening</h3>
-              <ul id="stats-openings" class="stats-list"></ul>
-            </div>
-            <div class="card">
-              <h3>Recent playouts</h3>
-              <ul id="stats-playout-games" class="stats-list"></ul>
-            </div>
+            <div class="card stats-wide"><h3 class="card-title">Rating over time</h3><div id="stats-chart" class="stats-chart"></div></div>
+            <div class="card"><h3 class="card-title">Weakest themes</h3><ul id="stats-themes" class="stats-list"></ul></div>
+            <div class="card"><h3 class="card-title">By opening</h3><ul id="stats-openings" class="stats-list"></ul></div>
+            <div class="card stats-wide"><h3 class="card-title">Recent playouts</h3><ul id="stats-playout-games" class="stats-list"></ul></div>
           </section>
-
-          <p class="hint">Right-click and drag to draw arrows. Right-click a square to mark a circle.</p>
         </section>
       </main>
     </div><!-- /#puzzles-root -->
@@ -1254,30 +1118,35 @@
           <li><span aria-hidden="true">◧</span><div><b>Volatility</b>How much the position punished a wrong move, not just the eval.</div></li>
         </ul>
       </div>
-      <div class="review-landing-form" id="reviewLandingForm">
-        <!-- #pgnDrawer is moved in here while empty, and back to the right
-             panel once a game is loaded. One set of controls, one set of
-             listeners. -->
+      <form class="review-landing-form" id="reviewForm">
+        <label for="pgnInput">The game, as PGN</label>
+        <textarea id="pgnInput" class="pgn-input" rows="8" spellcheck="false"
+          placeholder="Paste a game copied from Chess.com, Lichess or any chess program."></textarea>
+        <label class="file-pick btn-block">
+          <input id="pgnFile" type="file" accept=".pgn,text/plain" />
+          <span>Or open a file</span>
+        </label>
+        <fieldset class="review-side">
+          <legend>You played</legend>
+          <label><input type="radio" name="reviewColor" value="" checked /> Find out from the names</label>
+          <label><input type="radio" name="reviewColor" value="white" /> White</label>
+          <label><input type="radio" name="reviewColor" value="black" /> Black</label>
+        </fieldset>
+        <button type="submit" class="btn btn-primary btn-block">Review this game</button>
+        <p id="reviewFormStatus" class="status" role="status"></p>
         <p class="review-landing-alt">
-          Already reviewed a game?
-          <button type="button" class="review-landing-link" data-vol-tab="library">Open your library</button>
+          <button type="button" id="reviewSample" class="review-landing-link">See an example review</button>
+          <a class="review-landing-link" href="/game-review/library">Open your library</a>
         </p>
-      </div>
+      </form>
     </section>
 
     <!-- ── Board + side panel row ────────────────────────────────────────── -->
     <div class="board-row">
 
-      <!-- Engine lines (left side panel, game tab only) -->
-      <aside class="game-left-panel hidden" data-for="game">
-        <div class="micro-label">Engine lines</div>
-        <ol id="topLinesListGame" class="top-lines-list"></ol>
-      </aside>
-
       <div class="board-wrap">
 
-        <!-- Black player row -->
-        <div class="player-strip">
+        <div class="player-strip" id="stripBlack">
           <span class="piece-dot dark"></span>
           <span class="player-label" id="reviewBlackStripName">Black</span>
         </div>
@@ -1328,10 +1197,18 @@
 
         </div>
 
-        <!-- White player row -->
-        <div class="player-strip">
+        <div class="player-strip" id="stripWhite">
           <span class="piece-dot light"></span>
           <span class="player-label" id="reviewWhiteStripName">White</span>
+        </div>
+
+        <div class="review-navigation hidden" data-for="game" role="group" aria-label="Moves">
+          <button id="reviewFirst" type="button" aria-label="First move">⏮</button>
+          <button id="reviewPrevious" type="button" aria-label="Previous move">◀</button>
+          <span id="reviewMoveCounter">— / —</span>
+          <button id="reviewNext" type="button" aria-label="Next move">▶</button>
+          <button id="reviewLast" type="button" aria-label="Last move">⏭</button>
+          <button id="reviewFlip" type="button" class="review-nav-flip">Flip</button>
         </div>
       </div>
 
@@ -1392,13 +1269,6 @@
           <span class="toggle-label">Auto-analyze on edit</span>
         </label>
 
-        <label class="toggle">
-          <!-- Shared state with #soundsToggle via JS -->
-          <input id="soundsToggleEditor" type="checkbox" checked />
-          <span class="toggle-track"><span class="toggle-knob"></span></span>
-          <span class="toggle-label">Sound effects</span>
-        </label>
-
         <div class="panel-divider"></div>
 
         <section id="volExplain" class="vol-explain" aria-live="polite" aria-label="Volatility explanation">
@@ -1428,270 +1298,150 @@
         </div>
       </aside>
 
-      <!-- ── Game right panel (Chess.com-inspired) ───────────────────── -->
-      <aside class="game-right-panel hidden" data-for="game">
-
-        <!-- 0. Collapsible PGN drawer -->
-        <div class="pgn-drawer" id="pgnDrawer">
-          <button class="pgn-drawer-toggle" id="pgnDrawerToggle" type="button">
-            <span class="pgn-drawer-summary" id="pgnDrawerSummary">Load a PGN to begin</span>
-            <span class="pgn-drawer-chevron">▾</span>
-          </button>
-          <div class="pgn-drawer-body" id="pgnDrawerBody">
-            <label class="file-pick btn-block">
-              <input id="pgnFile" type="file" accept=".pgn,text/plain" />
-              <span>Open file</span>
-            </label>
-            <textarea id="pgnInput" class="pgn-input" rows="4" spellcheck="false"
-              placeholder="Paste a PGN here, or use Open file above…"></textarea>
-            <div class="btn-grid btn-grid-2">
-              <button id="btnLoadPgn" class="btn">Load PGN</button>
-              <button id="btnAnalyzePgn" class="btn btn-primary">Analyze</button>
-            </div>
-            <button id="btnStopPgn" class="btn btn-stop btn-block" disabled>Stop</button>
-            <div class="pgn-drawer-toggles">
-              <label class="toggle">
-                <input id="deepToggleGame" type="checkbox" />
-                <span class="toggle-track"><span class="toggle-knob"></span></span>
-                <span class="toggle-label">Deep analysis</span>
-              </label>
-              <label class="toggle">
-                <input id="arrowToggleGame" type="checkbox" checked />
-                <span class="toggle-track"><span class="toggle-knob"></span></span>
-                <span class="toggle-label">Show best-move arrow</span>
-              </label>
-              <label class="toggle">
-                <input id="soundsToggle" type="checkbox" checked />
-                <span class="toggle-track"><span class="toggle-knob"></span></span>
-                <span class="toggle-label">Sound effects</span>
-              </label>
-              <label class="drawer-select" for="findModeSelect">
-                <span class="drawer-select-label">Findability panel</span>
-                <select id="findModeSelect">
-                  <option value="always" selected>Always show</option>
-                  <option value="2">Only when the best move gains ≥ 2% win</option>
-                  <option value="5">Only when the best move gains ≥ 5% win</option>
-                  <option value="10">Only when the best move gains ≥ 10% win</option>
-                </select>
-              </label>
-              <!-- Contextual piece values on the board. Off by default and
-                   fetched per position on demand: it costs one engine search
-                   per piece, so it is not something to leave running while
-                   arrow-keying through a game. -->
-              <label class="drawer-check" for="pieceValuesToggle">
-                <input type="checkbox" id="pieceValuesToggle" />
-                <span>Show piece values</span>
-              </label>
-              <button id="btnFlipGame" class="btn btn-block">Flip board</button>
-            </div>
-          </div>
+      <!-- ── Review panel ───────────────────────────────────────────────── -->
+      <aside class="game-right-panel hidden" data-for="game" aria-label="Review">
+        <div class="review-status">
+          <span id="gameStatus" class="status" role="status"></span>
+          <button id="btnStopPgn" type="button" class="btn btn-stop hidden">Stop</button>
+          <progress id="reviewProgress" class="hidden" max="1" value="0" aria-label="Analysis progress"></progress>
         </div>
 
-        <!-- 1. Chess.com-style review summary -->
-        <section id="gameStats" class="review-summary hidden" aria-label="Game review summary">
-
-          <!-- Coach bubble -->
-          <!-- Steering advice + the level verdict. Empty and hidden until a
-               ply actually has something to say. -->
-          <div id="reviewNotes" class="review-notes hidden"></div>
-
-          <div id="reviewCoach" class="rs-coach">
-            <span class="rs-coach-avatar" aria-hidden="true">
-              <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
-                <circle cx="20" cy="14.5" r="7.5" fill="#f0d9b8"/>
-                <path d="M8 34c0-6.6 5.4-11 12-11s12 4.4 12 11" fill="#3a4b5c"/>
-                <path d="M12.6 11.5c1-4.6 4.2-6.6 7.4-6.6s6.4 2 7.4 6.6c-2.2-1.2-4.7-1.6-7.4-1.6s-5.2.4-7.4 1.6z" fill="#5a3d2b"/>
-                <rect x="14.5" y="12.8" width="4" height="1.7" rx="0.8" fill="#3a2a1c"/>
-                <rect x="21.5" y="12.8" width="4" height="1.7" rx="0.8" fill="#3a2a1c"/>
-              </svg>
-            </span>
-            <div class="rs-coach-bubble">
-              <p id="reviewCoachText">Analyze a game to receive coaching feedback.</p>
+        <section id="reviewMoveCard" class="review-move-card" aria-live="polite" aria-label="This move">
+          <div id="moveView">
+            <div class="review-move-title-row">
+              <strong id="reviewMoveSan"></strong>
+              <span id="reviewMoveBadge" class="review-move-badge"></span>
+            </div>
+            <p id="reviewMoveCoach" class="review-move-coach"></p>
+            <dl class="review-move-metrics">
+              <div><dt>Evaluation</dt><dd id="reviewMoveEval">—</dd></div>
+              <div><dt>Win chance</dt><dd id="reviewMoveWin">—</dd></div>
+              <div><dt>Accuracy</dt><dd id="reviewMoveAccuracy">—</dd></div>
+              <div><dt>Volatility</dt><dd id="reviewMoveVol">—</dd></div>
+            </dl>
+            <div id="reviewNotes" class="review-notes hidden"></div>
+            <p id="reviewBestMoveRow" class="review-best-move hidden">
+              <span>Best move</span> <strong id="reviewBestMove"></strong>
+            </p>
+            <div id="reviewFindability" class="review-find hidden"></div>
+            <div class="review-actions">
+              <button id="retryStart" type="button" class="btn btn-primary hidden">Try again</button>
+              <button id="saveCard" type="button" class="btn hidden">Save for practice</button>
+              <a id="playFromHere" class="btn" href="/training/playout">Play from here</a>
+            </div>
+            <p id="actionStatus" class="status" role="status"></p>
+          </div>
+          <div id="retryView" class="hidden">
+            <h3 id="retryTitle"></h3>
+            <p id="retryText"></p>
+            <form id="retryForm" class="review-retry-form">
+              <label for="retryMove">Move a piece, or type a move</label>
+              <input id="retryMove" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Nf3" />
+              <button class="btn" type="submit">Play it</button>
+            </form>
+            <div class="review-actions">
+              <button id="retryShow" type="button" class="btn">Show the answer</button>
+              <button id="retryNext" type="button" class="btn btn-primary hidden">Next mistake</button>
+              <button id="retryClose" type="button" class="btn">Back to the review</button>
             </div>
           </div>
+        </section>
 
-          <!-- Opening -->
-          <div id="reviewOpening" class="rs-opening hidden"></div>
+        <section id="moveListWrap" class="move-list-wrap" aria-label="Moves"><ol id="moveList"></ol></section>
 
-          <!-- Eval graph -->
-          <div id="chartWrap" class="rs-graph chart-wrap hidden">
-            <canvas id="chart"></canvas>
-            <div id="heatBand" class="heat-band hidden"></div>
+        <section id="gameStats" class="review-summary hidden" aria-label="The whole game">
+          <p id="reviewCoachText" class="review-coach"></p>
+          <p id="reviewOpening" class="rs-opening hidden"></p>
+          <div class="rs-graph"><canvas id="chart" role="img" aria-label="Win chance and volatility by move"></canvas></div>
+          <p class="rs-graph-key"><span class="key-white">White’s win chance</span> <span class="key-vol">Volatility</span></p>
+          <div class="rs-side" role="group" aria-label="Which side you played">
+            <span>You played</span>
+            <button type="button" class="seg-btn" data-side="white">White</button>
+            <button type="button" class="seg-btn" data-side="black">Black</button>
           </div>
-
-          <!-- Player names header -->
-          <div class="rs-row rs-names-row">
-            <span></span>
-            <span class="rs-player-name" id="reviewWhiteName">White</span>
-            <span class="rs-player-name" id="reviewBlackName">Black</span>
-          </div>
-
-          <!-- Players -->
-          <div class="rs-row rs-players-row">
-            <span class="rs-row-label">Players</span>
-            <div class="rs-player" data-side="white">
-              <span class="rs-avatar rs-avatar--white" aria-hidden="true">♟</span>
-            </div>
-            <div class="rs-player" data-side="black">
-              <span class="rs-avatar rs-avatar--black" aria-hidden="true">♟</span>
-            </div>
-          </div>
-
-          <!-- Accuracy -->
-          <div class="rs-row rs-accuracy-row">
-            <span class="rs-row-label">Accuracy</span>
-            <span class="rs-acc-box" id="statWhiteAcc">—</span>
-            <span class="rs-acc-box" id="statBlackAcc">—</span>
-          </div>
-
-          <div class="rs-divider"></div>
-
-          <!-- Classification breakdown (icon-per-row, count per side) -->
-          <div class="rs-class-table" id="reviewClassTable"></div>
-
-          <!-- Key moments (turning points; click to jump) -->
+          <table class="rs-table">
+            <thead><tr><td></td><th id="reviewWhiteName" scope="col">White</th><th id="reviewBlackName" scope="col">Black</th></tr></thead>
+            <tbody id="reviewClassTable"></tbody>
+          </table>
           <div id="reviewKeyMoments" class="rs-key-moments hidden"></div>
-
-          <div class="rs-avgvol">
-            <span>Average volatility</span>
-            <strong id="statAvgVol">—</strong>
-          </div>
-
-          <button type="button" id="btnStartReview" class="rs-start-btn">Start Review</button>
+          <button type="button" id="retryAll" class="btn btn-primary btn-block hidden"></button>
         </section>
 
-        <section id="reviewMoveCard" class="review-move-card hidden" aria-live="polite">
-          <div class="review-move-card-head">
-            <div>
-              <span class="review-kicker" id="reviewMoveNumber">Move —</span>
-              <div class="review-move-title-row">
-                <strong id="reviewMoveSan">—</strong>
-                <span id="reviewMoveBadge" class="review-move-badge"></span>
-              </div>
-            </div>
-            <div class="review-move-accuracy">
-              <span>Move accuracy</span>
-              <strong id="reviewMoveAccuracy">—</strong>
-            </div>
-          </div>
-          <div class="review-move-metrics">
-            <div><span>Evaluation</span><strong id="reviewMoveEval">—</strong></div>
-            <div><span>Win probability</span><strong id="reviewMoveWin">—</strong></div>
-            <div><span>Expected loss</span><strong id="reviewMoveLoss">—</strong></div>
-          </div>
-          <div id="reviewBestMoveRow" class="review-best-move hidden">
-            <span>Top engine move</span>
-            <strong id="reviewBestMove">—</strong>
-          </div>
-        </section>
+        <details class="review-more">
+          <summary>Engine lines</summary>
+          <ol id="topLinesListGame" class="top-lines-list"></ol>
+        </details>
 
-        <!-- 2. Move explainer card (Chess.com style) -->
-        <section id="volExplainGame" class="move-explainer-card" aria-live="polite" aria-label="Volatility explanation">
-          <div class="move-explainer-head">
-            <span id="volExplainBadgesGame" class="vol-explain-badges"></span>
-            <span id="volExplainSummaryGame" class="move-explainer-summary">
-              Load and analyze a game to see why each move's volatility is what it is.
-            </span>
+        <details class="review-more">
+          <summary>Display and export</summary>
+          <div class="review-options">
+            <label class="toggle">
+              <input id="arrowToggleGame" type="checkbox" checked />
+              <span class="toggle-track"><span class="toggle-knob"></span></span>
+              <span class="toggle-label">Show arrows on mistakes</span>
+            </label>
+            <label class="toggle">
+              <input id="pieceValuesToggle" type="checkbox" />
+              <span class="toggle-track"><span class="toggle-knob"></span></span>
+              <span class="toggle-label">Show what each piece is worth here</span>
+            </label>
+            <label class="drawer-select" for="findModeSelect">
+              <span class="drawer-select-label">“How hard to find”</span>
+              <select id="findModeSelect">
+                <option value="always">Always show</option>
+                <option value="2">When the best move gains 2% or more</option>
+                <option value="5">When the best move gains 5% or more</option>
+                <option value="10">When the best move gains 10% or more</option>
+              </select>
+            </label>
+            <a id="debriefGame" class="btn hidden">Look back on this game</a>
+            <a id="exportPgn" class="btn hidden" download>Download annotated PGN</a>
+            <button type="button" id="shareReview" class="btn hidden">Share this review</button>
+            <button type="button" id="shareStop" class="btn hidden">Stop sharing</button>
+            <p id="shareStatus" class="review-engine-note" role="status"></p>
           </div>
-          <div id="volExplainStackGame" class="vol-explain-stack" hidden>
-            <div class="vol-explain-stack-bar" id="volExplainStackBarGame"></div>
-            <ul class="vol-explain-stack-legend" id="volExplainStackLegendGame"></ul>
-          </div>
-          <p id="volExplainHintGame" class="vol-explain-hint" hidden></p>
-        </section>
+          <p id="engineNote" class="review-engine-note"></p>
+        </details>
 
-        <!-- 3. Move list -->
-        <div id="moveListWrap" class="move-list-wrap hidden">
-          <div class="review-section-title">Moves</div>
-          <div id="moveList"></div>
-        </div>
-
-        <div id="reviewNavigation" class="review-navigation hidden" aria-label="Review navigation">
-          <button id="reviewFirst" type="button" title="First move">⏮</button>
-          <button id="reviewPrevious" type="button" title="Previous move">◀</button>
-          <span id="reviewMoveCounter">— / —</span>
-          <button id="reviewNext" type="button" title="Next move">▶</button>
-          <button id="reviewLast" type="button" title="Last move">⏭</button>
-          <button id="reviewFlip" type="button" class="review-nav-flip" title="Flip board">⇅ Flip</button>
-        </div>
-
-        <div class="panel-status">
-          <span id="gameStatus" class="status"></span>
-          <span id="plyStatus" class="status dim"></span>
-        </div>
+        <button type="button" id="reviewAnother" class="btn btn-block">Review another game</button>
       </aside>
 
     </div><!-- /.board-row -->
 
-    <!-- ── Library panel (saved local analyses) ──────────────────────────── -->
+    <!-- ── Library: every reviewed game ──────────────────────────────────── -->
     <section class="library-panel hidden" data-for="library">
-      <div class="library-drop" id="libraryDrop">
+      <header class="library-head">
         <div>
-          <h2>Saved Games Library</h2>
-          <p>Drop PGNs or ZIPs here, or choose files. Games are analyzed locally and saved to your account.</p>
+          <h1>Your games</h1>
+          <p id="libraryCount">Every game you or a sync has reviewed.</p>
         </div>
-        <label class="file-pick">
-          <input id="libraryFileInput" type="file" accept=".pgn,.zip,text/plain,application/zip" multiple />
-          <span>Import files</span>
-        </label>
-      </div>
+        <a class="btn" href="/profile">Connect Chess.com or Lichess</a>
+      </header>
 
-      <div class="library-paste">
-        <div class="library-paste-header">
-          <h3>Paste PGN</h3>
-          <p>Paste one or more games below. Headers like <code>[White]</code>, <code>[WhiteElo]</code>,
-            <code>[BlackElo]</code> are extracted automatically.
-          </p>
+      <details class="library-import">
+        <summary>Import PGN files or text</summary>
+        <div class="library-drop" id="libraryDrop">
+          <label class="file-pick">
+            <input id="libraryFileInput" type="file" accept=".pgn,.zip,text/plain,application/zip" multiple />
+            <span>Choose files</span>
+          </label>
+          <p>Or drop PGN or ZIP files here. One file can hold many games.</p>
         </div>
-        <textarea id="libraryPgnInput" class="library-pgn-input" rows="8" spellcheck="false"
-          placeholder="[Event &quot;Live Chess&quot;]&#10;[White &quot;Player1&quot;]&#10;[Black &quot;Player2&quot;]&#10;[WhiteElo &quot;1400&quot;]&#10;[BlackElo &quot;1350&quot;]&#10;[Result &quot;1-0&quot;]&#10;&#10;1. e4 e5 2. Nf3 Nc6 ..."></textarea>
-        <button id="btnLibraryPaste" class="btn btn-primary btn-block">Import pasted PGN</button>
-      </div>
-
-      <div id="libraryProgress" class="library-progress hidden"></div>
+        <label for="libraryPgnInput">Or paste one or more games</label>
+        <textarea id="libraryPgnInput" class="library-pgn-input" rows="6" spellcheck="false"></textarea>
+        <button id="btnLibraryPaste" type="button" class="btn btn-primary">Import pasted games</button>
+      </details>
+      <p id="libraryProgress" class="library-progress hidden" role="status"></p>
 
       <div class="library-filters">
-        <label>
-          <span class="micro-label">From</span>
-          <input id="libraryDateFrom" type="date" />
-        </label>
-        <label>
-          <span class="micro-label">To</span>
-          <input id="libraryDateTo" type="date" />
-        </label>
-        <label>
-          <span class="micro-label">Opponent</span>
-          <input id="libraryOpponent" type="search" placeholder="Name" />
-        </label>
-        <label>
-          <span class="micro-label" title="Only show games whose average volatility is at least this">Min avg volatility</span>
-          <input id="libraryMinV" type="number" min="0" max="100" step="1" placeholder="0" />
-        </label>
-        <label>
-          <span class="micro-label">Max avg V</span>
-          <input id="libraryMaxV" type="number" min="0" max="100" step="1" placeholder="100" />
-        </label>
-        <label>
-          <span class="micro-label">Class</span>
-          <select id="libraryClassKey">
-            <option value="">Any</option>
-            <option value="brilliant">Brilliant</option>
-            <option value="great">Great</option>
-            <option value="best">Best</option>
-            <option value="excellent">Excellent</option>
-            <option value="good">Good</option>
-            <option value="book">Book</option>
-            <option value="inaccuracy">Inaccuracy</option>
-            <option value="mistake">Mistake</option>
-            <option value="miss">Miss</option>
-            <option value="blunder">Blunder</option>
-            <option value="practical">Practical</option>
-            <option value="simplification">Simplification</option>
+        <label><span>Player or opening</span><input id="librarySearch" type="search" placeholder="Name" /></label>
+        <label><span>Sort by</span>
+          <select id="libraryOrder">
+            <option value="played">Date played</option>
+            <option value="reviewed">Date reviewed</option>
+            <option value="costliest">Most given away</option>
+            <option value="sharpest">Sharpest</option>
           </select>
-        </label>
-        <label>
-          <span class="micro-label">Min count</span>
-          <input id="libraryClassMin" type="number" min="1" step="1" placeholder="1" />
         </label>
       </div>
 
@@ -1699,27 +1449,18 @@
         <table class="library-table">
           <thead>
             <tr>
-              <th>Date analyzed</th>
-              <th>White</th>
-              <th>Elo</th>
-              <th>Black</th>
-              <th>Elo</th>
-              <th>Result</th>
-              <th>Plies</th>
-              <th>Avg V</th>
-              <th>Eval</th>
-              <th>White acc</th>
-              <th>Black acc</th>
-              <th>Blunders</th>
-              <th>Actions</th>
+              <th scope="col">Played</th><th scope="col">Opponent</th><th scope="col">Result</th>
+              <th scope="col">Opening</th><th scope="col">Accuracy</th><th scope="col">Blunders</th>
+              <th scope="col">Your win chance</th><th scope="col">Sharpness</th><th scope="col"><span class="cm-sr">Actions</span></th>
             </tr>
           </thead>
-          <tbody id="libraryTableBody">
-            <tr>
-              <td colspan="13" class="library-empty">No saved games yet.</td>
-            </tr>
-          </tbody>
+          <tbody id="libraryTableBody"></tbody>
         </table>
+      </div>
+      <div class="library-pages">
+        <button type="button" class="btn" id="libraryBack">Newer</button>
+        <span id="libraryPage"></span>
+        <button type="button" class="btn" id="libraryMore">Older</button>
       </div>
     </section>
 
@@ -2115,198 +1856,48 @@
     </div><!-- /#vol-root -->
 
     <!-- Guess the Elo Duels -->
-    <div id="elo-root" class="hidden">
-      <section class="elo-wrap">
-        <!-- Lobby -->
-        <div id="eloLobby" class="elo-lobby">
-          <div class="elo-hero">
-            <span class="elo-badge">NEW</span>
-            <h1 class="elo-title">Guess the Elo Duels</h1>
-            <p class="elo-sub">
-              You and an opponent watch the <strong>same</strong> game, generated by Maia&#8209;2 at a
-              hidden human rating. You have two minutes to guess it &mdash; <strong>closest wins.</strong>
-            </p>
-          </div>
-          <div class="elo-record-row">
-            <div class="elo-stat"><span id="eloWins">0</span><label>Wins</label></div>
-            <div class="elo-stat"><span id="eloLosses">0</span><label>Losses</label></div>
-            <div class="elo-stat"><span id="eloDraws">0</span><label>Draws</label></div>
-          </div>
-          <button id="eloFindBtn" class="elo-primary elo-find">Find a Match</button>
-          <div id="eloSearching" class="elo-searching hidden">
-            <div class="elo-spinner" aria-hidden="true"></div>
-            <span id="eloSearchText">Searching for an opponent&hellip;</span>
-            <button id="eloCancelBtn" class="elo-ghost">Cancel</button>
-          </div>
-          <p id="eloLobbyError" class="elo-error hidden"></p>
-        </div>
-
-        <!-- Duel -->
-        <div id="eloDuel" class="elo-duel hidden">
-          <div class="elo-duel-board">
-            <div id="eloBoard" class="elo-board cg-wrap"></div>
-            <div class="elo-replay">
-              <button id="eloFirst" title="First move" type="button">&#9198;</button>
-              <button id="eloPrev" title="Previous" type="button">&#9664;</button>
-              <button id="eloPlay" title="Play/pause" type="button" class="elo-play">&#9654;</button>
-              <button id="eloNext" title="Next" type="button">&#9654;</button>
-              <button id="eloLast" title="Last move" type="button">&#9197;</button>
-              <span id="eloMoveLabel" class="elo-move-label">Start</span>
-            </div>
-          </div>
-
-          <aside class="elo-panel">
-            <div class="elo-vs">
-              <span class="elo-vs-you">You</span>
-              <span class="elo-vs-x">vs</span>
-              <span class="elo-vs-opp" id="eloOppName">Opponent</span>
-            </div>
-            <div class="elo-timer" id="eloTimer" data-low="false">2:00</div>
-
-            <div class="elo-guessbox" id="eloGuessBox">
-              <label class="elo-guess-caption">What rating is this game?</label>
-              <div class="elo-guess-val" id="eloGuessVal">1500</div>
-              <input type="range" id="eloGuessSlider" min="600" max="2600" step="25" value="1500" />
-              <div class="elo-guess-scale"><span>600</span><span>1600</span><span>2600</span></div>
-              <button id="eloLockBtn" class="elo-primary">Lock in guess</button>
-              <div class="elo-wait-opp hidden" id="eloWaitOpp">
-                <div class="elo-spinner elo-spinner--sm" aria-hidden="true"></div>
-                Locked in <strong id="eloLockedVal">&mdash;</strong>. Waiting for opponent&hellip;
-              </div>
-            </div>
-
-            <div class="elo-result hidden" id="eloResult">
-              <div class="elo-outcome" id="eloOutcome">&mdash;</div>
-              <div class="elo-reveal-elo">Actual rating: <strong id="eloTrue">&mdash;</strong></div>
-              <div class="elo-scoreline">
-                <div class="elo-score-side">
-                  <label>You</label>
-                  <span id="eloYourGuess">&mdash;</span>
-                  <em id="eloYourPts">&mdash;</em>
-                </div>
-                <div class="elo-score-side elo-score-opp">
-                  <label id="eloOppLabel">Opponent</label>
-                  <span id="eloOppGuess">&mdash;</span>
-                  <em id="eloOppPts">&mdash;</em>
-                </div>
-              </div>
-              <button id="eloAgainBtn" class="elo-primary">Play again</button>
-            </div>
-          </aside>
-        </div>
-      </section>
-    </div><!-- /#elo-root -->
-
-    <!-- Guess the Eval Duels -->
-    <div id="eval-root" class="hidden">
-      <section class="eval-wrap">
-        <!-- Lobby -->
-        <div id="evalLobby" class="eval-lobby">
-          <div class="eval-hero">
-            <span class="eval-badge">1-MIN BATTLE</span>
-            <h1 class="eval-title">Guess the Eval Duels</h1>
-            <p class="eval-sub">
-              You and an opponent view the <strong>same</strong> chess position. You have <strong>60 seconds</strong> to enter your evaluation guess &mdash; <strong>closest wins.</strong>
-            </p>
-          </div>
-          <div class="eval-record-row">
-            <div class="eval-stat"><span id="evalWins">0</span><label>Wins</label></div>
-            <div class="eval-stat"><span id="evalLosses">0</span><label>Losses</label></div>
-            <div class="eval-stat"><span id="evalDraws">0</span><label>Draws</label></div>
-          </div>
-          <button id="evalFindBtn" class="eval-primary eval-find">Find a Match</button>
-          <div id="evalSearching" class="eval-searching hidden">
-            <div class="eval-spinner" aria-hidden="true"></div>
-            <span id="evalSearchText">Searching for an opponent&hellip;</span>
-            <button id="evalCancelBtn" class="eval-ghost">Cancel</button>
-          </div>
-          <p id="evalLobbyError" class="eval-error hidden"></p>
-        </div>
-
-        <!-- Duel -->
-        <div id="evalDuel" class="eval-duel hidden">
-          <div class="eval-duel-board">
-            <div id="evalBoard" class="eval-board cg-wrap"></div>
-          </div>
-
-          <aside class="eval-panel">
-            <div class="eval-vs">
-              <span class="eval-vs-you">You</span>
-              <span class="eval-vs-x">vs</span>
-              <span class="eval-vs-opp" id="evalOppName">Opponent</span>
-            </div>
-            <div class="eval-timer" id="evalTimer" data-low="false">1:00</div>
-
-            <div class="eval-guessbox" id="evalGuessBox">
-              <label class="eval-guess-caption">What is the Stockfish eval of this position?</label>
-              <div class="eval-guess-val" id="evalGuessVal">0.00</div>
-              <input type="range" id="evalGuessSlider" min="-10.00" max="10.00" step="0.10" value="0.00" />
-              <div class="eval-guess-scale"><span>−10.0</span><span>0.00</span><span>+10.0</span></div>
-              <button id="evalLockBtn" class="eval-primary">Lock in guess</button>
-              <div class="eval-wait-opp hidden" id="evalWaitOpp">
-                <div class="elo-spinner elo-spinner--sm" aria-hidden="true"></div>
-                Locked in <strong id="evalLockedVal">&mdash;</strong>. Waiting for opponent&hellip;
-              </div>
-            </div>
-
-            <div class="eval-result hidden" id="evalResult">
-              <div class="eval-outcome" id="evalOutcome">&mdash;</div>
-              <div class="eval-reveal-eval">Actual evaluation: <strong id="evalTrue">&mdash;</strong></div>
-              <div class="eval-scoreline">
-                <div class="eval-score-side">
-                  <label>You</label>
-                  <span id="evalYourGuess">&mdash;</span>
-                  <em id="evalYourPts">&mdash;</em>
-                </div>
-                <div class="eval-score-side eval-score-opp">
-                  <label id="evalOppLabel">Opponent</label>
-                  <span id="evalOppGuess">&mdash;</span>
-                  <em id="evalOppPts">&mdash;</em>
-                </div>
-              </div>
-              <button id="evalAgainBtn" class="eval-primary">Play again</button>
-            </div>
-          </aside>
-        </div>
-      </section>
-    </div><!-- /#eval-root -->
+    <!-- Both duels build their own markup: frontend/duels/duels.js -->
+    <div id="elo-root" class="hidden"></div>
+    <div id="eval-root" class="hidden"></div>
 
     <!-- Insights: chess.com / lichess window + performance intelligence -->
     <div id="insights-root" class="hidden">
       <!-- ── Launcher ─────────────────────────────────────────────────────── -->
       <section class="insights-wrap">
         <header class="insights-hero">
-          <div class="insights-hero-copy">
-            <p class="insights-kicker">Performance intelligence</p>
-            <h1 class="insights-title">Insights</h1>
-            <p class="insights-sub">
-              Every metric a coach would compute, plus the ones only this engine can:
-              realistic <strong>fixable loss</strong>, <strong>critical-moment</strong>
-              performance, and the rating you are leaving on the board.
-            </p>
-          </div>
-          <div class="insights-hero-stats" aria-live="polite">
-            <div class="insights-hero-stat">
-              <span class="label">Games</span>
-              <span class="value" id="insights-stat-games">—</span>
-              <span class="hint">analyzed in this window</span>
-            </div>
-            <div class="insights-hero-stat" title="Winning chances given away on moves a player at your level would realistically have found — summed across every analyzed game.">
-              <span class="label">Fixable loss</span>
-              <span class="value is-accent" id="insights-stat-fixable">—</span>
-              <span class="hint" id="insights-stat-fixable-hint">win% you could have kept</span>
-            </div>
-            <div class="insights-hero-stat">
-              <span class="label">Practice set</span>
-              <span class="value" id="insights-stat-practice">—</span>
-              <span class="hint">positions queued to drill</span>
-            </div>
-          </div>
+          <h1 class="insights-title">Insights</h1>
+          <p class="insights-sub">What your recent games say about how you play, how sure that is, and what to do next.</p>
         </header>
+
+        <!-- One summary and the first thing to do; the other ways in are links. -->
+        <section id="insights-ready" class="insights-ready hidden" aria-live="polite">
+          <div class="insights-ready-main">
+            <p class="insights-ready-sub" id="insights-ready-sub">—</p>
+            <h2 id="insights-ready-title">Your report</h2>
+            <p class="insights-ready-leak" id="insights-ready-leak"></p>
+            <div class="insights-ready-stats" id="insights-ready-stats"></div>
+            <p class="insights-skipped hidden" id="insights-skipped"></p>
+          </div>
+          <div class="insights-ready-cta">
+            <p class="eyebrow">Do this first</p>
+            <h3 id="insights-first-title">—</h3>
+            <p id="insights-first-why"></p>
+            <button type="button" id="insights-first" class="insights-open-btn">Start</button>
+          </div>
+          <nav class="insights-ready-alt" aria-label="Open the report">
+            <button type="button" id="insights-open" class="insights-deep-btn">Why you lose</button>
+            <button type="button" id="insights-plan" class="insights-deep-btn">Study plan</button>
+            <button type="button" id="insights-open-deep" class="insights-deep-btn">All the numbers</button>
+            <button type="button" id="insights-play" class="insights-deep-btn">▶ Play as a film</button>
+            <button type="button" id="insights-again" class="insights-deep-btn">New report</button>
+          </nav>
+        </section>
+
+        <div id="insights-answers" class="an-root hidden"></div>
 
         <form id="insights-form" class="insights-form" novalidate>
           <div class="insights-field">
-            <label for="insights-source">Source</label>
+            <label for="insights-source">Site</label>
             <select id="insights-source">
               <option value="chesscom" selected>Chess.com</option>
               <option value="lichess">Lichess</option>
@@ -2314,67 +1905,62 @@
           </div>
           <div class="insights-field">
             <label for="insights-username">Username</label>
-            <input id="insights-username" type="text" placeholder="your handle" spellcheck="false" autocomplete="off" required />
+            <input id="insights-username" type="text" placeholder="your username" spellcheck="false" autocomplete="off" autocapitalize="none" required />
           </div>
           <div class="insights-field">
-            <label for="insights-window">Window</label>
+            <label for="insights-window">Games from</label>
             <select id="insights-window">
               <option value="7">Last 7 days</option>
               <option value="30" selected>Last 30 days</option>
+              <option value="90">Last 3 months</option>
+              <option value="365">Last year</option>
             </select>
           </div>
           <div class="insights-field">
             <label for="insights-time-class">Time control</label>
             <select id="insights-time-class">
+              <option value="all">All of them</option>
               <option value="blitz" selected>Blitz</option>
               <option value="bullet">Bullet</option>
               <option value="rapid">Rapid</option>
               <option value="daily">Daily</option>
             </select>
           </div>
-          <button id="insights-generate" type="submit" class="insights-primary"
-                  title="Run a new snapshot using the settings above">Generate</button>
+          <div class="insights-field">
+            <label for="insights-rated">Games</label>
+            <select id="insights-rated">
+              <option value="" selected>Rated and unrated</option>
+              <option value="1">Rated only</option>
+            </select>
+          </div>
+          <button id="insights-generate" type="submit" class="insights-primary">New report</button>
           <button id="insights-refresh" type="button" class="insights-ghost" disabled
-                  title="Re-run the report you have open, analyzing only games not already cached">Refresh</button>
+                  title="Make the open report again with your newest games">Update this report</button>
         </form>
 
         <div class="insights-status-row">
-          <p id="insights-status" class="insights-status">Pick a source and handle, then generate.</p>
+          <p id="insights-status" class="insights-status" role="status"></p>
           <div class="insights-progress" id="insights-progress" aria-hidden="true"><i id="insights-progress-bar"></i></div>
-          <p id="insights-cap-note" class="insights-hint hidden">Showing the most recent 300 games in this window.</p>
+          <p id="insights-cap-note" class="insights-hint hidden">Only the most recent 300 games of this period are used.</p>
         </div>
 
-        <!-- Ready card: the gateway into the full-screen dashboard -->
-        <section id="insights-ready" class="insights-ready hidden">
-          <div class="insights-ready-main">
-            <p class="eyebrow">Report ready</p>
-            <h2 id="insights-ready-title">Your report</h2>
-            <p class="insights-ready-sub" id="insights-ready-sub">—</p>
-            <div class="insights-ready-stats" id="insights-ready-stats"></div>
-            <p class="insights-ready-leak" id="insights-ready-leak"></p>
+        <section id="insights-history" class="insights-panel hidden">
+          <div class="insights-panel-head">
+            <h2>From report to report</h2>
+            <select id="insights-history-metric" aria-label="What to show">
+              <option value="score_pct">Score</option>
+              <option value="accuracy">Accuracy</option>
+              <option value="blunders_per_100">Blunders per 100 moves</option>
+              <option value="rating">Rating</option>
+            </select>
           </div>
-          <div class="insights-ready-cta">
-            <button type="button" id="insights-play" class="insights-open-btn insights-play-btn">
-              <svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18">
-                <path d="M7 4.5l13 7.5-13 7.5z" fill="currentColor"/>
-              </svg>
-              <span>Play your report</span>
-            </button>
-            <div class="insights-ready-alt">
-              <button type="button" id="insights-open" class="insights-deep-btn">
-                <span>Why you lose</span>
-              </button>
-              <button type="button" id="insights-plan" class="insights-deep-btn">Study plan</button>
-              <button type="button" id="insights-open-deep" class="insights-deep-btn">Deep dive</button>
-            </div>
-            <p class="insights-ready-hint">Plays itself · <kbd>scroll</kbd> to take over · <kbd>Esc</kbd> to explore</p>
-          </div>
+          <div class="chart-container"><canvas id="chart-history" role="img" aria-label="Your reports over time"></canvas></div>
         </section>
 
         <section class="insights-panel insights-runs">
           <div class="insights-panel-head">
-            <h2>Prior runs</h2>
-            <span class="count" id="insights-run-count">0</span>
+            <h2>Your reports</h2>
+            <span class="count" id="insights-run-count"></span>
           </div>
           <ul id="insights-run-list" class="insights-run-list"></ul>
         </section>
@@ -2395,32 +1981,20 @@
             </div>
           </div>
 
-          <div class="dash-filters" id="dash-filters">
-            <div class="dash-filter-group" data-filter="color">
-              <span class="dash-filter-label">Colour</span>
-              <button type="button" class="dash-chip active" data-filter-color="all">All</button>
-              <button type="button" class="dash-chip" data-filter-color="white">White</button>
-              <button type="button" class="dash-chip" data-filter-color="black">Black</button>
-            </div>
-            <div class="dash-filter-group" data-filter="outcome">
-              <span class="dash-filter-label">Result</span>
-              <button type="button" class="dash-chip active" data-filter-outcome="all">All</button>
-              <button type="button" class="dash-chip" data-filter-outcome="win">Wins</button>
-              <button type="button" class="dash-chip" data-filter-outcome="draw">Draws</button>
-              <button type="button" class="dash-chip" data-filter-outcome="loss">Losses</button>
-            </div>
-            <div class="dash-filter-group" data-filter="band">
-              <span class="dash-filter-label">Opponent</span>
-              <button type="button" class="dash-chip active" data-filter-band="all">All</button>
-              <button type="button" class="dash-chip" data-filter-band="lower">Lower</button>
-              <button type="button" class="dash-chip" data-filter-band="similar">Similar</button>
-              <button type="button" class="dash-chip" data-filter-band="higher">Higher</button>
-            </div>
+          <div class="dash-filters" id="dash-filters" role="group" aria-label="Which games to count">
+            <label class="dash-filter"><span>Colour</span><select data-filter="color"><option value="all">Both</option><option value="white">White</option><option value="black">Black</option></select></label>
+            <label class="dash-filter"><span>Result</span><select data-filter="outcome"><option value="all">Any</option><option value="win">Wins</option><option value="draw">Draws</option><option value="loss">Losses</option></select></label>
+            <label class="dash-filter"><span>Opponent</span><select data-filter="band"><option value="all">Any</option><option value="lower">Lower rated</option><option value="similar">About equal</option><option value="higher">Higher rated</option></select></label>
+            <label class="dash-filter"><span>Opening</span><select data-filter="opening"><option value="all">Any</option></select></label>
+            <label class="dash-filter"><span>Time control</span><select data-filter="time"><option value="all">Any</option></select></label>
+            <label class="dash-filter"><span>Played</span><select data-filter="days"><option value="all">Whole period</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 3 months</option></select></label>
+            <button type="button" id="dash-filter-clear" class="dash-chip hidden">Clear filters</button>
           </div>
 
           <div class="dash-actions">
             <span class="dash-filter-count" id="dash-filter-count"></span>
-            <button type="button" id="dash-practice" class="insights-primary" disabled>Practice mistakes →</button>
+            <button type="button" id="dash-filter-toggle" class="dash-chip" aria-expanded="false" aria-controls="dash-filters">Filters</button>
+            <button type="button" id="dash-practice" class="insights-primary" disabled>Practise your mistakes</button>
           </div>
         </header>
 
@@ -2457,8 +2031,8 @@
                 <article class="dash-card dash-card--span2" id="card-leaks">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Ranked by win% lost per game</p>
-                      <h3>Your biggest leaks</h3>
+                      <p class="eyebrow">What costs you most</p>
+                      <h3>Your weak spots</h3>
                     </div>
                     <span class="dash-badge" title="Computed over every analyzed game in the run">All games</span>
                   </div>
@@ -2476,7 +2050,7 @@
                 <article class="dash-card" id="card-elo">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Realistic headroom</p>
+                      <p class="eyebrow">If the big mistakes had not happened</p>
                       <h3>Rating left on the board</h3>
                     </div>
                   </div>
@@ -2494,7 +2068,7 @@
                 <article class="dash-card" id="card-trend">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Versus your previous run</p>
+                      <p class="eyebrow">Compared with your last report</p>
                       <h3>Progress</h3>
                     </div>
                   </div>
@@ -2537,7 +2111,7 @@
                 <article class="dash-card">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Eval trajectory shape</p>
+                      <p class="eyebrow">Lost games by shape</p>
                       <h3>How your games slip</h3>
                     </div>
                     <span class="dash-badge">All games</span>
@@ -2554,6 +2128,26 @@
                   </div>
                   <div class="chart-container"><canvas id="chart-blunder-timing"></canvas></div>
                 </article>
+                <article class="dash-card dash-card--span2">
+                  <div class="dash-card-head">
+                    <div>
+                      <p class="eyebrow">Lost games</p>
+                      <h3>Where the losses began</h3>
+                    </div>
+                    <span class="dash-badge">All games</span>
+                  </div>
+                  <div id="body-first-slips"></div>
+                </article>
+                <article class="dash-card">
+                  <div class="dash-card-head">
+                    <div>
+                      <p class="eyebrow">Against how your opponents move theirs</p>
+                      <h3>By piece</h3>
+                    </div>
+                    <span class="dash-badge">All games</span>
+                  </div>
+                  <div id="body-pieces"></div>
+                </article>
               </div>
             </section>
 
@@ -2564,8 +2158,8 @@
                 <article class="dash-card dash-card--span2">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Volatility-bucketed performance</p>
-                      <h3>Do you rise to the moment?</h3>
+                      <p class="eyebrow">Quiet, tense and sharp positions</p>
+                      <h3>How you handle sharp positions</h3>
                     </div>
                     <span class="dash-badge">All games</span>
                   </div>
@@ -2574,8 +2168,8 @@
                 <article class="dash-card">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Findability-weighted</p>
-                      <h3>Fixable loss</h3>
+                      <p class="eyebrow">Moves you could have found</p>
+                      <h3>What was avoidable</h3>
                     </div>
                   </div>
                   <div id="body-fixable-loss"></div>
@@ -2583,8 +2177,8 @@
                 <article class="dash-card">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Maia human policy</p>
-                      <h3>How human are your misses?</h3>
+                      <p class="eyebrow">Against players of your rating</p>
+                      <h3>Were the right moves findable?</h3>
                     </div>
                   </div>
                   <div id="body-maia-intuition"></div>
@@ -2592,8 +2186,8 @@
                 <article class="dash-card">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Positions you steer into</p>
-                      <h3>Volatility steering</h3>
+                      <p class="eyebrow">What your moves do to the position</p>
+                      <h3>Calm or sharp?</h3>
                     </div>
                     <span class="dash-badge">All games</span>
                   </div>
@@ -2602,7 +2196,7 @@
                 <article class="dash-card dash-card--span2">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Pattern × findability</p>
+                      <p class="eyebrow">By pattern</p>
                       <h3>Missed tactics</h3>
                     </div>
                     <span class="dash-badge">All games</span>
@@ -2612,12 +2206,22 @@
                 <article class="dash-card">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Mean volatility per game</p>
-                      <h3>Sharpness profile</h3>
+                      <p class="eyebrow">Win rate by kind of game</p>
+                      <h3>Calm games and sharp games</h3>
                     </div>
                     <span class="dash-badge">All games</span>
                   </div>
                   <div id="body-vol-profile"></div>
+                </article>
+                <article class="dash-card dash-card--span2">
+                  <div class="dash-card-head">
+                    <div>
+                      <p class="eyebrow">After an opponent’s mistake</p>
+                      <h3>Chances you were given</h3>
+                    </div>
+                    <span class="dash-badge">All games</span>
+                  </div>
+                  <div id="body-missed-chances"></div>
                 </article>
               </div>
             </section>
@@ -2638,8 +2242,8 @@
                 <article class="dash-card dash-card--span3">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Score, accuracy and post-book quality</p>
-                      <h3>Opening repertoire</h3>
+                      <p class="eyebrow">Score, accuracy and mistakes</p>
+                      <h3>Every opening you played</h3>
                     </div>
                     <div class="dash-seg" id="opening-color-seg">
                       <button type="button" class="dash-seg-btn active" data-opening-color="all">Both</button>
@@ -2652,8 +2256,8 @@
                 <article class="dash-card">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Where prep runs out</p>
-                      <h3>Repertoire depth</h3>
+                      <p class="eyebrow">How long you follow known moves</p>
+                      <h3>Leaving theory</h3>
                     </div>
                   </div>
                   <div id="body-repertoire-depth"></div>
@@ -2680,8 +2284,8 @@
                 <article class="dash-card dash-card--span2">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Winning positions kept, losing ones rescued</p>
-                      <h3>Conversion &amp; resilience</h3>
+                      <p class="eyebrow">Winning positions kept, losing ones saved</p>
+                      <h3>Winning and losing positions</h3>
                     </div>
                     <span class="dash-badge">All games</span>
                   </div>
@@ -2697,6 +2301,16 @@
                   </div>
                   <div id="body-missed-wins"></div>
                 </article>
+                <article class="dash-card dash-card--span3">
+                  <div class="dash-card-head">
+                    <div>
+                      <p class="eyebrow">Your saved repertoire</p>
+                      <h3>Leaving your own book</h3>
+                    </div>
+                    <span class="dash-badge">All games</span>
+                  </div>
+                  <div id="body-book"></div>
+                </article>
               </div>
             </section>
 
@@ -2707,7 +2321,7 @@
                   <div class="dash-card-head">
                     <div>
                       <p class="eyebrow">Win% lost per move as the clock drains</p>
-                      <h3>Scramble decay</h3>
+                      <h3>Low on time</h3>
                     </div>
                     <span class="dash-badge">All games</span>
                   </div>
@@ -2755,12 +2369,22 @@
                 <article class="dash-card dash-card--span3">
                   <div class="dash-card-head">
                     <div>
-                      <p class="eyebrow">Split by rating gap, cross-tabbed with phase</p>
-                      <h3>Opponent-relative performance</h3>
+                      <p class="eyebrow">By rating difference and phase</p>
+                      <h3>Stronger and weaker opponents</h3>
                     </div>
                     <span class="dash-badge">All games</span>
                   </div>
                   <div id="body-opponent-bands"></div>
+                </article>
+                <article class="dash-card dash-card--span3">
+                  <div class="dash-card-head">
+                    <div>
+                      <p class="eyebrow">Your time against the position</p>
+                      <h3>Where the clock goes</h3>
+                    </div>
+                    <span class="dash-badge">All games</span>
+                  </div>
+                  <div id="body-time-use"></div>
                 </article>
               </div>
             </section>
@@ -2770,7 +2394,7 @@
               <div class="dash-card dash-card--flush">
                 <div class="dash-card-head">
                   <div>
-                    <p class="eyebrow">Every analyzed game in this snapshot</p>
+                    <p class="eyebrow">Every game in this report</p>
                     <h3 id="games-title">Games</h3>
                   </div>
                   <input type="search" id="dash-games-search" class="dash-search" placeholder="Filter by opponent, opening or ECO…" />
@@ -2785,9 +2409,9 @@
                         <th data-sort="opening_name">Opening</th>
                         <th data-sort="outcome">Result</th>
                         <th data-sort="accuracy" class="num">Acc.</th>
-                        <th data-sort="total_delta_w" class="num">Δw</th>
+                        <th data-sort="total_delta_w" class="num">Win% lost</th>
                         <th data-sort="blunders" class="num">Blunders</th>
-                        <th>Eval curve</th>
+                        <th>How it went</th>
                         <th>Worst move</th>
                         <th></th>
                       </tr>
@@ -2804,8 +2428,8 @@
               <div class="dash-card dash-card--flush">
                 <div class="dash-card-head">
                   <div>
-                    <p class="eyebrow">Costly and humanly findable — click any card to inspect</p>
-                    <h3>Learnable misses</h3>
+                    <p class="eyebrow">Your costliest mistakes; open one to see the position</p>
+                    <h3>Practice set</h3>
                   </div>
                   <button type="button" id="dash-practice-all" class="insights-primary">Train this set →</button>
                 </div>
@@ -2829,7 +2453,7 @@
             <button type="button" class="pm-tab" data-pm="why">Why you lose</button>
             <button type="button" class="pm-tab" data-pm="how">How to fix it</button>
           </nav>
-          <button type="button" class="pm-deep" data-pm="deep">Deep dive</button>
+          <button type="button" class="pm-deep" data-pm="deep">All the numbers</button>
           <div class="pm-identity" id="pm-identity"></div>
         </header>
         <nav class="pm-secnav hidden" id="pm-secnav" aria-label="Sections on this page"></nav>
@@ -2849,7 +2473,7 @@
         <div class="insights-modal-card">
           <header class="insights-modal-head">
             <div>
-              <span class="insights-modal-eyebrow" id="modal-eyebrow">Flagged miss</span>
+              <span class="insights-modal-eyebrow" id="modal-eyebrow">From your games</span>
               <h3 id="modal-title">Position breakdown</h3>
             </div>
             <button type="button" id="modal-close" class="modal-close-btn" aria-label="Close">&times;</button>
@@ -2862,14 +2486,14 @@
               <div class="modal-meta-card">
                 <div class="meta-row"><span>Move played</span><strong id="modal-move-played">—</strong></div>
                 <div class="meta-row"><span>Best move</span><strong id="modal-move-best" class="accent-green">—</strong></div>
-                <div class="meta-row"><span>Win% lost (Δw)</span><strong id="modal-delta-w">—</strong></div>
-                <div class="meta-row"><span>Findability</span><strong id="modal-findability">—</strong></div>
-                <div class="meta-row"><span>Volatility</span><strong id="modal-volatility">—</strong></div>
+                <div class="meta-row"><span>Win% lost</span><strong id="modal-delta-w">—</strong></div>
+                <div class="meta-row"><span>How findable</span><strong id="modal-findability">—</strong></div>
+                <div class="meta-row"><span>How sharp</span><strong id="modal-volatility">—</strong></div>
               </div>
               <p class="modal-caption" id="modal-caption"></p>
               <div class="modal-actions">
-                <button type="button" id="modal-btn-practice" class="insights-primary">Practice in trainer</button>
-                <button type="button" id="modal-btn-review" class="insights-ghost">Open game review</button>
+                <button type="button" id="modal-btn-practice" class="insights-primary">Practise your mistakes</button>
+                <button type="button" id="modal-btn-review" class="insights-ghost">Open the game</button>
               </div>
             </div>
           </div>
@@ -2897,15 +2521,13 @@
          Only the opening-repertoire phase lives here, because nothing else in
          the app builds a repertoire from the player's own games. -->
     <div id="daily-root" class="hidden">
-      <!-- ── Check-in home: today, the five phases, the month ───────────── -->
+      <!-- ── Check-in home: today, its phases, the month ───────────── -->
       <section class="dy-view" id="daily-home">
         <header class="dy-hero">
           <div class="dy-hero-main">
             <span class="dy-eyebrow" id="dyDate">—</span>
             <h1 class="dy-title">Daily check-in</h1>
-            <p class="dy-sub" id="dySub">
-              Five phases, five minutes each. Stay as long as you like.
-            </p>
+            <p class="dy-sub" id="dySub"></p>
             <div class="dy-hero-actions">
               <button type="button" class="dy-primary" id="dyPrimary">Start check-in</button>
               <span class="dy-hero-note" id="dyHeroNote"></span>
@@ -2920,7 +2542,7 @@
               </svg>
               <div class="dy-ring-label">
                 <strong id="dyRingDone">0</strong>
-                <span>of 5 done</span>
+                <span id="dyRingTotal">of 5 done</span>
               </div>
             </div>
             <dl class="dy-streaks">
@@ -2928,10 +2550,34 @@
               <div><dt>Best</dt><dd id="dyBest">0</dd></div>
               <div><dt>Days</dt><dd id="dyTotalDays">0</dd></div>
             </dl>
+            <p class="dy-free" id="dyFree"></p>
           </div>
         </header>
 
+        <p class="dy-source" id="dySource"></p>
+        <section class="dy-rules" id="dyRules" aria-labelledby="dyRulesTitle" hidden>
+          <h2 id="dyRulesTitle">When you play today</h2><ul id="dyRulesList"></ul>
+        </section>
         <ol class="dy-phases" id="dyPhases" aria-label="Today's phases"></ol>
+
+        <details class="dy-plan">
+          <summary>Choose your phases and length</summary>
+          <form id="dyPlan">
+            <fieldset>
+              <legend>Phases</legend>
+              <div id="dyPlanPhases" class="dy-plan-options"></div>
+            </fieldset>
+            <fieldset>
+              <legend>Length</legend>
+              <div class="dy-plan-options">
+                <label><input type="radio" name="minutes" value="10" /> 10 minutes</label>
+                <label><input type="radio" name="minutes" value="25" /> 25 minutes</label>
+                <label><input type="radio" name="minutes" value="45" /> 45 minutes</label>
+              </div>
+            </fieldset>
+            <p>Applies to today and every day after it. <span id="dyPlanNote" role="status"></span></p>
+          </form>
+        </details>
 
         <section class="dy-calendar-card">
           <header class="dy-cal-head">
@@ -2947,191 +2593,15 @@
           <footer class="dy-cal-foot">
             <p class="dy-cal-detail" id="dyCalDetail">Pick a day to see what you did.</p>
             <span class="dy-cal-legend">
-              <i class="dy-key dy-key--full"></i> all five
-              <i class="dy-key dy-key--part"></i> partial
+              <i class="dy-key dy-key--full"></i> all
+              <i class="dy-key dy-key--part"></i> some
               <i class="dy-key dy-key--none"></i> nothing
+              <i class="dy-key dy-key--free"></i> free day
             </span>
           </footer>
         </section>
       </section>
 
-      <!-- ── Phase 1: the opening repertoire, built and drilled ─────────── -->
-      <section class="dy-view hidden" id="daily-repertoire">
-        <div class="dy-bar">
-          <div class="dy-bar-left">
-            <button type="button" class="dy-ghost" id="dyRepBack">← Check-in</button>
-            <div class="dy-modes" role="tablist" aria-label="Repertoire view">
-              <button type="button" role="tab" data-rep="drill" class="active" aria-selected="true">Drill</button>
-              <button type="button" role="tab" data-rep="build" aria-selected="false">Build</button>
-              <button type="button" role="tab" data-rep="tree" aria-selected="false">Tree</button>
-              <button type="button" role="tab" data-rep="lines" aria-selected="false">Your lines</button>
-            </div>
-          </div>
-          <div class="dy-bar-right">
-            <span class="dy-chipset" id="dyRepCounts"></span>
-            <button type="button" class="dy-ghost" id="dyRepRefresh">Rebuild</button>
-          </div>
-        </div>
-
-        <!-- Drill -->
-        <div class="dy-drill" id="dyDrill">
-          <div class="dy-boardcol">
-            <div class="dy-boardframe">
-              <div class="dy-board cg-wrap" id="dyBoard"></div>
-            </div>
-            <div class="dy-boardmeta">
-              <span class="dy-turn" id="dyTurn">—</span>
-              <span class="dy-linesan" id="dyLineSan"></span>
-            </div>
-          </div>
-
-          <aside class="dy-panel">
-            <div class="dy-empty hidden" id="dyRepEmpty">
-              <h2>No repertoire yet</h2>
-              <p id="dyRepEmptyText">
-                Review a few of your games and your own openings will build
-                themselves from them.
-              </p>
-              <button type="button" class="dy-primary" id="dyRepEmptyCta">Go to Game Review</button>
-            </div>
-
-            <div id="dyRepContent">
-              <header class="dy-card-head">
-                <div class="dy-card-line">
-                  <span class="dy-verdict" id="dyVerdict">—</span>
-                  <span class="dy-opening" id="dyOpening">—</span>
-                </div>
-                <h2 class="dy-prompt" id="dyPrompt">Your move</h2>
-                <p class="dy-why" id="dyWhy"></p>
-              </header>
-
-              <div class="dy-feedback hidden" id="dyFeedback" role="status"></div>
-
-              <section class="dy-alts hidden" id="dyAltsWrap">
-                <h3>What you have played here</h3>
-                <ul class="dy-altlist" id="dyAlts"></ul>
-              </section>
-
-              <div class="dy-drill-actions">
-                <button type="button" class="dy-ghost" id="dyShow">Show me</button>
-                <button type="button" class="dy-primary" id="dyNextCard" disabled>Next →</button>
-              </div>
-
-              <p class="dy-progress" id="dyDrillProgress"></p>
-            </div>
-          </aside>
-        </div>
-
-        <!-- Build: the Chessbook-style candidate builder.
-             The three dots per row are the point of this screen: engine /
-             human / results, each independently tri-state. A grey dot means
-             "not asked", never "no" — see core/opening_signals.py. -->
-        <div class="dy-build hidden" id="dyBuild">
-          <div class="dy-boardcol">
-            <div class="dy-boardframe">
-              <div class="dy-board cg-wrap" id="dyBuildBoard"></div>
-            </div>
-            <div class="dy-build-nav">
-              <button type="button" class="dy-ghost" id="dyBuildStart" title="Back to the start">⏮</button>
-              <button type="button" class="dy-ghost" id="dyBuildBack" title="Back one move">←</button>
-              <span class="dy-build-san" id="dyBuildSan">Start position</span>
-              <label class="dy-build-side">
-                <select id="dyBuildColor">
-                  <option value="white">As White</option>
-                  <option value="black">As Black</option>
-                </select>
-              </label>
-            </div>
-          </div>
-
-          <aside class="dy-panel dy-buildpanel">
-            <header class="dy-card-head">
-              <div class="dy-card-line">
-                <span class="dy-opening" id="dyBuildOpening">—</span>
-                <span class="dy-build-cover" id="dyBuildCoverage"></span>
-              </div>
-              <h2 class="dy-prompt" id="dyBuildPrompt">What do you play here?</h2>
-              <p class="dy-why" id="dyBuildWhy"></p>
-            </header>
-
-            <div class="dy-legend" id="dyBuildLegend">
-              <span class="dy-dot dy-dot--engine is-on"></span> engine
-              <span class="dy-dot dy-dot--human is-on"></span> human
-              <span class="dy-dot dy-dot--results is-on"></span> results
-              <em id="dyBuildLegendNote"></em>
-            </div>
-
-            <!-- What Insights says is costing you most, as somewhere to start.
-                 Empty (and hidden) until a run exists — see server/opening_prep.py. -->
-            <section class="dy-prep hidden" id="dyPrep">
-              <header class="dy-prep-head">
-                <h3>Worth prepping</h3>
-                <button type="button" class="dy-ghost dy-prep-toggle" id="dyPrepToggle">Hide</button>
-              </header>
-              <div class="dy-prep-list" id="dyPrepList"></div>
-            </section>
-
-            <div class="dy-cands" id="dyBuildCands"></div>
-
-            <button type="button" class="dy-ghost dy-build-more hidden" id="dyBuildMore">
-              Show more
-            </button>
-
-            <!-- Paste a repertoire in. Variations are branches, so a study
-                 chapter imports as a tree rather than one line. -->
-            <details class="dy-importbox" id="dyImportBox">
-              <summary>Paste a PGN</summary>
-              <p class="dy-import-help">
-                A line, a game, or a whole study chapter. Variations become
-                branches. Imports into the side selected above.
-              </p>
-              <textarea id="dyImportText" rows="5" spellcheck="false"
-                        placeholder="1. e4 c5 2. Nf3 (2. Nc3 Nc6) d6"></textarea>
-              <div class="dy-import-actions">
-                <button type="button" class="dy-primary" id="dyImportGo">Import</button>
-                <span class="dy-import-status" id="dyImportStatus"></span>
-              </div>
-            </details>
-
-            <p class="dy-progress" id="dyBuildStatus"></p>
-          </aside>
-        </div>
-
-        <!-- Tree: the book as a picture. Circles are positions, colour is how
-             you actually do there (results vs expectancy + accuracy vs your own
-             norm, both leave-one-out and shrunk). Grey is "never been here",
-             which is NOT the same as neutral. -->
-        <div class="dy-tree hidden" id="dyTree">
-          <div class="dy-tree-bar">
-            <label class="dy-build-side">
-              <select id="dyTreeColor">
-                <option value="white">As White</option>
-                <option value="black">As Black</option>
-              </select>
-            </label>
-            <span class="dy-tree-counts" id="dyTreeCounts"></span>
-            <span class="dy-tree-legend" aria-hidden="true">
-              <i class="dy-swatch is-bad"></i> worse here
-              <i class="dy-swatch is-mid"></i> as usual
-              <i class="dy-swatch is-good"></i> better here
-              <i class="dy-swatch is-none"></i> not played
-            </span>
-            <button type="button" class="dy-ghost" id="dyTreeFit">Fit</button>
-          </div>
-          <div class="dy-tree-canvas" id="dyTreeCanvas">
-            <svg id="dyTreeSvg" role="img" aria-label="Your opening tree"></svg>
-          </div>
-          <div class="dy-tree-tip hidden" id="dyTreeTip" role="status"></div>
-        </div>
-
-        <!-- Your lines: the book you CHOSE (builder) above what you actually
-             PLAY (mined from your games). Two different repertoires, so they
-             are two sections rather than one merged list. -->
-        <div class="hidden" id="dyLinesView">
-          <div id="dyBook"></div>
-          <div class="dy-lines" id="dyLines"></div>
-        </div>
-      </section>
     </div>
 
     <!-- ═══════════════════ DEV: CALIBRATION LABELLING ═════════════════════ -->
@@ -3344,43 +2814,11 @@
     </div><!-- /#dev-root -->
 
 
-    <!-- Vol app (classic scripts, run before modules) -->
+    <!-- Only what every page needs. The shell loads each section's own code the
+         first time it is opened; the lists are in frontend/shell.js. -->
+    <script src="/static/shared/core.js"></script>
+    <script src="/static/vol/audio.js"></script>
     <script src="/static/auth.js"></script>
-    <script src="/static/vendor/lichess/chessground.iife.js"></script>
-    <script src="/static/vendor/lichess/chessboard-adapter.js"></script>
-    <script src="/static/vendor/js/chess.js"></script>
-    <script src="/static/vendor/js/chart.umd.min.js"></script>
-    <!-- GSAP (+ the plugins that ship free under its standard licence) drives
-         the Insights film strip. cinema-film.js degrades to a static, readable
-         strip if any of these fail to load. -->
-    <script src="/static/vendor/js/gsap/gsap.min.js"></script>
-    <script src="/static/vendor/js/gsap/Observer.min.js"></script>
-    <script src="/static/vendor/js/gsap/SplitText.min.js"></script>
-    <script src="/static/vendor/js/gsap/DrawSVGPlugin.min.js"></script>
-    <script src="/static/vendor/js/idb.js"></script>
-    <script src="/static/vendor/js/jszip.min.js"></script>
-    <script src="/static/vol/audio.js?v=standard"></script>
-    <script src="/static/vol/library.js"></script>
-    <script src="/static/vol/review-ui.js"></script>
-    <script src="/static/vol/app.js"></script>
-    <script src="/static/elo/app.js"></script>
-    <script src="/static/eval/app.js"></script>
-    <script src="/static/insights/app.js"></script>
-    <script src="/static/insights/postmortem.js?v=story-3"></script>
-    <!-- cinema.js is the shell (routing, chrome, Forge, Atlas); it publishes
-         window.__insightsCinemaInternals, which cinema-film.js reads at load to
-         install window.__insightsFilm. Load order matters, and dropping the
-         second tag leaves every transport control — play, replay, the chapter
-         ticks — a silent no-op with the Atlas as the only thing that renders. -->
-    <script src="/static/insights/cinema.js?v=film-1"></script>
-    <script src="/static/insights/cinema-film.js?v=film-1"></script>
-    <script src="/static/insights/studyplan.js?v=plan-1"></script>
-    <script src="/static/daily/app.js?v=1"></script>
-    <script src="/static/dev/app.js"></script>
-    <script src="/static/home/opera.js"></script>
-    <script src="/static/home/app.js?v=7"></script>
-    <!-- Puzzles app, then the shell tab controller (modules run in order, after classic scripts) -->
-    <script type="module" src="/static/app.js?v=5"></script>
-    <script type="module" src="/static/shell.js?v=duels"></script>
+    <script type="module" src="/static/shell.js"></script>
   </body>
 </html>

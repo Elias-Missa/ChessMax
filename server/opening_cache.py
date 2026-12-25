@@ -1,8 +1,8 @@
 """Cached Lichess explorer lookups.
 
 The explorer is a public endpoint with a soft rate limit, and the builder hits
-one position per click — so every answer is cached in SQLite and a position is
-only ever fetched once. Two consequences that matter more than the speed:
+one position per click, so every answer is cached in SQLite and asked again only
+after ``MAX_AGE_DAYS``. Two consequences that matter more than the speed:
 
 * **A warmed position works with no network.** The box this was developed on
   cannot reach lichess.org at all; once a cache row exists the builder is fully
@@ -21,13 +21,15 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+import time
+from collections.abc import Callable
 from typing import Any, Mapping, Sequence
 
 from core.repertoire import position_key
 from pipeline import lichess_explorer
 from pipeline.lichess_explorer import (
     DEFAULT_SPEEDS,
-    ExplorerError,
     LICHESS,
     MASTERS,
 )
@@ -36,6 +38,26 @@ from pipeline.lichess_explorer import (
 #: ``chess_vol.server.ENGINE_FACTORY``. Signature matches
 #: ``lichess_explorer.fetch_position``'s ``fetch_json``.
 FETCH_JSON: Any = None
+
+#: Opening fashion moves slowly; a season-old answer is worth asking again.
+MAX_AGE_DAYS = 90
+
+#: How long to leave Lichess alone after it could not be reached. Without this
+#: every click offline waits for two timeouts.
+RETRY_SECONDS = 60.0
+
+#: The fetcher that failed last, and when.
+_failed: tuple[Any, float] = (None, float("-inf"))
+#: Why it failed, in words for the page.
+_reason = ""
+
+
+def problem() -> str | None:
+    """Why Lichess is not being asked just now, or ``None`` when it is."""
+
+    if _failed[0] is FETCH_JSON and time.monotonic() - _failed[1] < RETRY_SECONDS:
+        return _reason
+    return None
 
 
 def params_key(
@@ -58,23 +80,17 @@ def read_cache(
     database: str,
     fen: str,
     params: str,
-) -> dict[str, Any] | None:
-    try:
-        row = connection.execute(
-            """
-            SELECT payload FROM explorer_cache
-            WHERE database = ? AND fen_key = ? AND params = ?
-            """,
-            (database, position_key(fen), params),
-        ).fetchone()
-    except sqlite3.Error:
-        return None
-    if row is None:
-        return None
-    try:
-        return json.loads(row["payload"])
-    except (json.JSONDecodeError, TypeError):
-        return None
+) -> tuple[dict[str, Any], bool] | None:
+    """``(answer, is_fresh)``, or ``None`` when this was never answered."""
+
+    row = connection.execute(
+        """
+        SELECT payload, fetched_at >= datetime('now', ?) AS fresh FROM explorer_cache
+        WHERE database = ? AND fen_key = ? AND params = ?
+        """,
+        (f"-{MAX_AGE_DAYS} days", database, position_key(fen), params),
+    ).fetchone()
+    return (json.loads(row["payload"]), bool(row["fresh"])) if row else None
 
 
 def write_cache(
@@ -102,103 +118,96 @@ def write_cache(
         pass
 
 
-def lookup(
-    connection: sqlite3.Connection,
-    fen: str,
-    *,
-    database: str = LICHESS,
-    ratings: Sequence[int] | None = None,
-    speeds: Sequence[str] | None = DEFAULT_SPEEDS,
-    moves: int = lichess_explorer.DEFAULT_MOVES,
-    allow_network: bool = True,
-) -> tuple[dict[str, Any] | None, str]:
-    """Return ``(normalized_payload_or_None, source)``.
+def _fetch(fen: str, database: str, options: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Ask Lichess, or answer ``None`` at once while it is known to be unreachable."""
 
-    ``source`` is one of ``cache`` / ``network`` / ``unavailable`` / ``off``, and
-    is surfaced to the client so the UI can distinguish "no games here" (a real
-    answer) from "we could not ask" (an unknown dot). Those look identical in
-    the payload and mean opposite things.
-    """
-
-    params = params_key(
-        ratings=ratings if database == LICHESS else None,
-        speeds=speeds if database == LICHESS else None,
-    )
-    cached = read_cache(connection, database=database, fen=fen, params=params)
-    if cached is not None:
-        return cached, "cache"
-    if not allow_network:
-        return None, "off"
-
+    global _failed, _reason
+    fetcher = FETCH_JSON
+    if _failed[0] is fetcher and time.monotonic() - _failed[1] < RETRY_SECONDS:
+        return None
     try:
-        payload = lichess_explorer.fetch_position(
-            fen,
-            database=database,
-            ratings=ratings if database == LICHESS else None,
-            speeds=tuple(speeds or ()) if database == LICHESS else (),
-            moves=moves,
-            fetch_json=FETCH_JSON,
+        return lichess_explorer.fetch_position(
+            fen, database=database, fetch_json=fetcher, **options
         )
-    except ExplorerError:
-        return None, "unavailable"
-    except Exception:  # noqa: BLE001
-        # `_default_fetch_json` normalizes its own failures into ExplorerError,
-        # but an INJECTED fetcher makes no such promise, and neither does a
-        # future urllib. The panel's contract is that a statistics service can
-        # never take it down, so every escape route lands on the same
-        # "unavailable" degradation rather than a 500.
-        return None, "unavailable"
-
-    write_cache(
-        connection, database=database, fen=fen, params=params, payload=payload
-    )
-    return payload, "network"
+    except Exception as exc:  # noqa: BLE001
+        # An injected fetcher may raise anything, and a statistics service must
+        # never take the panel down. A refused question says nothing about the
+        # next one; a dead line or a rate limit does.
+        if getattr(exc, "kind", "unavailable") != "error":
+            _failed = (fetcher, time.monotonic())
+            _reason = (
+                str(exc) if getattr(exc, "kind", "") in ("needs_token", "rate_limited")
+                else "Lichess could not be reached."
+            )
+        return None
 
 
-def lookup_both(
+def begin(
     connection: sqlite3.Connection,
     fen: str,
+    databases: Sequence[str] = (MASTERS, LICHESS),
     *,
     ratings: Sequence[int] | None = None,
     speeds: Sequence[str] | None = DEFAULT_SPEEDS,
     moves: int = lichess_explorer.DEFAULT_MOVES,
     allow_network: bool = True,
-) -> dict[str, Any]:
-    """Masters + peers in one call, each independently degradable.
+) -> Callable[[], dict[str, tuple[dict[str, Any] | None, str]]]:
+    """Start the lookups and return the function that waits for them.
 
-    The two corpora fail separately on purpose: the masters lookup succeeding
-    and the peer one rate-limiting should still give you master frequency, and
-    the reverse should still give you the results dot.
+    The caller can ask the engine in the meantime. What is missing is asked in
+    one thread, one question after the other, because Lichess wants a client to
+    make one request at a time. The database stays on the caller's thread.
+
+    Each answer is ``(payload or None, source)`` with ``source`` one of
+    ``cache`` / ``network`` / ``unavailable`` / ``off``, so the page can tell "no
+    games here" from "we could not ask". An answer past its age is refreshed,
+    and still used when that fails.
     """
 
-    masters, masters_source = lookup(
-        connection,
-        fen,
-        database=MASTERS,
-        moves=moves,
-        allow_network=allow_network,
-    )
-    peers, peers_source = lookup(
-        connection,
-        fen,
-        database=LICHESS,
-        ratings=ratings,
-        speeds=speeds,
-        moves=moves,
-        allow_network=allow_network,
-    )
-    return {
-        "masters": masters,
-        "peers": peers,
-        "sources": {"masters": masters_source, "peers": peers_source},
+    options = {
+        name: {"moves": moves, "ratings": None, "speeds": ()} if name == MASTERS
+        else {"moves": moves, "ratings": ratings, "speeds": tuple(speeds or ())}
+        for name in databases
     }
+    params = {
+        name: params_key(ratings=o["ratings"], speeds=o["speeds"]) for name, o in options.items()
+    }
+    known = {
+        name: read_cache(connection, database=name, fen=fen, params=params[name])
+        for name in databases
+    }
+    wanted = [n for n in databases if allow_network and not (known[n] and known[n][1])]
+    fetched: dict[str, dict[str, Any] | None] = {}
+    worker = threading.Thread(
+        target=lambda: fetched.update({n: _fetch(fen, n, options[n]) for n in wanted}), daemon=True
+    )
+    if wanted:
+        worker.start()
+
+    def finish() -> dict[str, tuple[dict[str, Any] | None, str]]:
+        if wanted:
+            worker.join()
+        answers: dict[str, tuple[dict[str, Any] | None, str]] = {}
+        for name in databases:
+            new, old = fetched.get(name), known[name]
+            if new is not None:
+                write_cache(connection, database=name, fen=fen, params=params[name], payload=new)
+                answers[name] = (new, "network")
+            elif old:
+                answers[name] = (old[0], "cache")
+            else:
+                answers[name] = (None, "unavailable" if allow_network else "off")
+        return answers
+
+    return finish
 
 
-__all__ = [
-    "FETCH_JSON",
-    "lookup",
-    "lookup_both",
-    "params_key",
-    "read_cache",
-    "write_cache",
-]
+def lookup(
+    connection: sqlite3.Connection, fen: str, *, database: str = LICHESS, **options: Any
+) -> tuple[dict[str, Any] | None, str]:
+    """One database, waited for: ``(payload or None, source)``."""
+
+    return begin(connection, fen, (database,), **options)()[database]
+
+
+__all__ = ["FETCH_JSON", "begin", "lookup", "params_key", "problem", "read_cache", "write_cache"]

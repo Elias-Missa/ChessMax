@@ -19,7 +19,6 @@ repertoire and a reason, not an error.
 
 from __future__ import annotations
 
-import io
 import json
 import sqlite3
 from datetime import datetime, timezone
@@ -30,6 +29,7 @@ import chess.pgn
 
 from core.repertoire import (
     BLACK,
+    BOOK,
     WHITE,
     DrillCard,
     GameLine,
@@ -42,7 +42,9 @@ from core.repertoire import (
     fen_key,
     order_cards,
 )
-from server.insights_pro import user_points
+from server import practice
+from server.insights_pro import OTHER_LINES, opening_family, opening_variation, user_points
+from server.replay import mainline
 
 #: Colours in the order the UI shows them. White first: it is the half of the
 #: repertoire the player chooses, so it is where a decision is even available.
@@ -79,10 +81,9 @@ def load_game_lines(
                g.opening_name  AS opening_name,
                g.eco           AS eco,
                COALESCE(g.played_at, r.created_at) AS played_at
-        FROM reviews r
+        FROM best_reviews r
         JOIN games g ON g.game_id = r.game_id
-        WHERE r.user_id = ? AND r.status = 'complete'
-        GROUP BY r.game_id
+        WHERE r.user_id = ?
         ORDER BY played_at DESC
         LIMIT ?
         """,
@@ -118,31 +119,8 @@ def mainline_uci(pgn: Any, max_plies: int) -> list[str]:
     middlegame under the Caro-Kann.
     """
 
-    if not pgn:
-        return []
-    try:
-        game = chess.pgn.read_game(io.StringIO(str(pgn)))
-    except (ValueError, RuntimeError):
-        return []
-    if game is None:
-        return []
-    if game.headers.get("SetUp") == "1" or game.headers.get("FEN"):
-        return []
-    board = game.board()
-    if board.fen() != chess.STARTING_FEN:
-        return []
-    out: list[str] = []
-    try:
-        for move in game.mainline_moves():
-            if len(out) >= max_plies:
-                break
-            if move not in board.legal_moves:
-                break
-            out.append(move.uci())
-            board.push(move)
-    except (ValueError, RuntimeError):
-        return out
-    return out
+    line = mainline(str(pgn or ""))
+    return list(line.moves[:max_plies]) if line is not None and line.from_start else []
 
 
 # --------------------------------------------------------------------------- #
@@ -169,9 +147,8 @@ def load_evidence(
         """
         SELECT m.delta_w AS delta_w, m.detail AS detail
         FROM review_moves m
-        JOIN reviews r ON r.review_id = m.review_id
+        JOIN best_reviews r ON r.review_id = m.review_id
         WHERE r.user_id = ?
-          AND r.status = 'complete'
           AND m.is_user_move = 1
           AND m.ply <= ?
         """,
@@ -258,6 +235,17 @@ def load_roi(connection: sqlite3.Connection, user_id: int) -> dict[tuple[str, st
     return out
 
 
+def roi_of(roi: dict[tuple[str, str], float], color: str, opening: str | None) -> float:
+    """The score of the finest group Insights put this opening in."""
+
+    name = opening or ""
+    family = opening_family(name)
+    for key in (name, opening_variation(name), family, family + OTHER_LINES):
+        if (color, key) in roi:
+            return roi[color, key]
+    return 0.0
+
+
 # --------------------------------------------------------------------------- #
 # Attempt history                                                              #
 # --------------------------------------------------------------------------- #
@@ -286,6 +274,18 @@ def load_attempt_history(
         history[card_id] = {
             "correct": bool(row["correct"]),
             "days_ago": _days_ago(row["timestamp"], now),
+        }
+    # The shared queue knows when each card is due, whichever screen it was
+    # last answered on, so it has the last word.
+    for card in connection.execute(
+        "SELECT ref, last_correct, last_at, due_at FROM practice_cards "
+        "WHERE user_id = ? AND kind = ? AND last_at IS NOT NULL",
+        (int(user_id), practice.REPERTOIRE),
+    ):
+        history[str(card["ref"])] = {
+            "correct": bool(card["last_correct"]),
+            "days_ago": _days_ago(card["last_at"], now),
+            "due": _days_ago(card["due_at"], now) > 0,
         }
     return history
 
@@ -346,7 +346,7 @@ def build_repertoire(
             tree, color=color, evidence=evidence, constants=constants
         )
         for line in lines:
-            line.roi_score = roi.get((color, line.opening or ""), 0.0)
+            line.roi_score = roi_of(roi, color, line.opening)
         # ROI first, then how often the line actually comes up. A line with no
         # ROI entry sorts on frequency alone rather than vanishing.
         lines.sort(key=lambda line: (-line.roi_score, -line.games, line.key))
@@ -438,7 +438,8 @@ def build_drill(
 
     constants = constants or RepertoireConstants.load()
     games = load_game_lines(connection, user_id, constants=constants)
-    if not games:
+    chosen = load_book_cards(connection, user_id, color=color)
+    if not games and not chosen:
         return {"available": False, "cards": [], "reason": _NO_GAMES, "counts": {}}
 
     evidence = load_evidence(connection, user_id, constants=constants)
@@ -452,12 +453,17 @@ def build_drill(
         tree = build_tree(games, color=one, constants=constants)
         lines = extract_lines(tree, color=one, evidence=evidence, constants=constants)
         for line in lines:
-            line.roi_score = roi.get((one, line.opening or ""), 0.0)
+            line.roi_score = roi_of(roi, one, line.opening)
         lines.sort(key=lambda line: (-line.roi_score, -line.games, line.key))
         cards.extend(cards_from_lines(lines, constants=constants))
 
+    # A move chosen in the Build tab replaces what the games suggest there: the
+    # player has decided, and the drill must not argue with the decision.
+    decided = {card.card_id for card in chosen}
+    cards = chosen + [card for card in cards if card.card_id not in decided]
+
     ordered = order_cards(cards, history, constants=constants)
-    counts = {"fix": 0, "gap": 0, "keep": 0}
+    counts = {"fix": 0, "gap": 0, "keep": 0, "book": 0}
     for card in ordered:
         if card.verdict in counts:
             counts[card.verdict] += 1
@@ -468,6 +474,69 @@ def build_drill(
         "counts": counts,
         "cards": [card.as_dict() for card in ordered[: max(1, int(limit))]],
     }
+
+
+def load_book_cards(
+    connection: sqlite3.Connection, user_id: int, *, color: str | None = None
+) -> list[DrillCard]:
+    """The Build tab's own moves, as drill cards."""
+
+    practice.sync_repertoire(connection, user_id)
+    rows = connection.execute(
+        """
+        SELECT c.ref, c.fen, c.line, c.accepted, c.note, n.color, n.ply, n.path_uci,
+               n.opening_name, n.opening_eco
+        FROM practice_cards c
+        JOIN opening_nodes n ON n.user_id = c.user_id AND n.color || ':' || n.fen_key = c.ref
+        WHERE c.user_id = ? AND c.kind = ? AND c.from_book = 1 AND c.retired = 0
+        ORDER BY n.ply
+        """,
+        (int(user_id), practice.REPERTOIRE),
+    ).fetchall()
+    cards = []
+    for row in rows:
+        if color and row["color"] != color:
+            continue
+        board = chess.Board(row["fen"])
+        moves = [chess.Move.from_uci(uci) for uci in str(row["accepted"]).split()]
+        expected = moves[0]
+        cards.append(DrillCard(
+            card_id=row["ref"], color=row["color"], fen=row["fen"], ply=int(row["ply"]),
+            expected_uci=expected.uci(), expected_san=board.san(expected),
+            played_uci=expected.uci(), played_san=board.san(expected),
+            verdict=BOOK, reason=row["note"], opening=row["opening_name"],
+            eco=row["opening_eco"], games=0, score_pct=None, roi_score=0.0,
+            line_san=_path_san(row["path_uci"], row["fen"]),
+            alternatives=[
+                {"uci": m.uci(), "san": board.san(m), "accepted": True} for m in moves[1:]
+            ],
+        ))
+    return cards
+
+
+def accepted_moves(connection: sqlite3.Connection, user_id: int, card_id: str) -> list[str]:
+    """Every move the player saved here: covering two lines makes both right."""
+
+    row = connection.execute(
+        "SELECT accepted FROM practice_cards WHERE user_id = ? AND kind = ? AND ref = ? "
+        "AND from_book = 1 AND retired = 0",
+        (int(user_id), practice.REPERTOIRE, str(card_id)),
+    ).fetchone()
+    return [] if row is None else str(row["accepted"]).split()
+
+
+def _path_san(path_uci: str, fen: str) -> list[str]:
+    """The moves that lead here, or none when the chapter began elsewhere."""
+
+    board = chess.Board()
+    out: list[str] = []
+    for uci in str(path_uci or "").replace(",", " ").split():
+        move = chess.Move.from_uci(uci)
+        if move not in board.legal_moves:
+            return []
+        out.append(board.san(move))
+        board.push(move)
+    return out if board.board_fen() == chess.Board(fen).board_fen() else []
 
 
 _NO_GAMES = (
@@ -514,7 +583,17 @@ def record_attempt(
             verdict,
         ),
     )
-    connection.commit()
+    card = connection.execute(
+        "SELECT id FROM practice_cards WHERE user_id = ? AND kind = ? AND ref = ?",
+        (int(user_id), practice.REPERTOIRE, str(card_id)),
+    ).fetchone()
+    practice_id = int(card["id"]) if card is not None else practice.add_card(
+        connection, user_id, kind=practice.REPERTOIRE, ref=card_id, fen=fen,
+        line=[expected_uci], title="Your opening repertoire",
+    )
+    due_at = practice.record(
+        connection, user_id, practice_id, remembered=correct, move=played_uci
+    )
     row = connection.execute(
         """
         SELECT COUNT(*) AS n, SUM(correct) AS hits
@@ -524,6 +603,7 @@ def record_attempt(
     ).fetchone()
     return {
         "correct": bool(correct),
+        "due_at": due_at,
         "attempts": int(row["n"] or 0),
         "hits": int(row["hits"] or 0),
     }

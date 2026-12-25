@@ -9,7 +9,7 @@ from __future__ import annotations
 import chess
 import pytest
 
-from core.human_eval import HumanEval, HumanEvalConstants, human_eval
+from core.human_eval import HumanEvalConstants, human_eval
 
 START = chess.Board().fen()
 CONSTANTS = HumanEvalConstants()
@@ -131,7 +131,7 @@ def test_the_policy_is_asked_at_the_users_rating_plus_the_offset() -> None:
         seen.append(rating)
         return {m: 1.0 / len(moves) for m in moves}
 
-    human_eval(START, evals([("e2e4", 0)]), spy, user_rating=1200, constants=CONSTANTS)
+    human_eval(START, evals([("e2e4", 0)]), spy, mover_rating=1200, constants=CONSTANTS)
     assert seen == [1200 + CONSTANTS.rating_offset]
 
 
@@ -142,7 +142,7 @@ def test_a_missing_user_rating_falls_back_to_the_default() -> None:
         seen.append(rating)
         return {m: 1.0 for m in moves}
 
-    human_eval(START, evals([("e2e4", 0)]), spy, user_rating=None, constants=CONSTANTS)
+    human_eval(START, evals([("e2e4", 0)]), spy, mover_rating=None, constants=CONSTANTS)
     assert seen == [CONSTANTS.rating_default + CONSTANTS.rating_offset]
 
 
@@ -170,7 +170,7 @@ def test_the_top_human_move_can_differ_from_the_engines() -> None:
 
 def test_shipped_constants_load() -> None:
     loaded = HumanEvalConstants.load()
-    assert loaded.rating_offset == 500
+    assert loaded.rating_offset == 0  # the mover as they are, not a stronger one
     assert 0.0 < loaded.min_coverage < 1.0
 
 

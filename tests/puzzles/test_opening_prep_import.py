@@ -364,14 +364,14 @@ def test_import_stops_at_the_depth_limit(tmp_path: Path) -> None:
     assert body["skipped_depth"] >= 1
 
 
-def test_import_rejects_junk_without_raising(tmp_path: Path) -> None:
+def test_import_rejects_junk_with_a_reason(tmp_path: Path) -> None:
     client = client_for(create_app(tmp_path / "t.db"))
     resp = client.post(
         "/api/opening-book/import",
         json={"color": "white", "pgn": "this is not a pgn at all"},
     )
-    assert resp.status_code == 200
-    assert resp.json()["added"] == 0
+    assert resp.status_code == 422
+    assert "No moves found" in resp.json()["detail"]
 
 
 def test_import_skips_an_illegal_move_and_keeps_the_legal_ones(

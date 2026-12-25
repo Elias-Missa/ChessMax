@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import sqlite3
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -37,14 +38,13 @@ CREATE TABLE IF NOT EXISTS positions (
     themes TEXT,
     rating INTEGER NOT NULL,
     rating_deviation INTEGER,
+    source_id TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_positions_classification
     ON positions(classification);
 CREATE INDEX IF NOT EXISTS idx_positions_opening
     ON positions(opening_tag);
-CREATE INDEX IF NOT EXISTS idx_positions_themes
-    ON positions(themes);
 """
 
 
@@ -61,6 +61,20 @@ class PuzzlePosition:
     themes: str | None
     rating: int
     rating_deviation: int | None
+    source_id: str | None = None
+
+
+def default_db_path() -> Path:
+    """Where every pipeline script writes unless told otherwise.
+
+    The same rule as the server (``CHESS_TRAINER_DB``, else ``data/trainer.db``
+    in the repo), so a script can never fill a different database.
+    """
+
+    configured = os.environ.get("CHESS_TRAINER_DB")
+    if configured:
+        return Path(configured)
+    return Path(__file__).resolve().parents[1] / "data" / "trainer.db"
 
 
 def ensure_positions_schema(connection: sqlite3.Connection) -> None:
@@ -124,11 +138,14 @@ def row_to_position(row: dict[str, str]) -> PuzzlePosition | None:
         ),
         best_move=best_move,
         # Lichess puzzle CSV has no eval, and M2 must not analyze with Stockfish.
+        # The column is NOT NULL, so this is a placeholder, not "equal": read
+        # evaluations through server.position_bank.position_eval.
         best_eval=0.0,
         solution_moves=" ".join(moves[1:]),
         themes=themes.replace(" ", ",") if themes else None,
         rating=rating,
         rating_deviation=parse_optional_int(row.get("RatingDeviation")),
+        source_id=normalize_empty(row.get("PuzzleId")),
     )
 
 
@@ -143,16 +160,59 @@ def import_puzzles(
         raise ValueError("batch_size must be at least 1")
 
     ensure_positions_schema(connection)
+    ensure_source_ids(connection)
 
     reader = csv.DictReader(csv_file)
     inserted = 0
 
-    for batch in batched(iter_positions(reader), batch_size):
-        insert_positions(connection, batch)
-        inserted += len(batch)
+    # Rows from before puzzle ids were stored can only be recognised by position.
+    legacy = connection.execute(
+        "SELECT 1 FROM positions WHERE source = 'lichess_puzzle' AND source_id IS NULL LIMIT 1"
+    ).fetchone()
+    if legacy is not None:
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_positions_import_fen "
+            "ON positions(fen) WHERE source_id IS NULL"
+        )
 
+    for batch in batched(iter_positions(reader), batch_size):
+        if legacy is not None:
+            adopt_legacy_rows(connection, batch)
+        inserted += insert_positions(connection, batch)
+
+    connection.execute("DROP INDEX IF EXISTS idx_positions_import_fen")
     connection.commit()
     return inserted
+
+
+def ensure_source_ids(connection: sqlite3.Connection) -> None:
+    """One row per Lichess puzzle, however many times the file is imported."""
+
+    names = {row[1] for row in connection.execute("PRAGMA table_info(positions)")}
+    if "source_id" not in names:
+        connection.execute("ALTER TABLE positions ADD COLUMN source_id TEXT")
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_positions_source_id "
+        "ON positions(source, source_id) WHERE source_id IS NOT NULL"
+    )
+
+
+def adopt_legacy_rows(
+    connection: sqlite3.Connection, positions: Iterable[PuzzlePosition]
+) -> None:
+    """Give an already-imported puzzle its id instead of inserting a twin."""
+
+    connection.executemany(
+        """
+        UPDATE OR IGNORE positions SET source_id = ?
+        WHERE id = (
+            SELECT MIN(id) FROM positions
+            WHERE fen = ? AND source_id IS NULL AND solution_moves = ?
+              AND source = 'lichess_puzzle'
+        )
+        """,
+        [(p.source_id, p.fen, p.solution_moves) for p in positions if p.source_id],
+    )
 
 
 def iter_positions(rows: Iterable[dict[str, str]]) -> Iterator[PuzzlePosition]:
@@ -165,10 +225,13 @@ def iter_positions(rows: Iterable[dict[str, str]]) -> Iterator[PuzzlePosition]:
 def insert_positions(
     connection: sqlite3.Connection,
     positions: Iterable[PuzzlePosition],
-) -> None:
+) -> int:
+    """Insert new puzzles, skipping ids already present. Returns how many went in."""
+
+    before = connection.total_changes
     connection.executemany(
         """
-        INSERT INTO positions (
+        INSERT OR IGNORE INTO positions (
             fen,
             side_to_move,
             source,
@@ -179,8 +242,9 @@ def insert_positions(
             solution_moves,
             themes,
             rating,
-            rating_deviation
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            rating_deviation,
+            source_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             (
@@ -195,10 +259,12 @@ def insert_positions(
                 position.themes,
                 position.rating,
                 position.rating_deviation,
+                position.source_id,
             )
             for position in positions
         ],
     )
+    return connection.total_changes - before
 
 
 def batched(
@@ -246,7 +312,7 @@ def _main() -> None:
     parser.add_argument(
         "--db",
         type=Path,
-        default=Path("data") / "trainer.db",
+        default=default_db_path(),
         help="SQLite database path to create or update",
     )
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)

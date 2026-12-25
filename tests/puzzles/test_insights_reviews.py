@@ -12,7 +12,11 @@ import pytest
 
 from server import db, insights_run
 from server.game_identity import pgn_san_hash, resolve_game_id
-from server.insights_metrics import compute_tier1_metrics, recompute_run_metrics
+from server.insights_metrics import (
+    compute_tier1_metrics,
+    current_metrics,
+    recompute_run_metrics,
+)
 from server.insights_run import run_insights
 from server.reviews import (
     analyze_and_store,
@@ -121,6 +125,38 @@ def test_upsert_and_shallow_review(connection: sqlite3.Connection) -> None:
     assert again == review_id
 
 
+def test_a_busy_database_does_not_cost_the_review(tmp_path) -> None:
+    from server.db import connect, get_singleton_user
+
+    connection, other = connect(tmp_path / "busy.db"), connect(tmp_path / "busy.db")
+    connection.execute("PRAGMA busy_timeout = 1")
+    user_id = int(get_singleton_user(connection)["id"])
+    connection.commit()
+    game_id = pgn_san_hash(SHORT_PGN)
+    upsert_game(connection, game_id=game_id, source="pgn", pgn=SHORT_PGN, meta={})
+    review_id = create_pending_review(
+        connection, user_id=user_id, game_id=game_id, user_color="white", depth_tier="shallow",
+    )
+    held = []
+
+    def producer(*args, **kwargs):
+        if not held:  # another request starts writing during the first search
+            other.execute("BEGIN IMMEDIATE")
+        held.append(1)
+        return _producer(*args, **kwargs)
+
+    def on_progress(done: float) -> None:
+        if done >= 0.9 and other.in_transaction:
+            other.rollback()
+
+    analyze_and_store(
+        connection, review_id=review_id, pgn=SHORT_PGN, user_color="white",
+        depth_tier="shallow", engine=FakeEngine(producer=producer), on_progress=on_progress,
+    )
+    row = find_review(connection, user_id=user_id, game_id=game_id, depth_tier="shallow")
+    assert held and row["status"] == "complete"
+
+
 def test_tier1_metrics_taxonomy(connection: sqlite3.Connection) -> None:
     user_id = int(connection.execute("SELECT id FROM users").fetchone()["id"])
     game_id = "chesscom:test-metric"
@@ -212,6 +248,16 @@ def test_recompute_counts_an_upgraded_game_once(connection: sqlite3.Connection) 
     # The deeper review is the one that survives.
     assert {i["review_id"] for i in items} == {"r-full"}
 
+    # An older report is measured again when opened, and keeps what only the
+    # original run knew: which games failed, and what it queued.
+    old = {**metrics, "version": 0, "games": 99, "games_failed": 2}
+    old["practice_flags"] = {**metrics["practice_flags"], "full_tier_queued": 4}
+    connection.execute("UPDATE insight_runs SET metrics = ?", (json.dumps(old),))
+    run = connection.execute("SELECT * FROM insight_runs").fetchone()
+    again = current_metrics(connection, run)
+    assert (again["games"], again["games_failed"]) == (1, 2)
+    assert again["practice_flags"]["full_tier_queued"] == 4
+
 
 def test_insights_run_incremental(connection: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
     user_id = int(connection.execute("SELECT id FROM users").fetchone()["id"])
@@ -232,7 +278,9 @@ def test_insights_run_incremental(connection: sqlite3.Connection, monkeypatch: p
         "end_time": int(datetime(2026, 6, 1, tzinfo=timezone.utc).timestamp()),
     }
 
-    def fake_collect(*_a, **_k):
+    def fake_collect(*_a, rated_only, skipped, **_k):
+        assert rated_only
+        skipped["unrated"] += 3
         return [(SHORT_PGN, meta)], False
 
     monkeypatch.setattr("server.insights_run.chesscom.collect_games", fake_collect)
@@ -247,8 +295,11 @@ def test_insights_run_incremental(connection: sqlite3.Connection, monkeypatch: p
         engine=engine,
         analysis_fn=None,
         run_id="run-a",
+        rated_only=True,
     )
     assert out1["status"] == "complete"
+    row = connection.execute("SELECT rated_only, metrics FROM insight_runs").fetchone()
+    assert row["rated_only"] == 1 and json.loads(row["metrics"])["games_skipped"] == {"unrated": 3}
     assert out1["newly_analyzed"] == 1
     calls_after_first = len(engine.calls)
 
@@ -261,6 +312,7 @@ def test_insights_run_incremental(connection: sqlite3.Connection, monkeypatch: p
         engine=engine,
         analysis_fn=None,
         run_id="run-b",
+        rated_only=True,
     )
     assert out2["cached"] == 1
     assert out2["newly_analyzed"] == 0
@@ -478,7 +530,7 @@ def test_resolve_game_id_shared() -> None:
     assert a == b
 
 
-def test_reviews_list_includes_pgn_and_get_has_moves(tmp_path) -> None:
+def test_reviews_list_is_light_searchable_and_reviews_can_be_deleted(tmp_path) -> None:
     from tests.puzzles.test_mistakes_api import make_client
     import time
 
@@ -516,11 +568,20 @@ def test_reviews_list_includes_pgn_and_get_has_moves(tmp_path) -> None:
     body = got.json()
     assert body["pgn"]
     assert body["moves"]
-    listed = client.get("/api/reviews")
-    assert listed.status_code == 200
-    reviews = listed.json()["reviews"]
-    assert any(r["review_id"] == rid for r in reviews)
-    assert any(r.get("pgn") for r in reviews)
+    listed = client.get("/api/reviews").json()
+    [row] = listed["reviews"]
+    assert listed["total"] == 1 and row["review_id"] == rid
+    assert row["ply_count"] == 1 and row["avg_v"] == 20 and row["sparkline"] == [0.55]
+    # A page of games must not carry every PGN and every per-move detail.
+    assert "pgn" not in row and "detail_json" not in row
+
+    name = row["white_name"][:3]
+    assert client.get("/api/reviews", params={"q": name, "order": "played"}).json()["total"] == 1
+    assert client.get("/api/reviews", params={"q": "nobody"}).json() == {"reviews": [], "total": 0}
+
+    assert client.delete(f"/api/review/{rid}").status_code == 200
+    assert client.delete(f"/api/review/{rid}").status_code == 404
+    assert client.get("/api/reviews").json()["total"] == 0
 
 
 def test_review_get_rebuilds_findability_band_and_curve(tmp_path) -> None:

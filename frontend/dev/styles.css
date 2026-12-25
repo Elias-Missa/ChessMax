@@ -43,7 +43,7 @@
 
 #dev-root .dv-brand {
   color: var(--dv-accent);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -66,7 +66,7 @@
   align-items: center;
   color: var(--dv-dim);
   display: flex;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   gap: 0.4rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -134,7 +134,7 @@
   align-items: center;
   color: var(--dv-dim);
   display: flex;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   gap: 0.4rem;
 }
 
@@ -209,7 +209,7 @@
   border: 1px solid rgba(255, 176, 32, 0.28);
   border-radius: 999px;
   color: #ffd489;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   letter-spacing: 0.05em;
   padding: 0.12rem 0.5rem;
   text-transform: uppercase;
@@ -257,7 +257,7 @@
 }
 
 #dev-root .dv-metric-head h3 {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.12em;
   margin: 0;
@@ -297,7 +297,7 @@
 
 #dev-root .dv-nofind {
   color: var(--dv-dim);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-style: italic;
   line-height: 1.4;
   margin: 0;
@@ -330,7 +330,7 @@
 }
 
 #dev-root .dv-choices button b {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.15;
 }
@@ -340,7 +340,7 @@
   border-radius: 4px;
   color: var(--dv-dim);
   font-family: inherit;
-  font-size: 0.6rem;
+  font-size: 0.75rem;
   padding: 0.05rem 0.3rem;
 }
 
@@ -369,7 +369,7 @@
 
 #dev-root .dv-lines h4 {
   color: var(--dv-dim);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.12em;
   margin: 0 0 0.5rem;
@@ -402,7 +402,7 @@
 
 #dev-root .dv-linetag {
   border-radius: 999px;
-  font-size: 0.58rem;
+  font-size: 0.75rem;
   letter-spacing: 0.06em;
   padding: 0.05rem 0.35rem;
   text-transform: uppercase;
@@ -421,7 +421,7 @@
 
 #dev-root .dv-notewrap span {
   color: var(--dv-dim);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -447,7 +447,7 @@
 
 #dev-root .dv-saved {
   color: var(--dv-dim);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   transition: color 0.2s ease;
 }
 
@@ -490,7 +490,7 @@
   color: var(--dv-dim);
   cursor: pointer;
   font: inherit;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 600;
   padding: 0.24rem 0.55rem;
 }
@@ -537,7 +537,7 @@
 
 #dev-root .dv-fenlabel {
   color: var(--dv-dim);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -549,7 +549,7 @@
   border-radius: 8px;
   color: #e7eaee;
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   padding: 0.45rem 0.6rem;
   resize: vertical;
 }
@@ -565,7 +565,7 @@
   align-items: center;
   color: var(--dv-dim);
   display: flex;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   gap: 0.3rem;
 }
 
@@ -587,7 +587,7 @@
 #dev-root .dv-depthnote,
 #dev-root .dv-vfoot {
   color: var(--dv-dim);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   line-height: 1.45;
   margin: 0;
 }
@@ -619,7 +619,7 @@
 }
 #dev-root .dv-recon span {
   color: var(--dv-dim);
-  font-size: 0.64rem;
+  font-size: 0.75rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
@@ -629,7 +629,7 @@
   border: 1px solid rgba(255, 176, 32, 0.3);
   border-radius: 8px;
   color: #ffd489;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   line-height: 1.5;
   margin: 0;
   padding: 0.5rem 0.65rem;
@@ -645,7 +645,7 @@
 #dev-root .dv-vtable th {
   border-bottom: 1px solid var(--dv-line);
   color: var(--dv-dim);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.1em;
   padding: 0.3rem 0.35rem;
@@ -674,7 +674,7 @@
 
 #dev-root .dv-vwhy {
   color: var(--dv-dim);
-  font-size: 0.66rem;
+  font-size: 0.75rem;
 }
 
 #dev-root .dv-reloc { color: #c9a2f7; }
@@ -683,7 +683,7 @@
   align-items: center;
   color: var(--dv-dim);
   display: flex;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   gap: 0.3rem;
 }
 

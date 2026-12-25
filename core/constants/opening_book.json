@@ -1,5 +1,5 @@
 {
-  "_about": "Chessbook-style candidate ranking (core/opening_book.py). The weights are the SPEC's recommended formula (§6.1 of the clone brief), carried over verbatim as a starting point — they are PLACEHOLDERS, not fitted, because there is no ground truth for 'the right repertoire move' to fit against. What would move them: the user's own results after drilling a line, which the repertoire already records.",
+  "_about": "Chessbook-style candidate ranking (core/opening_book.py). The weights are the SPEC's recommended formula without its recency term (the only stand-in for it, average rating, is nearly the same for every move) (§6.1 of the clone brief), carried over verbatim as a starting point — they are PLACEHOLDERS, not fitted, because there is no ground truth for 'the right repertoire move' to fit against. What would move them: the user's own results after drilling a line, which the repertoire already records.",
 
   "w_masters": 0.45,
   "_comment_w_masters": "PLACEHOLDER (spec §6.1). Applied to log(1 + master_count) normalized by the position's own busiest move, so it is a share of attention rather than an absolute count — otherwise move one of the game outranks everything downstream forever.",
@@ -9,9 +9,6 @@
 
   "w_engine": 0.20,
   "_comment_w_engine": "PLACEHOLDER (spec §6.1). engine_quality is a bounded transform of centipawn loss vs the best move, NOT raw eval: at the top of an opening tree every sane move is within a few centipawns and raw eval would rank on noise.",
-
-  "w_recency": 0.10,
-  "_comment_w_recency": "PLACEHOLDER (spec §6.1). Recency is the mean rating of the games behind a move, normalized within the position — a stand-in for 'is this line current'. The explorer exposes averageRating per move but no date histogram on the free endpoint, so this measures who plays it rather than when. Labelled honestly rather than dropped, because the spec's fourth term exists to stop dead 19th-century lines outranking live ones and average rating does some of that work.",
 
   "engine_loss_scale_cp": 60.0,
   "_comment_engine_loss_scale_cp": "PLACEHOLDER, centipawns. engine_quality = exp(-loss / scale), so 60cp of loss costs about 63% of the term and 120cp costs 86%. Set from chess reasoning: a 60cp opening concession is a real one but not disqualifying, which is the shape this curve should have.",
@@ -38,5 +35,20 @@
   "_comment_default_depth": "PLACEHOLDER. Matches the review's normal tier. Opening positions are shallow and transposition-rich, so depth 18 is quick; the contextual piece-values work found depth to be load-bearing rather than a speed dial, so this is not lowered casually.",
 
   "maia_rating": 1900,
-  "_comment_maia_rating": "The HIGHEST Maia net this repo ships weights for (core.human._MAIA_NETS tops out at 1900), which is what the human dot is specified to mean: 'the move the strongest human model plays'. Not a placeholder — it is the ceiling of the available nets. Maia-3 conditions on raw Elo to ~2600 and would raise this, but it is an optional dependency and the dot must degrade to unknown without it rather than silently dropping to a weaker net."
+  "_comment_maia_rating": "The HIGHEST Maia net this repo ships weights for (core.human._MAIA_NETS tops out at 1900), which is what the human dot is specified to mean: 'the move the strongest human model plays'. Not a placeholder — it is the ceiling of the available nets. Maia-3 conditions on raw Elo to ~2600 and would raise this, but it is an optional dependency and the dot must degrade to unknown without it rather than silently dropping to a weaker net.",
+
+  "goal_by_rating": [[0, 25], [1200, 50], [1600, 100], [2000, 200]],
+  "_comment_goal_by_rating": "PLACEHOLDER. The coverage goal a player starts with, as [rating from, once in this many games]. Weaker players meet more different replies and play fewer moves by heart, so a shorter book that is finished beats a long one that never is. The player can change it.",
+
+  "own_games_min": 5,
+  "_comment_own_games_min": "PLACEHOLDER. When Lichess cannot be asked, the player's own games say what opponents play here, from this many games on.",
+
+  "chesscom_to_lichess": [[400, 400], [1000, 300], [1500, 220], [2000, 120], [2500, 20]],
+  "_comment_chesscom_to_lichess": "PLACEHOLDER. Points to add to a Chess.com rating to find the same players on Lichess, as [Chess.com rating, points], read off in between. Players with accounts on both sites report gaps of this size; it was not measured here. It only picks which rating group the win rates come from, and the player can choose another.",
+
+  "session_moves": 20,
+  "_comment_session_moves": "PLACEHOLDER. Moves in a recommended practice session: about five minutes.",
+
+  "session_new": 8,
+  "_comment_session_new": "PLACEHOLDER. New moves taught in one session. More than that and the first ones are gone again by the end."
 }

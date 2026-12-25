@@ -117,7 +117,7 @@ def test_today_creates_five_pending_phases_in_running_order(tmp_path: Path) -> N
 
     body = client.get(f"/api/daily/today?day={DAY}").json()
 
-    assert [p["key"] for p in body["phases"]] == list(daily.PHASE_KEYS)
+    assert [p["key"] for p in body["phases"]] == list(daily.USUAL_KEYS)
     assert {p["status"] for p in body["phases"]} == {"pending"}
     assert body["phases_done"] == 0
     assert body["complete"] is False
@@ -170,18 +170,18 @@ def test_finishing_every_phase_completes_the_day(tmp_path: Path) -> None:
     body: dict[str, Any] = {}
     for key in daily.PHASE_KEYS:
         body = client.post(
-            f"/api/daily/phase/{key}/finish", json={"day": DAY, "seconds": 10}
+            f"/api/daily/phase/{key}/finish", json={"day": DAY, "seconds": 60}
         ).json()
 
     assert body["phases_done"] == 5
     assert body["complete"] is True
-    assert body["seconds_total"] == 50
+    assert body["seconds_total"] == 300
 
 
 def test_a_skipped_phase_does_not_count_as_done(tmp_path: Path) -> None:
     client = client_for(create_app(tmp_path / "t.db"))
     for key in daily.PHASE_KEYS[:-1]:
-        client.post(f"/api/daily/phase/{key}/finish", json={"day": DAY})
+        client.post(f"/api/daily/phase/{key}/finish", json={"day": DAY, "seconds": 60})
 
     body = client.post(
         "/api/daily/phase/review/finish", json={"day": DAY, "status": "skipped"}
@@ -193,7 +193,7 @@ def test_a_skipped_phase_does_not_count_as_done(tmp_path: Path) -> None:
 
 def test_reopening_a_phase_undoes_it(tmp_path: Path) -> None:
     client = client_for(create_app(tmp_path / "t.db"))
-    client.post("/api/daily/phase/puzzles/finish", json={"day": DAY, "seconds": 20})
+    client.post("/api/daily/phase/puzzles/finish", json={"day": DAY, "seconds": 70})
 
     body = client.post("/api/daily/phase/puzzles/reopen", json={"day": DAY}).json()
 
@@ -201,21 +201,35 @@ def test_reopening_a_phase_undoes_it(tmp_path: Path) -> None:
     assert phase["status"] == "pending"
     assert body["phases_done"] == 0
     # The time already spent is not thrown away with the verdict.
-    assert phase["seconds_spent"] == 20
+    assert phase["seconds_spent"] == 70
 
 
 def test_re_entering_a_finished_phase_keeps_counting(tmp_path: Path) -> None:
     """Five minutes is a floor. Extra practice after "done" is still practice."""
 
     client = client_for(create_app(tmp_path / "t.db"))
-    client.post("/api/daily/phase/puzzles/finish", json={"day": DAY, "seconds": 20})
+    client.post("/api/daily/phase/puzzles/finish", json={"day": DAY, "seconds": 70})
 
     client.post("/api/daily/phase/puzzles/start", json={"day": DAY})
     body = client.post(
         "/api/daily/phase/puzzles/heartbeat", json={"day": DAY, "seconds": 15}
     ).json()
 
-    assert body["seconds_spent"] == 35
+    assert body["seconds_spent"] == 85
+
+
+def test_going_back_to_a_finished_phase_keeps_the_day_and_the_streak(tmp_path: Path) -> None:
+    client = client_for(create_app(tmp_path / "t.db"))
+    for phase in daily.PHASE_KEYS:
+        client.post(f"/api/daily/phase/{phase}/finish", json={"day": DAY, "seconds": 60})
+    body = client.post("/api/daily/phase/puzzles/start", json={"day": DAY}).json()
+    assert body["complete"] and body["active_phase"] == "puzzles"
+    assert client.get(f"/api/daily/calendar?day={DAY}").json()["streak"]["current"] == 1
+
+    body = client.post(
+        "/api/daily/phase/puzzles/finish", json={"day": DAY, "status": "skipped"}
+    ).json()
+    assert body["complete"] and body["active_phase"] is None
 
 
 # --------------------------------------------------------------------------- #
@@ -265,7 +279,7 @@ def complete_day(db_path: Path, user_id: int, day: str) -> None:
         "SELECT id FROM daily_sessions WHERE user_id = ? AND day = ?", (user_id, day)
     ).fetchone()
     for key in daily.PHASE_KEYS:
-        daily.finish_phase(connection, int(session["id"]), key)
+        daily.finish_phase(connection, int(session["id"]), key, seconds=60)
     connection.close()
 
 
@@ -289,20 +303,65 @@ def test_the_streak_counts_back_from_yesterday_when_today_is_unfinished(
     assert streak["total_days"] == 3
 
 
-def test_a_missed_day_breaks_the_streak_but_not_the_best(tmp_path: Path) -> None:
+def _streak(tmp_path: Path, days: list[int], today: int) -> dict[str, Any]:
+    """Completed days of June 2026, which starts on a Monday."""
+
     db_path = tmp_path / "t.db"
     client_for(create_app(db_path))
     uid = user_id_of(db_path)
-    today = date.fromisoformat(today_iso())
-    for back in (1, 3, 4, 5):  # yesterday, then a gap at 2
-        complete_day(db_path, uid, (today - timedelta(days=back)).isoformat())
-
+    for day in days:
+        complete_day(db_path, uid, f"2026-06-{day:02d}")
     connection = db.connect(db_path)
-    streak = daily.streaks(connection, uid, today.isoformat())
-    connection.close()
+    try:
+        return daily.streaks(connection, uid, f"2026-06-{today:02d}")
+    finally:
+        connection.close()
 
-    assert streak["current"] == 1
-    assert streak["best"] == 3
+
+def test_one_missed_day_a_week_is_forgiven(tmp_path: Path) -> None:
+    streak = _streak(tmp_path, [1, 2, 4, 5], 5)
+    assert (streak["current"], streak["best"]) == (4, 4)
+    assert streak["forgiven_days"] == ["2026-06-03"] and streak["free_day_left"] is False
+
+
+def test_a_second_missed_day_in_a_week_breaks_the_streak_but_not_the_best(tmp_path: Path) -> None:
+    streak = _streak(tmp_path, [1, 2, 3, 5, 7], 8)
+    assert (streak["current"], streak["best"]) == (1, 4)
+    assert streak["free_day_left"] is True  # the 8th starts a new week
+
+
+def test_a_phase_needs_some_time_before_it_counts(tmp_path: Path) -> None:
+    client = client_for(create_app(tmp_path / "t.db"))
+    refused = client.post("/api/daily/phase/puzzles/finish", json={"day": DAY, "seconds": 20})
+    assert refused.status_code == 409 and "minute" in refused.json()["detail"]
+    skipped = client.post("/api/daily/phase/puzzles/finish", json={"day": DAY, "status": "skipped"})
+    assert skipped.status_code == 200
+
+
+def test_the_player_chooses_phases_and_length(tmp_path: Path) -> None:
+    client = client_for(create_app(tmp_path / "t.db"))
+    body = client.put(
+        "/api/daily/plan", json={"day": DAY, "phases": ["review", "puzzles"], "minutes": 10}
+    ).json()
+    assert [(p["key"], p["target_seconds"]) for p in body["phases"]] == [
+        ("puzzles", 300), ("review", 300),
+    ]
+    assert body["phases_total"] == 2 and body["minutes"] == 10 and len(body["all_phases"]) == 8
+    for key in ("puzzles", "review"):
+        body = client.post(
+            f"/api/daily/phase/{key}/finish", json={"day": DAY, "seconds": 60}
+        ).json()
+    assert body["complete"] is True and body["streak"]["current"] == 1
+
+    # A longer plan tomorrow does not take today away.
+    connection = db.connect(tmp_path / "t.db")
+    uid = user_id_of(tmp_path / "t.db")
+    later = daily.get_or_create_session(connection, uid, "2099-01-01", {"phases": ["puzzles"]})
+    connection.close()
+    assert later["phases_done"] == 0
+    [cell] = [d for d in client.get(f"/api/daily/calendar?day={DAY}").json()["days"] if d["day"] == body["day"]]
+    assert cell["complete"] is True and cell["phases_total"] == 2
+    assert client.put("/api/daily/plan", json={"day": DAY, "phases": []}).status_code == 422
 
 
 # --------------------------------------------------------------------------- #
@@ -790,3 +849,15 @@ def test_an_inconsistent_node_reads_as_a_gap_end_to_end(tmp_path: Path) -> None:
     assert verdicts["Bf4"] == GAP
     assert verdicts["c4"] == GAP
     assert body["counts"]["gap"] >= 2
+
+
+def test_two_pages_opened_at_once_make_one_day(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    app = create_app(tmp_path / "t.db")
+    client = client_for(app)
+    with ThreadPoolExecutor(8) as pool:
+        codes = list(pool.map(
+            lambda _: client.get(f"/api/daily/today?day={DAY}").status_code, range(16)
+        ))
+    assert codes == [200] * 16

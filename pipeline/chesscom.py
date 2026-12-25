@@ -15,10 +15,12 @@ import json
 import re
 import time
 import urllib.error
-import urllib.request
+from collections import Counter
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 from typing import Any
+
+from pipeline import http
 
 LOOKBACK_DAYS = 90
 MAX_GAMES = 300
@@ -58,27 +60,25 @@ def default_since(days: int = LOOKBACK_DAYS) -> datetime:
     return datetime.now(timezone.utc) - timedelta(days=days)
 
 
-def _default_fetch_json(url: str, user_agent: str, *, retries: int = 3) -> dict[str, Any]:
-    """GET ``url`` as JSON with a real User-Agent and simple 429 backoff."""
+def _default_fetch_json(url: str, user_agent: str) -> dict[str, Any]:
+    """GET ``url`` as JSON with a real User-Agent."""
 
-    request = urllib.request.Request(url, headers={"User-Agent": user_agent})
-    last_error: Exception | None = None
-    for attempt in range(retries):
-        try:
-            with urllib.request.urlopen(request) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            last_error = exc
-            if exc.code == 404:
-                raise ChesscomNotFound(url) from exc
-            if exc.code in (401, 403):
-                raise ChesscomPrivate(url) from exc
-            if exc.code == 429 and attempt < retries - 1:
-                time.sleep(2.0 * (attempt + 1))  # back off and retry
-                continue
-            raise
-    assert last_error is not None
-    raise last_error
+    try:
+        return json.loads(http.get_text(url, {"User-Agent": user_agent}))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise ChesscomNotFound(url) from exc
+        if exc.code in (401, 403):
+            raise ChesscomPrivate(url) from exc
+        raise ChesscomError(
+            f"Chess.com answered with an error ({exc.code}). Try again in a few minutes.",
+            kind="unavailable",
+        ) from exc
+    except (OSError, ValueError) as exc:
+        raise ChesscomError(
+            "Chess.com could not be reached. Check the connection and try again.",
+            kind="unavailable",
+        ) from exc
 
 
 def _archive_in_window(archive_url: str, since: datetime) -> bool:
@@ -155,6 +155,17 @@ def _game_meta(
     }
 
 
+def _left_out(game: dict[str, Any], username: str) -> str | None:
+    """Why a game of the period is not used, when the player would ask."""
+
+    sides = {str((game.get(c) or {}).get("username", "")).lower(): game.get(c) or {}
+             for c in ("white", "black")}
+    results = {name: side.get("result") for name, side in sides.items()}
+    if "abandoned" in results.values():
+        return "abandoned_lost" if results.get(username.lower()) == "abandoned" else "abandoned_other"
+    return "no_clock" if "%clk" not in str(game.get("pgn") or "") else None
+
+
 def iter_games(
     username: str,
     since: datetime | None = None,
@@ -166,6 +177,8 @@ def iter_games(
     time_class: str | None = None,
     max_games: int | None = MAX_GAMES,
     require_clocks: bool = True,
+    rated_only: bool = False,
+    skipped: Counter[str] | None = None,
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     """Yield ``(pgn, meta)`` for the user's eligible games since ``since``.
 
@@ -218,6 +231,14 @@ def iter_games(
         for game in month_games:
             if max_games is not None and yielded >= max_games:
                 return
+            wanted = (
+                game.get("rules") == "chess" and (game.get("end_time") or 0) >= since_ts
+                and time_class in (None, game.get("time_class"))
+            )
+            if rated_only and not game.get("rated"):
+                if skipped is not None and wanted:
+                    skipped["unrated"] += 1
+                continue
             meta = _game_meta(
                 game,
                 username,
@@ -225,6 +246,10 @@ def iter_games(
                 require_clocks=require_clocks,
                 time_class=time_class,
             )
+            if meta is None and wanted and skipped is not None:
+                reason = _left_out(game, username)
+                if reason:
+                    skipped[reason] += 1
             if meta is not None:
                 yielded += 1
                 yield str(game["pgn"]), meta
@@ -239,6 +264,8 @@ def collect_games(
     fetch_json: FetchJson | None = None,
     user_agent: str = DEFAULT_USER_AGENT,
     require_clocks: bool = True,
+    rated_only: bool = False,
+    skipped: Counter[str] | None = None,
 ) -> tuple[list[tuple[str, dict[str, Any]]], bool]:
     """Materialize up to ``max_games`` games; return ``(games, capped)``.
 
@@ -257,6 +284,8 @@ def collect_games(
             fetch_json=fetch_json,
             user_agent=user_agent,
             require_clocks=require_clocks,
+            rated_only=rated_only,
+            skipped=skipped,
         )
     )
     capped = len(games) > max_games

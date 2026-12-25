@@ -54,8 +54,16 @@ def build_vol_games_router(app: FastAPI) -> APIRouter:
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, Any]:
         rows = connection.execute(
-            "SELECT * FROM vol_games WHERE user_id = ? ORDER BY imported_at DESC",
-            (user["id"],),
+            """
+            SELECT v.id, v.imported_at, v.source_name, v.metadata_json, v.derived_stats_json
+            FROM vol_games v WHERE v.user_id = ?
+              -- A game with a full review is listed as that review instead.
+              AND TRIM(v.pgn) NOT IN (
+                  SELECT TRIM(g.pgn) FROM reviews r JOIN games g ON g.game_id = r.game_id
+                  WHERE r.user_id = ? AND r.status = 'complete')
+            ORDER BY v.imported_at DESC
+            """,
+            (user["id"], user["id"]),
         ).fetchall()
         return {"games": [_row_summary(r) for r in rows]}
 

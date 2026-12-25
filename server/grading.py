@@ -1,4 +1,4 @@
-"""Attempt grading and rating updates.
+"""Attempt grading.
 
 Tactical puzzles (`source = 'lichess_puzzle'`) are graded by **step-driven
 exact solution match**. Each Lichess puzzle's `solution_moves` is a UCI
@@ -11,7 +11,9 @@ sequence alternating user-move / opponent-forced-response. The client tracks
 - returns ``status="solved"`` (last user move matched, puzzle complete), or
 - returns ``status="failed"`` (wrong move).
 
-Stockfish is never invoked for tactical attempts.
+A correct tactical move never needs Stockfish. A move that is *not* the listed
+one is checked before it is failed: any move that gives mate is accepted, and so
+is a move the engine finds just as winning.
 
 Quiet positions use one-shot Stockfish grading: ``status="graded"``,
 ``multipv=3`` so the response includes the top three candidate lines + evals.
@@ -19,22 +21,28 @@ Quiet positions use one-shot Stockfish grading: ``status="graded"``,
 
 from __future__ import annotations
 
-import math
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
 import chess
 
-from server.engine import analyze, grade_from_eval_loss
+from core.evaluation import delta_w, win_prob_cp
+from server.engine import MATE_SCORE_CP, analyze, grade_from_eval_loss
 
 
-K_USER = 20
-K_POSITION = 10
+logger = logging.getLogger(__name__)
+
 TACTICAL_MISS_EVAL_LOSS = 999.0
 QUIET_MULTIPV = 3
 REFUTATION_DEPTH = 12
 QUIET_NOT_SOLVED_THRESHOLD = 100
+# An unlisted tactical move is "just as good" when the position is winning and
+# stays within this much of the engine's best, in win-probability points.
+EQUAL_WIN_MIN_CP = 200
+EQUAL_WIN_MAX_LOSS = 2.0
+EQUAL_WIN_DEPTH = 16
 
 Status = Literal["continue", "solved", "failed", "graded"]
 TERMINAL_STATUSES: tuple[Status, ...] = ("solved", "failed", "graded")
@@ -61,6 +69,7 @@ class AttemptOutcome:
     top_lines: list[dict[str, Any]] | None  # quiet (graded) only
     refutation_uci: str | None         # engine's best response to a bad user move
     refutation_san: str | None
+    alternative: bool = False          # solved with a move the puzzle does not list
 
     @property
     def is_terminal(self) -> bool:
@@ -120,7 +129,12 @@ def grade_tactical(
     if user_move != expected:
         after_user = board.copy()
         after_user.push(user_move)
-        refutation_uci, refutation_san = engine_refutation(after_user, analyzer)
+        if after_user.is_checkmate():
+            return _solved_differently(board, user_move, best_eval)
+        reply = _analyse_quietly(analyzer, after_user, REFUTATION_DEPTH)
+        if _just_as_winning(board, user_move, reply, analyzer):
+            return _solved_differently(board, user_move, best_eval)
+        refutation_uci, refutation_san = _refutation(after_user, reply)
         return AttemptOutcome(
             status="failed",
             eval_loss=TACTICAL_MISS_EVAL_LOSS,
@@ -211,34 +225,27 @@ def grade_quiet(
     if not top_moves:
         raise RuntimeError("Engine returned no analysis for original position")
 
-    original_for_san = board.copy()
-    top_lines: list[dict[str, Any]] = []
-    for tm in top_moves:
-        move_uci = str(tm["move"])
-        try:
-            pv_uci_raw = tm.get("pv", [move_uci])
-        except AttributeError:
-            pv_uci_raw = [move_uci]
-        pv_uci = [str(m) for m in pv_uci_raw] if pv_uci_raw else [move_uci]
-        top_lines.append({
-            "move_san": original_for_san.san(chess.Move.from_uci(move_uci)),
-            "eval_cp": int(tm["eval"]),
-            "pv_san": uci_line_to_san(original_for_san, pv_uci),
-        })
-
+    top_lines = _describe_lines(board, top_moves)
     best = top_moves[0]
     best_eval = float(best["eval"])
     best_move_uci = str(best["move"])
     best_move_san = top_lines[0]["move_san"]
 
     board.push(user_move)
-    resulting_analysis = analyzer(board.fen(), depth=18, multipv=1)
-    if not resulting_analysis["top_moves"]:
-        raise RuntimeError("Engine returned no analysis for resulting position")
-
-    opponent_eval_after = float(resulting_analysis["top_moves"][0]["eval"])
-    user_eval_after = -opponent_eval_after
-    eval_loss = best_eval - user_eval_after
+    resulting_moves: list[dict[str, Any]] = []
+    if board.is_checkmate():
+        user_eval_after = float(MATE_SCORE_CP)
+    elif board.is_game_over():
+        user_eval_after = 0.0  # stalemate or dead draw: nothing left to search
+    else:
+        resulting_moves = analyzer(board.fen(), depth=18, multipv=1)["top_moves"]
+        if not resulting_moves:
+            raise RuntimeError("Engine returned no analysis for resulting position")
+        user_eval_after = -float(resulting_moves[0]["eval"])
+    eval_loss = max(0.0, best_eval - user_eval_after)
+    if user_move.uci() == best_move_uci:
+        # Two searches of one line differ a little; that is not the player's loss.
+        eval_loss = 0.0
     grade = grade_from_eval_loss(eval_loss)
     solved = eval_loss <= QUIET_NOT_SOLVED_THRESHOLD
 
@@ -249,14 +256,9 @@ def grade_quiet(
             position["solution_moves"].split(),
         )
 
-    refutation_uci: str | None = None
-    refutation_san: str | None = None
-    if not solved and not board.is_game_over():
-        refutation_uci = str(resulting_analysis["top_moves"][0]["move"])
-        try:
-            refutation_san = board.san(chess.Move.from_uci(refutation_uci))
-        except (ValueError, AssertionError):
-            refutation_uci = None
+    refutation_uci, refutation_san = _refutation(
+        board, resulting_moves[0] if resulting_moves and not solved else None
+    )
 
     return AttemptOutcome(
         status="graded",
@@ -267,7 +269,7 @@ def grade_quiet(
         best_eval=best_eval,
         solution_line=solution_san,
         actual_score=1 if solved else 0,
-        can_play_out=not board.is_checkmate(),
+        can_play_out=not board.is_game_over(),
         solved=solved,
         opponent_move_uci=None,
         opponent_move_san=None,
@@ -278,27 +280,143 @@ def grade_quiet(
     )
 
 
-def engine_refutation(
-    board: chess.Board,
-    analyzer: AnalysisFn,
-) -> tuple[str | None, str | None]:
-    """Ask the engine what it would play on ``board``. Returns (uci, san) or (None, None)."""
+def reveal_answer(
+    position: dict[str, Any], analyzer: AnalysisFn = analyze, step: int = 0
+) -> AttemptOutcome:
+    """The answer for somebody who gave up: a miss with nothing played."""
+
+    start = chess.Board(str(position["fen"]))
+    board = start.copy()
+    solution = (position.get("solution_moves") or "").split()
+    lines = None
+    if position.get("classification") == "tactical" and step < len(solution):
+        for uci in solution[:step]:
+            board.push_uci(uci)
+        best = chess.Move.from_uci(solution[step])
+    else:
+        top = analyzer(start.fen(), depth=18, multipv=QUIET_MULTIPV).get("top_moves", [])
+        if not top:
+            raise RuntimeError("Engine returned no analysis for this position")
+        best = chess.Move.from_uci(str(top[0]["move"]))
+        lines = _describe_lines(start, top)
+    return AttemptOutcome(
+        status="failed",
+        eval_loss=TACTICAL_MISS_EVAL_LOSS,
+        grade="revealed",
+        best_move=board.san(best),
+        best_move_uci=best.uci(),
+        best_eval=float(position.get("best_eval") or 0.0),
+        solution_line=uci_line_to_san(start, solution) if solution else None,
+        actual_score=0,
+        can_play_out=False,
+        solved=False,
+        opponent_move_uci=None,
+        opponent_move_san=None,
+        next_step=None,
+        top_lines=lines,
+        refutation_uci=None,
+        refutation_san=None,
+    )
+
+
+def _describe_lines(board: chess.Board, top_moves: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for line in top_moves:
+        uci = str(line["move"])
+        pv = [str(m) for m in line.get("pv") or [uci]]
+        out.append({
+            "move_san": board.san(chess.Move.from_uci(uci)),
+            "eval_cp": int(line["eval"]),
+            "pv_san": uci_line_to_san(board, pv),
+        })
+    return out
+
+
+def _analyse_quietly(
+    analyzer: AnalysisFn, board: chess.Board, depth: int
+) -> dict[str, Any] | None:
+    """The engine's top line, or ``None``; a puzzle must not need an engine."""
 
     if board.is_game_over():
-        return None, None
+        return None
     try:
-        analysis = analyzer(board.fen(), depth=REFUTATION_DEPTH, multipv=1)
-    except Exception:
+        top = analyzer(board.fen(), depth=depth, multipv=1).get("top_moves", [])
+    except Exception:  # noqa: BLE001 — logged; the attempt is still graded
+        logger.exception("puzzle follow-up analysis failed")
+        return None
+    return top[0] if top else None
+
+
+def _just_as_winning(
+    board: chess.Board,
+    move: chess.Move,
+    reply: dict[str, Any] | None,
+    analyzer: AnalysisFn,
+) -> bool:
+    """Is an unlisted move as good as the engine's best in a won position?
+
+    The shallow reply filters first, so the usual wrong move costs no extra
+    search. A candidate that survives is compared with the best move at one
+    depth, because two depths differ by more than the margin being tested.
+    """
+
+    if reply is None or -float(reply["eval"]) < EQUAL_WIN_MIN_CP:
+        return False
+    after = board.copy()
+    after.push(move)
+    best = _analyse_quietly(analyzer, board, EQUAL_WIN_DEPTH)
+    answer = _analyse_quietly(analyzer, after, EQUAL_WIN_DEPTH)
+    if best is None or answer is None:
+        return False
+    best_cp, played_cp = float(best["eval"]), -float(answer["eval"])
+    if min(best_cp, played_cp) < EQUAL_WIN_MIN_CP:
+        return False
+    # Win probability is flat out at mate scores; a forced mate traded for a
+    # merely winning position is a miss even though both round to 100%.
+    if best_cp >= MATE_SCORE_CP / 2 > played_cp:
+        return False
+    return delta_w(win_prob_cp(best_cp), win_prob_cp(played_cp)) <= EQUAL_WIN_MAX_LOSS
+
+
+def _solved_differently(
+    board: chess.Board, move: chess.Move, best_eval: float
+) -> AttemptOutcome:
+    after = board.copy()
+    san = after.san(move)
+    after.push(move)
+    return AttemptOutcome(
+        status="solved",
+        eval_loss=0.0,
+        grade="best",
+        best_move=san,
+        best_move_uci=move.uci(),
+        best_eval=best_eval,
+        solution_line=san,
+        actual_score=1,
+        can_play_out=not after.is_game_over(),
+        solved=True,
+        opponent_move_uci=None,
+        opponent_move_san=None,
+        next_step=None,
+        top_lines=None,
+        refutation_uci=None,
+        refutation_san=None,
+        alternative=True,
+    )
+
+
+def _refutation(
+    board: chess.Board, reply: dict[str, Any] | None
+) -> tuple[str | None, str | None]:
+    """What the opponent does about a wrong move, as (uci, san)."""
+
+    if reply is None:
         return None, None
-    top_moves = analysis.get("top_moves", [])
-    if not top_moves:
-        return None, None
-    uci = str(top_moves[0]["move"])
+    uci = str(reply["move"])
     try:
-        san = board.san(chess.Move.from_uci(uci))
+        return uci, board.san(chess.Move.from_uci(uci))
     except (ValueError, AssertionError):
         return None, None
-    return uci, san
 
 
 def uci_line_to_san(board: chess.Board, uci_moves: list[str]) -> str:
@@ -316,14 +434,3 @@ def uci_line_to_san(board: chess.Board, uci_moves: list[str]) -> str:
         sans.append(working.san(move))
         working.push(move)
     return " ".join(sans)
-
-
-def rating_update(
-    user_rating: int,
-    position_rating: int,
-    actual_score: int,
-) -> tuple[int, int]:
-    expected = 1 / (1 + math.pow(10, (position_rating - user_rating) / 400))
-    user_after = round(user_rating + K_USER * (actual_score - expected))
-    position_after = round(position_rating + K_POSITION * (expected - actual_score))
-    return user_after, position_after

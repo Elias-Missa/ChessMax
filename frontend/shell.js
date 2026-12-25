@@ -1,290 +1,310 @@
-// ChessMax shell: History-API routes across Puzzles, Training, Game Review,
-// Insights, and Duels. Training, Game Review and Duels keep nested sub-navs.
-//
-// Duels is one top-level tab over two independent app roots (`elo` + `eval`).
-// `/guess-the-elo` and `/guess-the-eval` predate the merge and are kept as
-// aliases so old links and bookmarks still resolve — they carry the same
-// `top: "duels"`, so the single tab highlights either way.
+/* ChessMax shell: which address shows what, the navigation around it, and
+ * loading a section's code the first time it is opened. */
 
+const { api } = window.ChessMax;
+const VENDOR = "/static/vendor/js";
+
+/* Each section: the element it lives in, the scripts it needs (in order), and
+ * how to tell it that it is shown or hidden. `open` pages work signed out. */
+const BOARD = ["/static/vendor/lichess/chessground.iife.js", `${VENDOR}/chess.js`];
+const CHART = `${VENDOR}/chart.umd.min.js`;
+const APPS = {
+  home: {
+    root: "home-root", open: true,
+    scripts: [...BOARD, "/static/home/opera.js", "/static/home/app.js"], modules: ["/static/home/try.js"],
+    show: () => window.__homeSetActive(true), hide: () => window.__homeSetActive(false),
+  },
+  today: { root: "today-root", modules: ["/static/today/app.js"], show: () => window.__todayShow() },
+  profile: { root: "profile-root", modules: ["/static/profile/app.js"], show: () => window.__profileShow() },
+  puzzles: {
+    root: "puzzles-root", scripts: [CHART], modules: ["/static/trainer/main.js"],
+    show: (route, query) => window.__puzzlesSwitchTab(route.tab, query),
+    hide: () => window.__puzzlesDeactivate(),
+  },
+  vol: {
+    root: "vol-root", open: true,
+    scripts: [
+      BOARD[0], "/static/vendor/lichess/chessboard-adapter.js", BOARD[1], CHART,
+      `${VENDOR}/idb.js`, `${VENDOR}/jszip.min.js`, "/static/vol/review-ui.js",
+    ],
+    modules: ["/static/vol/app.js"],
+    show: (route, query) => window.__volShow(route.tab, query),
+  },
+  insights: {
+    root: "insights-root",
+    scripts: [
+      ...BOARD, CHART,
+      `${VENDOR}/gsap/gsap.min.js`, `${VENDOR}/gsap/Observer.min.js`,
+      `${VENDOR}/gsap/SplitText.min.js`, `${VENDOR}/gsap/DrawSVGPlugin.min.js`,
+      "/static/insights/app.js", "/static/insights/postmortem.js",
+      // cinema.js publishes what cinema-film.js needs, so the order matters.
+      "/static/insights/cinema.js", "/static/insights/cinema-film.js",
+      "/static/insights/studyplan.js", "/static/insights/answers.js",
+    ],
+    show: (route) => window.__insightsSetActive(true, route.path),
+    hide: () => window.__insightsSetActive(false),
+  },
+  openings: {
+    root: "openings-root", scripts: BOARD, modules: ["/static/openings/app.js"],
+    show: (route, query) => window.__openingsShow(route.tab.slice(3), query),
+    hide: () => window.__openingsHide(),
+  },
+  daily: {
+    root: "daily-root", scripts: [...BOARD, "/static/daily/app.js"],
+    show: (route, query) => window.__dailySetActive(true, route.path, query),
+    hide: () => window.__dailySetActive(false),
+  },
+  elo: {
+    root: "elo-root", scripts: [...BOARD, "/static/duels/duels.js"],
+    show: () => window.__eloSetActive(true), hide: () => window.__eloSetActive(false),
+  },
+  eval: {
+    root: "eval-root", scripts: [...BOARD, "/static/duels/duels.js"],
+    show: () => window.__evalSetActive(true), hide: () => window.__evalSetActive(false),
+  },
+  dev: {
+    root: "dev-root", scripts: [...BOARD, "/static/dev/app.js"],
+    show: () => window.__devSetActive(true), hide: () => window.__devSetActive(false),
+  },
+};
+
+const row = (path, app, tab, top) => ({ path, app, tab, top });
 const ROUTES = [
-  { path: "/", app: "home", tab: "home", top: "home" },
-  // The daily check-in is one tab over two views: the board it drills lives on
-  // `/daily/repertoire`, the calendar and phase list on `/daily`.
-  { path: "/daily", app: "daily", tab: "daily", top: "daily" },
-  { path: "/daily/repertoire", app: "daily", tab: "daily", top: "daily" },
-  { path: "/puzzles", app: "puzzles", tab: "train", top: "puzzles" },
-  { path: "/training", app: "puzzles", tab: "evalhold", top: "training" },
-  { path: "/training/eval-hold", app: "puzzles", tab: "evalhold", top: "training" },
-  { path: "/training/defense", app: "puzzles", tab: "defense", top: "training" },
-  { path: "/training/endgame", app: "puzzles", tab: "endgame", top: "training" },
-  { path: "/training/forced", app: "puzzles", tab: "forced", top: "training" },
-  { path: "/training/guess-eval", app: "puzzles", tab: "guess", top: "training" },
-  { path: "/training/mistakes", app: "puzzles", tab: "mistakes", top: "training" },
-  { path: "/training/playout", app: "puzzles", tab: "playout", top: "training" },
-  { path: "/training/stats", app: "puzzles", tab: "stats", top: "training" },
-  { path: "/game-review", app: "vol", tab: "game", top: "game-review" },
-  { path: "/game-review/editor", app: "vol", tab: "editor", top: "game-review" },
-  { path: "/game-review/library", app: "vol", tab: "library", top: "game-review" },
-  { path: "/game-review/why", app: "vol", tab: "about", top: "game-review" },
-  { path: "/insights", app: "insights", tab: "insights", top: "insights" },
-  { path: "/duels", app: "elo", tab: "eloduels", top: "duels" },
-  { path: "/duels/elo", app: "elo", tab: "eloduels", top: "duels" },
-  { path: "/duels/eval", app: "eval", tab: "evalduels", top: "duels" },
-  { path: "/guess-the-elo", app: "elo", tab: "eloduels", top: "duels" },
-  { path: "/guess-the-eval", app: "eval", tab: "evalduels", top: "duels" },
-  // Internal calibration harness, parked at the right edge of the tab bar.
-  { path: "/dev", app: "dev", tab: "dev", top: "dev" },
+  row("/", "home", "home", "home"),
+  row("/profile", "profile", "profile", "profile"),
+  row("/daily", "daily", "daily", "daily"),
+  row("/openings", "openings", "op-home", "openings"),
+  row("/openings/build", "openings", "op-build", "openings"),
+  row("/openings/practice", "openings", "op-practice", "openings"),
+  row("/openings/games", "openings", "op-games", "openings"),
+  row("/openings/import", "openings", "op-import", "openings"),
+  row("/openings/map", "openings", "op-map", "openings"),
+  row("/openings/opponent", "openings", "op-opponent", "openings"),
+  row("/puzzles", "puzzles", "train", "puzzles"),
+  row("/training", "puzzles", "hub", "training"),
+  row("/training/practice", "puzzles", "practice", "training"),
+  row("/training/mistakes", "puzzles", "mistakes", "training"),
+  row("/training/debrief", "puzzles", "debrief", "training"),
+  row("/training/safe", "puzzles", "safe", "training"),
+  row("/training/plans", "puzzles", "plans", "training"),
+  row("/training/endgame", "puzzles", "endgame", "training"),
+  row("/training/forced", "puzzles", "forced", "training"),
+  row("/training/eval-hold", "puzzles", "evalhold", "training"),
+  row("/training/defense", "puzzles", "defense", "training"),
+  row("/training/guess-eval", "puzzles", "guess", "training"),
+  row("/training/playout", "puzzles", "playout", "training"),
+  row("/training/stats", "puzzles", "stats", "training"),
+  row("/game-review", "vol", "game", "game-review"),
+  row("/game-review/editor", "vol", "editor", "game-review"),
+  row("/game-review/library", "vol", "library", "game-review"),
+  row("/game-review/why", "vol", "about", "game-review"),
+  row("/insights", "insights", "insights", "insights"),
+  row("/duels", "elo", "eloduels", "duels"),
+  row("/duels/elo", "elo", "eloduels", "duels"),
+  row("/duels/eval", "eval", "evalduels", "duels"),
+  // Older addresses, kept so saved links still work.
+  row("/daily/repertoire", "openings", "op-home", "openings"),
+  row("/guess-the-elo", "elo", "eloduels", "duels"),
+  row("/guess-the-eval", "eval", "evalduels", "duels"),
+  row("/dev", "dev", "dev", "dev"),
 ];
+const SECTIONS = ["/openings", "/insights", "/daily", "/training", "/game-review", "/duels"];
+const SUBNAVS = { openings: "openings-subnav", training: "training-subnav", "game-review": "game-review-subnav", duels: "duels-subnav" };
 
-const TAB_TO_PATH = Object.fromEntries(
-  ROUTES.filter((r) => r.path !== "/training").map((r) => [r.tab, r.path]),
-);
-TAB_TO_PATH.home = "/";
-TAB_TO_PATH.daily = "/daily";
-TAB_TO_PATH.train = "/puzzles";
-TAB_TO_PATH.game = "/game-review";
-TAB_TO_PATH.editor = "/game-review/editor";
-TAB_TO_PATH.library = "/game-review/library";
-TAB_TO_PATH.about = "/game-review/why";
-TAB_TO_PATH.eloduels = "/duels/elo";
-TAB_TO_PATH.evalduels = "/duels/eval";
-TAB_TO_PATH.insights = "/insights";
-TAB_TO_PATH.dev = "/dev";
+const el = (id) => document.getElementById(id);
+const tabs = el("shell-tabs");
+const more = el("shell-more");
+const loading = el("shell-loading");
 
-const TRAINING_TABS = new Set([
-  "evalhold", "defense", "endgame", "forced", "guess", "mistakes", "playout", "stats",
-]);
-const VOL_TABS = new Set(["game", "editor", "library", "about"]);
-const DUEL_APPS = new Set(["elo", "eval"]);
-
-const shellTabs = Array.from(document.querySelectorAll(".shell-tab[data-top]"));
-const trainingNav = document.getElementById("training-subnav");
-const gameReviewNav = document.getElementById("game-review-subnav");
-const duelsNav = document.getElementById("duels-subnav");
-const homeRoot = document.getElementById("home-root");
-const puzzlesRoot = document.getElementById("puzzles-root");
-const volRoot = document.getElementById("vol-root");
-const eloRoot = document.getElementById("elo-root");
-const evalRoot = document.getElementById("eval-root");
-const insightsRoot = document.getElementById("insights-root");
-const dailyRoot = document.getElementById("daily-root");
-const devRoot = document.getElementById("dev-root");
-
-let navigating = false;
-let currentRoute = null;
+let shown = null; // the app on screen
+let latest = 0;
+let signedIn = false;
 
 function matchRoute(pathname) {
   const path = pathname.replace(/\/+$/, "") || "/";
-  if (path === "/" || path === "") {
-    return ROUTES.find((r) => r.path === "/");
-  }
   const exact = ROUTES.find((r) => r.path === path);
-  if (exact) return exact;
-  if (path.startsWith("/insights")) {
-    const base = ROUTES.find((r) => r.path === "/insights");
-    return { ...base, path };
-  }
-  if (path.startsWith("/daily")) {
-    return ROUTES.find((r) => r.path === "/daily");
-  }
-  // Prefix match for unknown training/game-review children → hub defaults
-  if (path.startsWith("/training")) {
-    return ROUTES.find((r) => r.path === "/training");
-  }
-  if (path.startsWith("/game-review")) {
-    return ROUTES.find((r) => r.path === "/game-review");
-  }
-  if (path.startsWith("/duels")) {
-    return ROUTES.find((r) => r.path === "/duels");
-  }
-  return ROUTES.find((r) => r.path === "/");
+  if (exact) return path === "/" && signedIn ? { ...exact, app: "today" } : exact;
+  const section = SECTIONS.find((s) => path.startsWith(`${s}/`));
+  return section ? { ...ROUTES.find((r) => r.path === section), path } : matchRoute("/");
 }
 
-function highlightTop(topId) {
-  shellTabs.forEach((btn) => {
-    const active = btn.dataset.top === topId;
-    btn.classList.toggle("active", active);
-    btn.setAttribute("aria-selected", active ? "true" : "false");
-  });
+// ── Loading ──────────────────────────────────────────────────────────────
+
+const loadedScripts = new Map();
+function loadScript(src) {
+  if (!loadedScripts.has(src)) {
+    loadedScripts.set(src, new Promise((resolve, reject) => {
+      const tag = document.createElement("script");
+      tag.src = src;
+      tag.onload = resolve;
+      tag.onerror = () => {
+        loadedScripts.delete(src);
+        tag.remove();
+        reject(new Error("Part of the page did not load. Check the connection and try again."));
+      };
+      document.head.append(tag);
+    }));
+  }
+  return loadedScripts.get(src);
 }
 
-function highlightSubnav(nav, tabId) {
-  if (!nav) return;
-  nav.querySelectorAll("[data-tab]").forEach((btn) => {
-    const active = btn.dataset.tab === tabId;
-    btn.classList.toggle("active", active);
-    btn.setAttribute("aria-selected", active ? "true" : "false");
-  });
+/** Loads a section's code once. Scripts run in order; downloads start together. */
+async function ready(name) {
+  const { scripts = [], modules = [] } = APPS[name];
+  for (const src of scripts) {
+    if (loadedScripts.has(src)) continue;
+    const hint = document.createElement("link");
+    Object.assign(hint, { rel: "preload", as: "script", href: src });
+    document.head.append(hint);
+  }
+  for (const src of scripts) await loadScript(src);
+  for (const src of modules) await import(src);
 }
 
-function showRoots(app, tab) {
-  if (homeRoot) homeRoot.classList.toggle("hidden", app !== "home");
-  puzzlesRoot.classList.toggle("hidden", app !== "puzzles");
-  volRoot.classList.toggle("hidden", app !== "vol");
-  if (eloRoot) eloRoot.classList.toggle("hidden", app !== "elo");
-  if (evalRoot) evalRoot.classList.toggle("hidden", app !== "eval");
-  if (insightsRoot) insightsRoot.classList.toggle("hidden", app !== "insights");
-  if (dailyRoot) dailyRoot.classList.toggle("hidden", app !== "daily");
-  if (devRoot) devRoot.classList.toggle("hidden", app !== "dev");
-  if (trainingNav) {
-    trainingNav.classList.toggle("hidden", app !== "puzzles" || !TRAINING_TABS.has(tab));
-  }
-  if (gameReviewNav) gameReviewNav.classList.toggle("hidden", app !== "vol");
-  if (duelsNav) duelsNav.classList.toggle("hidden", !DUEL_APPS.has(app));
-}
+// ── Showing a page ───────────────────────────────────────────────────────
 
-function applyRoute(route, { push = false } = {}) {
-  if (!route) return;
-  currentRoute = route;
-  if (push) {
-    navigating = true;
-    const url = route.path;
-    if (window.location.pathname !== url) {
-      history.pushState({ chessmax: true, path: url }, "", url);
-    }
-    navigating = false;
-  }
+async function apply(route, query) {
+  const turn = ++latest;
+  highlight(route);
+  const app = APPS[route.app];
+  const locked = !signedIn && !app.open;
+  // The first page leaves the form alone: it may have been opened while this loaded.
+  if (locked || turn > 1) window.ChessMax.setSignInShown(locked);
+  if (locked) return;
 
-  highlightTop(route.top);
-  showRoots(route.app, route.tab);
-
-  // Every app gets told whether it is the active one, exactly once, so adding a
-  // sixth app is one line here rather than a fresh `false` in five branches.
-  const app = route.app;
-  if (window.__homeSetActive) window.__homeSetActive(app === "home");
-  if (window.__eloSetActive) window.__eloSetActive(app === "elo");
-  if (window.__evalSetActive) window.__evalSetActive(app === "eval");
-  if (window.__devSetActive) window.__devSetActive(app === "dev");
-  if (window.__dailySetActive) window.__dailySetActive(app === "daily", route.path);
-  if (window.__insightsSetActive) {
-    if (app === "insights") window.__insightsSetActive(true, route.path);
-    else window.__insightsSetActive(false);
+  const slow = setTimeout(() => loading.classList.remove("hidden"), 150);
+  try {
+    await ready(route.app);
+  } catch (error) {
+    if (turn === latest) bootError(error.message);
+    return;
+  } finally {
+    clearTimeout(slow);
+    loading.classList.add("hidden");
   }
-  if (app === "puzzles") {
-    if (trainingNav) {
-      trainingNav.classList.toggle("hidden", !TRAINING_TABS.has(route.tab));
-      highlightSubnav(trainingNav, route.tab);
-    }
-    if (window.__puzzlesSwitchTab) window.__puzzlesSwitchTab(route.tab);
-  } else if (window.__puzzlesDeactivate) {
-    window.__puzzlesDeactivate();
-  }
-  if (app === "vol") {
-    if (gameReviewNav) highlightSubnav(gameReviewNav, route.tab);
-    if (window.__volSetTab) window.__volSetTab(route.tab);
-  }
-  if (DUEL_APPS.has(app) && duelsNav) highlightSubnav(duelsNav, route.tab);
-
+  if (turn !== latest) return; // another page was opened while this one loaded
+  if (shown && shown !== route.app && APPS[shown].hide) APPS[shown].hide();
+  for (const [name, { root }] of Object.entries(APPS)) el(root).classList.toggle("hidden", name !== route.app);
+  const changed = shown !== route.app;
+  shown = route.app;
+  if (changed) window.scrollTo(0, 0);
+  app.show(route, query);
   requestAnimationFrame(() => {
     window.dispatchEvent(new Event("resize"));
     document.body.dispatchEvent(new Event("chessground.resize"));
   });
 }
 
-function navigateToPath(path, { push = true } = {}) {
-  applyRoute(matchRoute(path), { push });
+function mark(link, active) {
+  link.classList.toggle("active", active);
+  if (active) link.setAttribute("aria-current", "page");
+  else link.removeAttribute("aria-current");
 }
 
-function navigateToTab(tabId, { push = true } = {}) {
-  const path = TAB_TO_PATH[tabId];
-  if (!path) return;
-  navigateToPath(path, { push });
+function highlight(route) {
+  for (const link of document.querySelectorAll("[data-top]")) mark(link, link.dataset.top === route.top);
+  mark(el("shell-user"), route.top === "profile");
+  for (const [top, id] of Object.entries(SUBNAVS)) {
+    const nav = el(id);
+    nav.classList.toggle("hidden", top !== route.top);
+    if (top !== route.top) continue;
+    for (const link of nav.querySelectorAll("[data-tab]")) mark(link, link.dataset.tab === route.tab);
+    const active = nav.querySelector(".active");
+    if (active) nav.scrollLeft = active.offsetLeft - nav.clientWidth / 2 + active.offsetWidth / 2;
+  }
+  publishHeaderHeight();
 }
 
-function switchShellTab(tabId) {
-  navigateToTab(tabId, { push: true });
+function openMore(open) {
+  tabs.classList.toggle("is-open", open);
+  more.setAttribute("aria-expanded", String(open));
 }
 
-shellTabs.forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const path = btn.dataset.route || TAB_TO_PATH[btn.dataset.tab];
-    if (path) navigateToPath(path, { push: true });
-  });
+/** `path` may carry a query string, which the page gets as URLSearchParams. */
+function navigate(path, { push = true } = {}) {
+  const url = new URL(path, window.location.origin);
+  // Not when the first page appears: "More" may have been tapped while it loaded.
+  if (push || shown) openMore(false);
+  if (push && url.pathname + url.search !== window.location.pathname + window.location.search) {
+    history.pushState({}, "", url.pathname + url.search);
+  }
+  return apply(matchRoute(url.pathname), url.searchParams);
+}
+
+// Every link to one of our pages switches in place. A modified click still opens
+// a new tab, because it is a real link.
+document.addEventListener("click", (event) => {
+  if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = event.target.closest("a[href^='/']");
+  if (!link || link.target || link.hasAttribute("download")) return;
+  event.preventDefault();
+  void navigate(link.getAttribute("href"));
 });
-
-// The wordmark is a home link, not a tab — it carries no `data-top`, so it is
-// not in `shellTabs` and never picks up the active highlight.
-const homeLink = document.querySelector(".shell-home");
-if (homeLink) {
-  homeLink.addEventListener("click", () => navigateToPath("/", { push: true }));
-}
-
-if (trainingNav) {
-  trainingNav.querySelectorAll("[data-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => navigateToTab(btn.dataset.tab, { push: true }));
-  });
-}
-if (gameReviewNav) {
-  gameReviewNav.querySelectorAll("[data-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => navigateToTab(btn.dataset.tab, { push: true }));
-  });
-}
-if (duelsNav) {
-  duelsNav.querySelectorAll("[data-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => navigateToTab(btn.dataset.tab, { push: true }));
-  });
-}
-
 window.addEventListener("popstate", () => {
-  if (navigating) return;
-  navigateToPath(window.location.pathname, { push: false });
+  void navigate(window.location.pathname + window.location.search, { push: false });
 });
+more.addEventListener("click", () => openMore(!tabs.classList.contains("is-open")));
 
-// Keep URL in sync when an app switches tabs internally (Play Out, Library → game).
-window.__onPuzzlesTabChange = (tabId) => {
-  if (puzzlesRoot.classList.contains("hidden")) return;
-  const path = TAB_TO_PATH[tabId];
-  if (!path) return;
-  const route = matchRoute(path);
-  currentRoute = route;
-  highlightTop(route.top);
-  if (trainingNav) {
-    trainingNav.classList.toggle("hidden", !TRAINING_TABS.has(tabId));
-    highlightSubnav(trainingNav, tabId);
-  }
-  if (window.location.pathname !== path) {
-    navigating = true;
-    history.pushState({ chessmax: true, path }, "", path);
-    navigating = false;
-  }
+/** A section moved to another of its own views: keep address and tabs in step. */
+function follow(tab) {
+  const route = ROUTES.find((r) => r.tab === tab);
+  if (!route || shown !== route.app) return;
+  highlight(route);
+  if (window.location.pathname !== route.path) history.pushState({}, "", route.path);
+}
+window.__onPuzzlesTabChange = follow;
+
+// ── What sections use from each other ────────────────────────────────────
+
+window.__shellNavigate = navigate;
+window.__shellReady = ready;
+
+/** Open a stored game in Game Review, at a move when one is given. */
+window.ChessMax.openReview = (gameId, ply) => navigate(
+  `/game-review?game=${encodeURIComponent(gameId)}${ply ? `&ply=${Number(ply)}` : ""}`,
+);
+/** Review a PGN that is not stored yet. */
+window.ChessMax.reviewPgn = async (pgn, color) => {
+  await navigate("/game-review");
+  return window.__volAnalyzePgn(pgn, color);
 };
 
-window.__onVolTabChange = (tabId) => {
-  if (volRoot.classList.contains("hidden")) return;
-  if (!VOL_TABS.has(tabId)) return;
-  const path = TAB_TO_PATH[tabId];
-  if (!path) return;
-  const route = matchRoute(path);
-  currentRoute = route;
-  highlightTop(route.top);
-  if (gameReviewNav) highlightSubnav(gameReviewNav, tabId);
-  if (window.location.pathname !== path) {
-    navigating = true;
-    history.pushState({ chessmax: true, path }, "", path);
-    navigating = false;
-  }
-};
+// ── Page furniture ───────────────────────────────────────────────────────
 
-// The sub-nav and the full-screen overlays all sit directly under the header.
-// Hard-coding that offset in CSS left a sliver of scrolling content showing
-// through whenever the header measured taller than the guess, so publish the
-// real height and let everything key off it.
+/** Things that stick below the header read its real height from here. On a phone
+ * held sideways it scrolls away (touch.css), and then there is nothing to clear. */
 function publishHeaderHeight() {
   const header = document.querySelector(".shell-header");
-  if (!header) return;
-  const h = Math.round(header.getBoundingClientRect().height);
-  if (h > 0) document.documentElement.style.setProperty("--shell-header-h", `${h}px`);
+  const sticks = getComputedStyle(header).position !== "static";
+  const height = sticks ? Math.round(header.getBoundingClientRect().height) : 0;
+  document.documentElement.style.setProperty("--shell-header-h", `${height}px`);
+  const nav = document.querySelector(".shell-subnav:not(.hidden)");
+  document.documentElement.style.setProperty("--shell-subnav-h", `${nav && sticks ? nav.offsetHeight : 0}px`);
 }
-
-publishHeaderHeight();
 window.addEventListener("resize", publishHeaderHeight);
-if (document.fonts && document.fonts.ready) {
-  document.fonts.ready.then(publishHeaderHeight).catch(() => {});
+if (document.fonts) document.fonts.ready.then(publishHeaderHeight);
+
+function bootError(text) {
+  const box = el("bootError");
+  box.textContent = text;
+  box.classList.remove("hidden");
 }
 
-window.__shellNavigate = navigateToPath;
-window.__shellSwitchTab = switchShellTab;
+// ── Start ────────────────────────────────────────────────────────────────
 
-// Boot from the current URL — `/` is the home screen, everything else is a
-// deep link into one of the apps.
-navigateToPath(window.location.pathname, { push: false });
+const user = await window.ChessMax.authReady;
+signedIn = Boolean(user);
+if (signedIn) {
+  try {
+    const profile = await window.ChessMax.syncProfile();
+    el("dev-tab").classList.toggle("hidden", !profile.settings.dev_tools);
+  } catch { /* the page works without the preferences */ }
+}
+publishHeaderHeight();
+await navigate(window.location.pathname + window.location.search, { push: false });
+if (signedIn) {
+  // The check-in clock keeps running on every tab, so its code always loads,
+  // but only after the page the player asked for.
+  void ready("daily").catch(() => {});
+  void api("/api/sync", { method: "POST", body: { auto: true } }).catch(() => {});
+}

@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 
 import chess
-import pytest
 
 from core.features import MoveEval
 from core.findability import FindabilityConstants

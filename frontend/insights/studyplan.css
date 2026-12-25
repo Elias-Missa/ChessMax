@@ -9,7 +9,7 @@
 .sp-overlay {
   --sp-fg: #eef1f3;
   --sp-dim: #98a0aa;
-  --sp-mute: #5d6877;
+  --sp-mute: #8b95a3;
   --sp-green: #44d62c;
   --sp-green-hi: #57e83f;
   --sp-green-deep: #33a821;
@@ -80,7 +80,7 @@
 
 .sp-title { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
 .sp-title b { font-size: 0.98rem; letter-spacing: -0.01em; }
-.sp-title span { font-size: 0.74rem; color: var(--sp-mute); }
+.sp-title span { font-size: 0.75rem; color: var(--sp-mute); }
 
 .sp-controls {
   display: flex;
@@ -92,8 +92,8 @@
 
 .sp-ctl { display: flex; align-items: center; gap: 0.45rem; }
 
-.sp-ctl > label {
-  font-size: 0.7rem;
+.sp-ctl > span {
+  font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--sp-mute);
@@ -125,6 +125,15 @@
   color: var(--sp-amber-hi);
   font-weight: 600;
 }
+
+.sp-mix { display: grid; }
+.sp-part {
+  display: grid; grid-template-columns: minmax(8rem, 1fr) 8.5rem auto; align-items: center;
+  gap: 0.3rem 1rem; padding: 0.55rem 0; border-top: 1px solid var(--sp-line);
+}
+.sp-part b { font-size: 0.92rem; }
+.sp-part > span { font-size: 0.82rem; color: var(--sp-dim); }
+.sp-part.is-off b { color: var(--sp-mute); }
 
 .sp-print {
   border: 1px solid var(--sp-line);
@@ -174,7 +183,7 @@
 }
 
 .sp-hero .eyebrow {
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.13em;
   color: var(--sp-amber);
@@ -190,46 +199,74 @@
 
 .sp-hero p { color: var(--sp-dim); line-height: 1.6; font-size: 0.9rem; }
 
-.sp-arrow {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 1.1rem;
-  padding: 1.1rem 0.6rem;
+.sp-body p, .sp-start p, .sp-hero > div > p { margin: 0; }
+.sp-hero > div > * + * { margin-top: 0.6rem; }
+
+.sp-worth { color: var(--sp-green-hi); }
+
+.sp-start {
+  display: grid;
+  gap: 0.8rem;
+  align-content: center;
+  justify-items: start;
+  padding: 1.1rem 1.2rem;
   border-radius: 13px;
   background: var(--sp-ink);
   border: 1px solid var(--sp-line);
 }
 
-.sp-rating { text-align: center; }
-.sp-rating b { display: block; font-size: 2rem; font-variant-numeric: tabular-nums; }
+.sp-follow {
+  font: inherit;
+  font-weight: 800;
+  padding: 0.7rem 1.3rem;
+  border: 0;
+  border-radius: 10px;
+  background: var(--sp-amber);
+  color: #1c1204;
+  cursor: pointer;
+}
+.sp-follow:hover { filter: brightness(1.08); }
 
-.sp-rating span {
-  display: block;
-  font-size: 0.68rem;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--sp-mute);
-  margin-top: 0.15rem;
+.sp-link {
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 0.25rem 0;
+  border: 0;
+  background: none;
+  color: var(--sp-amber-hi);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
 
-.sp-rating.is-target b { color: var(--sp-green-hi); }
-
-.sp-gain {
-  display: grid;
-  place-items: center;
-  gap: 0.15rem;
-  padding: 0 0.4rem;
-  color: var(--sp-green);
+.sp-notice {
+  max-width: 1180px;
+  margin: 0 auto 1rem;
+  padding: 0.7rem 1rem;
+  border: 1px solid var(--sp-red);
+  border-radius: 10px;
 }
 
-.sp-gain b { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
-.sp-gain svg { opacity: 0.6; }
+.sp-progress { height: 10px; margin: 0.9rem 0 0.7rem; border-radius: 99px; background: rgba(255, 255, 255, 0.09); overflow: hidden; }
+.sp-progress i { display: block; height: 100%; border-radius: inherit; background: var(--sp-green-hi); }
+
+.sp-status { display: block; margin-top: 0.3rem; font-weight: 600; color: var(--sp-fg); }
+.sp-status.is-good { color: var(--sp-green-hi); }
+.sp-status.is-warm { color: var(--sp-amber-hi); }
+.sp-count { display: block; }
+
+.sp-watch { list-style: none; display: grid; gap: 0.8rem; margin: 0; padding: 0; }
+.sp-watch b, .sp-watch span { display: block; }
+.sp-watch b { font-size: 0.9rem; }
+.sp-watch span { font-size: 0.85rem; line-height: 1.55; color: var(--sp-dim); }
+
+.sp-week-pick { margin-left: auto; font-size: 0.8rem; color: var(--sp-dim); }
+.sp-week-pick select { font: inherit; margin-left: 0.4rem; padding: 0.2rem 0.4rem; border: 1px solid var(--sp-line); border-radius: 7px; background: var(--sp-panel-2); color: var(--sp-fg); }
 
 .sp-meta { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.9rem; }
 
 .sp-chip {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   color: var(--sp-dim);
   border: 1px solid var(--sp-line);
   border-radius: 999px;
@@ -301,7 +338,7 @@
 
 .sp-sum span {
   display: block;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   color: var(--sp-mute);
   text-transform: uppercase;
   letter-spacing: 0.09em;
@@ -311,7 +348,7 @@
 .sp-tags { display: flex; align-items: center; gap: 0.5rem; flex-shrink: 0; }
 
 .sp-tag {
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   border: 1px solid var(--sp-line);
   border-radius: 7px;
@@ -369,10 +406,10 @@ button.sp-drill:hover { border-color: rgba(232, 165, 61, 0.4); background: #2226
 .sp-kind {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  min-width: 3.6rem;
+  padding: 0.35rem 0.4rem;
   border-radius: 8px;
-  font-size: 0.62rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -390,7 +427,7 @@ button.sp-drill:hover { border-color: rgba(232, 165, 61, 0.4); background: #2226
 .sp-drill-txt span { display: block; font-size: 0.78rem; color: var(--sp-mute); line-height: 1.5; }
 
 .sp-mins {
-  font-size: 0.73rem;
+  font-size: 0.75rem;
   color: var(--sp-mute);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -435,31 +472,27 @@ button.sp-drill:hover { border-color: rgba(232, 165, 61, 0.4); background: #2226
 
 .sp-session-head {
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
+  gap: 0.55rem;
+  align-items: center;
   margin-bottom: 0.5rem;
 }
 
-.sp-session-head b { font-size: 0.85rem; }
+.sp-session-head b { font-size: 0.95rem; }
 
 .sp-session-head span {
-  font-size: 0.74rem;
+  margin-left: auto;
+  font-size: 0.75rem;
   color: var(--sp-amber-hi);
   font-variant-numeric: tabular-nums;
 }
 
-.sp-bar { display: flex; gap: 3px; height: 8px; margin-bottom: 0.5rem; }
-.sp-bar i { display: block; border-radius: 3px; background: var(--sp-cool); }
-.sp-bar i:nth-child(2n) { background: var(--sp-green-deep); }
-.sp-bar i:nth-child(3n) { background: var(--sp-amber); }
-
-.sp-session ul { list-style: none; display: grid; gap: 0.2rem; }
+.sp-session ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.2rem; }
 
 .sp-session li {
   display: flex;
   justify-content: space-between;
   gap: 0.7rem;
-  font-size: 0.79rem;
+  font-size: 0.88rem;
   color: var(--sp-dim);
 }
 
@@ -468,6 +501,13 @@ button.sp-drill:hover { border-color: rgba(232, 165, 61, 0.4); background: #2226
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
+
+#studyplan .sp-session .sp-item { background: none; border: 0; padding: 4px 0; font: inherit; text-align: left; color: inherit; min-width: 0; }
+#studyplan .sp-session button.sp-item { cursor: pointer; color: var(--sp-fg, #eef1f3); }
+#studyplan .sp-session button.sp-item:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sp-session .sp-item i { font-style: normal; color: var(--sp-mute); margin-right: 0.35rem; }
+.sp-session li { align-items: baseline; }
+.sp-wrap > .sp-card .sp-sessions { grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); }
 
 .sp-weeks { display: grid; gap: 0.5rem; }
 
@@ -489,7 +529,7 @@ button.sp-drill:hover { border-color: rgba(232, 165, 61, 0.4); background: #2226
   border-radius: 50%;
   border: 1px solid rgba(232, 165, 61, 0.35);
   color: var(--sp-amber-hi);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
 }
 
@@ -498,7 +538,13 @@ button.sp-drill:hover { border-color: rgba(232, 165, 61, 0.4); background: #2226
 
 @media (max-width: 900px) {
   .sp-hero, .sp-cols { grid-template-columns: minmax(0, 1fr); }
-  .sp-controls { width: 100%; margin-left: 0; }
+  .sp-top { flex-wrap: wrap; }
+  .sp-title { flex: 1 1 60%; }
+  .sp-controls { width: 100%; margin-left: 0; flex-wrap: wrap; }
+  .sp-ctl > span { min-width: 3.6rem; }
+  .sp-part { grid-template-columns: minmax(0, 1fr) auto; }
+  .sp-part .sp-seg { grid-column: 1 / -1; }
+  .sp-part .sp-seg button { flex: 1; padding: 0.5rem 0.4rem; }
   .sp-scroll { padding: 1.1rem 0.8rem 4rem; }
 }
 

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import chess
 
+from pipeline.import_puzzles import default_db_path
 from server import db
 
 
@@ -89,7 +90,9 @@ DEMO_POSITIONS: tuple[DemoPosition, ...] = (
 )
 
 
-def seed_demo_positions(connection: sqlite3.Connection) -> int:
+def seed_demo_positions(
+    connection: sqlite3.Connection, positions: tuple[DemoPosition, ...] = DEMO_POSITIONS
+) -> int:
     db.ensure_app_schema(connection)
 
     # Remove rows that reference existing demo positions before reseeding.
@@ -117,7 +120,7 @@ def seed_demo_positions(connection: sqlite3.Connection) -> int:
     connection.execute("DELETE FROM positions WHERE source = ?", ("demo_seed",))
 
     inserted = 0
-    for position in DEMO_POSITIONS:
+    for position in positions:
         board = chess.Board(position.fen)
         move = chess.Move.from_uci(position.best_move)
         if move not in board.legal_moves:
@@ -164,7 +167,7 @@ def _main() -> None:
     parser.add_argument(
         "--db",
         type=Path,
-        default=Path("data") / "trainer.db",
+        default=default_db_path(),
         help="SQLite database path to create or update",
     )
     args = parser.parse_args()

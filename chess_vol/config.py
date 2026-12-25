@@ -16,15 +16,21 @@ from typing import Final
 K: Final[float] = 150.0
 """Normalization scaling constant (centipawns). Phase 1 default.
 
-Phase 2 will tune separate values for shallow vs. deep modes (see
-``K_SHALLOW`` / ``K_DEEP``) — both initially alias to this value.
+One-ply mode uses it as it is; deep mode has its own, measured ``K_DEEP``.
 """
 
 K_SHALLOW: Final[float] = K
 """Normalization constant used for one-ply (``recurse_depth=0``)."""
 
-K_DEEP: Final[float] = K
-"""Normalization constant used for recursive mode. Phase 2 re-tunes this."""
+K_DEEP: Final[float] = 375.0
+"""Normalization constant used for recursive mode.
+
+Deep mode adds the volatility of the replies, so its raw numbers are larger. At
+150 the median deep score was 28 where the one-ply score of the same positions
+was 13. This value makes the medians equal: 160 positions from 36 generated
+games, depth 14, ``recurse_depth=2``. Measure again on real games with
+``python -m chess_vol.calibrate_review --mode deep``.
+"""
 
 DROP_CAP: Final[float] = 2000.0
 """Maximum value for any single ``drop_i = e_1 - e_i``."""

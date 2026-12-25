@@ -1,7 +1,7 @@
-"""SQLite helpers for the FastAPI app.
+"""SQLite schema and connections for the FastAPI app.
 
-The app is single-user. We keep the ``users`` table for ratings and attempt
-history but auto-provision one row (the singleton) and resolve it server-side.
+``APP_SCHEMA`` is what a new database gets. Changes to a table that already
+exists somewhere go in :mod:`server.migrations` as a numbered step as well.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import threading
 from pathlib import Path
 
 from pipeline.import_puzzles import ensure_positions_schema
+from server.migrations import migrate
 
 
 # Anchored to the repo root so the server works regardless of the CWD uvicorn
@@ -32,6 +33,11 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT UNIQUE,
     password_hash TEXT,
     password_salt TEXT,
+    lichess_username TEXT,
+    timezone TEXT,
+    settings TEXT,
+    study_focus TEXT,                        -- how much of each part the study plan gets
+    is_dev INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -44,16 +50,40 @@ CREATE TABLE IF NOT EXISTS attempts (
     grade TEXT NOT NULL,
     user_rating_before INTEGER NOT NULL,
     user_rating_after INTEGER NOT NULL,
+    rated INTEGER NOT NULL DEFAULT 1,
     timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (position_id) REFERENCES positions(id)
 );
 CREATE INDEX IF NOT EXISTS idx_attempts_user ON attempts(user_id);
 
+-- Which move of a multi-move puzzle this player is allowed to answer next. The
+-- client sends a step too, but trusting it let a request jump to the last move.
+CREATE TABLE IF NOT EXISTS puzzle_progress (
+    user_id INTEGER NOT NULL,
+    position_id INTEGER NOT NULL,
+    step INTEGER NOT NULL,
+    PRIMARY KEY (user_id, position_id),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+-- Glicko-2, one row per kind of puzzle (tactical | quiet).
+CREATE TABLE IF NOT EXISTS puzzle_ratings (
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    rating REAL NOT NULL,
+    rd REAL NOT NULL,
+    volatility REAL NOT NULL,
+    games INTEGER NOT NULL DEFAULT 0,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, kind),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
 CREATE TABLE IF NOT EXISTS playouts (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL,
-    position_id INTEGER NOT NULL,
+    position_id INTEGER,
     maia_rating INTEGER NOT NULL,
     result TEXT NOT NULL,
     pgn TEXT NOT NULL,
@@ -67,7 +97,7 @@ CREATE INDEX IF NOT EXISTS idx_playouts_user ON playouts(user_id);
 CREATE TABLE IF NOT EXISTS playout_sessions (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL,
-    position_id INTEGER NOT NULL,
+    position_id INTEGER,
     maia_rating INTEGER NOT NULL,
     user_color TEXT NOT NULL,
     engine TEXT NOT NULL,
@@ -107,6 +137,7 @@ CREATE TABLE IF NOT EXISTS hold_sessions (
     move_list TEXT NOT NULL DEFAULT '[]',
     target_moves INTEGER NOT NULL,
     threshold_cp INTEGER NOT NULL,
+    threshold_win REAL,
     baseline_eval_cp INTEGER NOT NULL,
     moves_survived INTEGER NOT NULL DEFAULT 0,
     min_eval_cp INTEGER NOT NULL,
@@ -171,6 +202,7 @@ CREATE TABLE IF NOT EXISTS mistake_runs (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL,
     chesscom_user TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'chesscom',
     since_date TEXT NOT NULL,
     games_scanned INTEGER NOT NULL DEFAULT 0,
     games_eligible INTEGER NOT NULL DEFAULT 0,
@@ -210,6 +242,9 @@ CREATE TABLE IF NOT EXISTS mistake_puzzles (
     time_class TEXT,
     opponent TEXT,
     caption TEXT,
+    tactic TEXT,                             -- allowed|missed|other; null until sorted
+    threat TEXT,                             -- the opponent's answer, UCI, when allowed
+    standing TEXT,                           -- the same threat before the move; '' for none
     solved INTEGER NOT NULL DEFAULT 0,
     attempts INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -271,6 +306,11 @@ CREATE TABLE IF NOT EXISTS elo_duels (
     deadline_ts INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'active',
     winner TEXT,
+    mode TEXT NOT NULL DEFAULT 'duel',       -- duel | solo | daily
+    day TEXT,
+    started_ts REAL,
+    guessed_a_ts REAL,
+    guessed_b_ts REAL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (game_id) REFERENCES elo_games(id),
     FOREIGN KEY (player_a) REFERENCES users(id),
@@ -278,13 +318,30 @@ CREATE TABLE IF NOT EXISTS elo_duels (
 );
 CREATE INDEX IF NOT EXISTS idx_elo_duels_players ON elo_duels(player_a, player_b, status);
 
--- Guess the Eval Duels: positions with known engine eval (centipawns).
+-- Waiting room of both guessing duels. last_seen moves with every poll.
+CREATE TABLE IF NOT EXISTS duel_queue (
+    kind TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    since REAL NOT NULL,
+    last_seen REAL NOT NULL,
+    PRIMARY KEY (kind, user_id),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS duel_daily (
+    kind TEXT NOT NULL,
+    day TEXT NOT NULL,
+    item_id INTEGER NOT NULL,
+    PRIMARY KEY (kind, day)
+);
+
+-- Guess the Eval Duels: engine evaluations in centipawns from White's side.
 CREATE TABLE IF NOT EXISTS eval_positions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     fen TEXT NOT NULL,
     true_eval_cp INTEGER NOT NULL,
     fen_san_history TEXT,
-    source TEXT NOT NULL DEFAULT 'positions_db',
+    source TEXT NOT NULL DEFAULT 'measured',
+    retired INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -301,6 +358,11 @@ CREATE TABLE IF NOT EXISTS eval_duels (
     deadline_ts INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'active',
     winner TEXT,
+    mode TEXT NOT NULL DEFAULT 'duel',
+    day TEXT,
+    started_ts REAL,
+    guessed_a_ts REAL,
+    guessed_b_ts REAL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (position_id) REFERENCES eval_positions(id),
     FOREIGN KEY (player_a) REFERENCES users(id),
@@ -338,6 +400,7 @@ CREATE TABLE IF NOT EXISTS reviews (
     engine_version     TEXT,
     maia_version       TEXT,
     constants_version  TEXT,
+    grading_version    INTEGER,
     nodes              INTEGER,
     accuracy           REAL,
     fixable_loss       REAL,
@@ -381,6 +444,7 @@ CREATE TABLE IF NOT EXISTS insight_runs (
     source          TEXT NOT NULL DEFAULT 'chesscom',
     window_days     INTEGER NOT NULL,
     time_class      TEXT NOT NULL,
+    rated_only      INTEGER NOT NULL DEFAULT 0,
     games_analyzed  INTEGER DEFAULT 0,
     games_capped    INTEGER DEFAULT 0,
     status          TEXT NOT NULL,
@@ -448,6 +512,9 @@ CREATE TABLE IF NOT EXISTS endgame_sessions (
     result         TEXT,
     created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    clock_seconds  INTEGER,
+    clock_left     REAL,
+    clock_since    REAL,
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_endgame_sessions_user
@@ -471,6 +538,8 @@ CREATE TABLE IF NOT EXISTS endgame_results (
     initial_fen    TEXT NOT NULL,
     pgn            TEXT,
     created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    clock_seconds  INTEGER,
+    clock_left     REAL,
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (session_id) REFERENCES endgame_sessions(id)
 );
@@ -512,6 +581,10 @@ CREATE TABLE IF NOT EXISTS daily_sessions (
     day            TEXT NOT NULL,              -- the player's local YYYY-MM-DD
     phases_done    INTEGER NOT NULL DEFAULT 0,
     seconds_total  INTEGER NOT NULL DEFAULT 0,
+    active_phase   TEXT,                       -- whose clock is running
+    plan           TEXT,                       -- JSON phase keys; NULL is all of them
+    phases_total   INTEGER NOT NULL DEFAULT 5, -- how many of them that day had
+    study          TEXT,                       -- JSON: the study-plan session it is, if any
     started_at     TIMESTAMP,
     completed_at   TIMESTAMP,
     created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -519,6 +592,178 @@ CREATE TABLE IF NOT EXISTS daily_sessions (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_daily_sessions_user ON daily_sessions(user_id, day);
+
+-- Automatic game sync, one row per linked account (server/game_sync.py).
+CREATE TABLE IF NOT EXISTS sync_state (
+    user_id         INTEGER NOT NULL,
+    source          TEXT NOT NULL,             -- chesscom|lichess
+    handle          TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'idle',
+    detail          TEXT,
+    done            INTEGER NOT NULL DEFAULT 0,
+    total           INTEGER NOT NULL DEFAULT 0,
+    new_games       INTEGER NOT NULL DEFAULT 0,
+    last_synced_at  TEXT,
+    PRIMARY KEY (user_id, source),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+-- The shared practice queue (server/practice.py). `ref` names the thing the card
+-- came from within its kind, so the same mistake or position is one card.
+CREATE TABLE IF NOT EXISTS practice_cards (
+    id            INTEGER PRIMARY KEY,
+    user_id       INTEGER NOT NULL,
+    kind          TEXT NOT NULL,               -- puzzle|mistake|repertoire|review
+    ref           TEXT NOT NULL,
+    fen           TEXT NOT NULL,
+    line          TEXT NOT NULL,               -- space-joined UCI, player's move first
+    accepted      TEXT NOT NULL DEFAULT '',    -- other first moves that count
+    title         TEXT NOT NULL DEFAULT '',
+    note          TEXT NOT NULL DEFAULT '',
+    from_book     INTEGER NOT NULL DEFAULT 0,  -- chosen in the Build tab
+    step          INTEGER NOT NULL DEFAULT 0,
+    stability     REAL,
+    difficulty    REAL,
+    reps          INTEGER NOT NULL DEFAULT 0,
+    lapses        INTEGER NOT NULL DEFAULT 0,
+    last_at       TEXT,                        -- null until first answered
+    last_correct  INTEGER,
+    due_at        TEXT NOT NULL,
+    skipped       INTEGER NOT NULL DEFAULT 0,
+    retired       INTEGER NOT NULL DEFAULT 0,
+    created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (user_id, kind, ref),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_practice_due ON practice_cards(user_id, retired, due_at);
+
+-- A link anyone can open, to read a player's review of one game and nothing
+-- else. It belongs to the game, because a full review replaces the quick one.
+CREATE TABLE IF NOT EXISTS shared_games (
+    token       TEXT PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    game_id     TEXT NOT NULL REFERENCES games(game_id),
+    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (user_id, game_id)
+);
+
+-- Every answer, because that is what refitting the schedule would need.
+CREATE TABLE IF NOT EXISTS practice_reviews (
+    id            INTEGER PRIMARY KEY,
+    card_id       INTEGER NOT NULL,
+    user_id       INTEGER NOT NULL,
+    remembered    INTEGER NOT NULL,
+    move          TEXT,
+    elapsed_days  REAL NOT NULL,
+    answered_at   TEXT NOT NULL,
+    FOREIGN KEY (card_id) REFERENCES practice_cards(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_practice_reviews ON practice_reviews(user_id, answered_at);
+
+-- "Is this safe?": questions made from the player's games, and the answers.
+-- ``ref`` is "game:ply", or "bank:position:move" for one made from a puzzle.
+CREATE TABLE IF NOT EXISTS safe_moves (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    ref        TEXT NOT NULL,
+    game_id    TEXT,
+    ply        INTEGER,
+    mine       INTEGER,
+    fen        TEXT NOT NULL,
+    move       TEXT NOT NULL,
+    reply      TEXT NOT NULL DEFAULT '',
+    safe       INTEGER NOT NULL,
+    UNIQUE (user_id, ref)
+);
+CREATE TABLE IF NOT EXISTS safe_games (
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    game_id    TEXT NOT NULL,
+    PRIMARY KEY (user_id, game_id)
+);
+CREATE TABLE IF NOT EXISTS safe_answers (
+    id           INTEGER PRIMARY KEY,
+    user_id      INTEGER NOT NULL REFERENCES users(id),
+    safe_move_id INTEGER NOT NULL REFERENCES safe_moves(id) ON DELETE CASCADE,
+    said_safe    INTEGER NOT NULL,
+    correct      INTEGER NOT NULL,
+    proved       INTEGER,
+    seconds      REAL,
+    answered_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_safe_answers ON safe_answers(user_id, id);
+CREATE INDEX IF NOT EXISTS idx_safe_answers_move ON safe_answers(safe_move_id);
+
+-- The look back after a game: which moments, whether the better move was found
+-- at the first try, and what the player says happened.
+CREATE TABLE IF NOT EXISTS debriefs (
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    game_id     TEXT NOT NULL,
+    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    finished_at TIMESTAMP,
+    PRIMARY KEY (user_id, game_id)
+);
+CREATE TABLE IF NOT EXISTS debrief_moments (
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    game_id     TEXT NOT NULL,
+    ply         INTEGER NOT NULL,
+    loss        REAL NOT NULL,
+    found       INTEGER,
+    shown       INTEGER NOT NULL DEFAULT 0,
+    reason      TEXT,
+    answered_at TIMESTAMP,
+    UNIQUE (user_id, game_id, ply)
+);
+
+-- The pawn structure of a game (``core/structures.py``); NULL when it has none.
+CREATE TABLE IF NOT EXISTS game_structures (
+    game_id   TEXT PRIMARY KEY,
+    structure TEXT,
+    owner     TEXT,
+    ply       INTEGER,
+    version   INTEGER NOT NULL
+);
+-- Guesses in the master games of Middlegame plans.
+CREATE TABLE IF NOT EXISTS plan_answers (
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    game_id     TEXT NOT NULL,
+    number      INTEGER NOT NULL,
+    move        TEXT NOT NULL,
+    loss        INTEGER,
+    good        INTEGER NOT NULL,
+    answered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_plan_answers ON plan_answers(user_id, game_id, number);
+
+-- Reminders on a phone or computer (``server/push.py``, ``server/reminders.py``).
+CREATE TABLE IF NOT EXISTS site_keys (
+    name  TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS push_devices (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    endpoint   TEXT NOT NULL UNIQUE,
+    p256dh     TEXT NOT NULL,
+    auth       TEXT NOT NULL,
+    origin     TEXT NOT NULL,
+    label      TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS reminder_settings (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id),
+    daily_at   TEXT,
+    after_game INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS reminders_sent (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    kind    TEXT NOT NULL,
+    ref     TEXT NOT NULL,
+    sent_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (user_id, kind, ref)
+);
 
 CREATE TABLE IF NOT EXISTS daily_phase_runs (
     id             INTEGER PRIMARY KEY,
@@ -595,6 +840,7 @@ CREATE TABLE IF NOT EXISTS opening_edges (
     role        TEXT NOT NULL DEFAULT 'mine',
     note        TEXT,
     signals     TEXT,
+    child_key   TEXT,                          -- the position the move leads to
     created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (node_id) REFERENCES opening_nodes(id),
@@ -602,6 +848,20 @@ CREATE TABLE IF NOT EXISTS opening_edges (
 );
 CREATE INDEX IF NOT EXISTS idx_opening_edges_node
     ON opening_edges(user_id, node_id);
+
+-- How far a repertoire should reach, and whose games the win rates come from.
+CREATE TABLE IF NOT EXISTS opening_settings (
+    user_id     INTEGER PRIMARY KEY REFERENCES users(id),
+    goal        INTEGER,                       -- cover what comes up once in this many games
+    rating      INTEGER                        -- on Lichess's scale; null follows the player's games
+);
+
+-- Games whose opening moves already counted as practice of the repertoire.
+CREATE TABLE IF NOT EXISTS opening_games_seen (
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    game_id     TEXT NOT NULL,
+    PRIMARY KEY (user_id, game_id)
+);
 
 -- Lichess explorer answers, cached so a position costs the network once. Keyed
 -- by corpus + position + the query parameters that change the answer (rating
@@ -671,45 +931,7 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
 def ensure_app_schema(connection: sqlite3.Connection) -> None:
     ensure_positions_schema(connection)
     connection.executescript(APP_SCHEMA)
-    _migrate_add_columns(connection)
-
-
-def _migrate_add_columns(connection: sqlite3.Connection) -> None:
-    """Add columns introduced after a table's first creation.
-
-    ``CREATE TABLE IF NOT EXISTS`` never alters an existing table, so columns
-    added to a schema definition won't reach a DB that predates them (e.g. the
-    shipped ``data/trainer.db``). Add them idempotently here.
-    """
-
-    existing = {row["name"] for row in connection.execute("PRAGMA table_info(users)")}
-    # SQLite can't ALTER ADD COLUMN with UNIQUE, so add plain columns and back the
-    # email uniqueness with a separate index (NULLs stay distinct, so the legacy
-    # null-email 'default' row is unaffected).
-    for column in ("chesscom_username", "email", "password_hash", "password_salt"):
-        if column not in existing:
-            connection.execute(f"ALTER TABLE users ADD COLUMN {column} TEXT")
-    connection.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)"
-    )
-    insight_cols = {
-        row["name"] for row in connection.execute("PRAGMA table_info(insight_runs)")
-    }
-    if insight_cols and "source" not in insight_cols:
-        connection.execute(
-            "ALTER TABLE insight_runs ADD COLUMN source TEXT NOT NULL DEFAULT 'chesscom'"
-        )
-    if insight_cols:
-        for column, decl in (
-            ("stage", "TEXT"),
-            ("stage_detail", "TEXT"),
-            ("games_total", "INTEGER DEFAULT 0"),
-        ):
-            if column not in insight_cols:
-                connection.execute(
-                    f"ALTER TABLE insight_runs ADD COLUMN {column} {decl}"
-                )
-    connection.commit()
+    migrate(connection)
 
 
 def get_singleton_user(connection: sqlite3.Connection) -> sqlite3.Row:

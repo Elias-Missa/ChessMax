@@ -36,6 +36,8 @@ def build_feature_payload(
     *,
     volatility: float | None = None,
     m_star: chess.Move | None = None,
+    t_spent: float | None = None,
+    t_expected: float | None = None,
 ) -> dict[str, Any]:
     """Serialize engine/policy features needed to re-score without MultiPV."""
 
@@ -91,6 +93,8 @@ def build_feature_payload(
         "m_star": m_star.uci(),
         "moves": moves_out,
         "pi_r": pi_r,
+        "t_spent": t_spent,
+        "t_expected": t_expected,
     }
 
 
@@ -104,7 +108,7 @@ def payload_from_ply(
     move_evals = move_evals_from_ply(ply)
     if len(move_evals) < 1:
         return None
-    vol = float(ply.volatility.score) if ply.volatility else None
+    vol = ply.volatility.score if ply.volatility else None
     return build_feature_payload(
         ply.fen_before,
         move_evals,
@@ -112,6 +116,8 @@ def payload_from_ply(
         constants,
         volatility=vol,
         m_star=move_evals[0].move,
+        t_spent=ply.time.spent,
+        t_expected=ply.time.expected,
     )
 
 
@@ -184,6 +190,8 @@ def score_from_payload(
         m_star=m_star,
         user_rating=user_rating,
         volatility=payload.get("volatility"),
+        t_spent=payload.get("t_spent"),
+        t_expected=payload.get("t_expected"),
     )
 
 

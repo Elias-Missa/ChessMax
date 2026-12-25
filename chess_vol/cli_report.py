@@ -9,7 +9,7 @@ See README §7 for the CLI specification; the dict produced here is what
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from chess_vol.analyze import PlyResult
 from chess_vol.classify import Classification, PrimaryLabel, SecondaryTag
@@ -27,6 +27,7 @@ class TopLineJson(TypedDict):
     san: str
     pv_san: list[str]
     eval_cp: int
+    mate: int | None
 
 
 class ComponentJson(TypedDict):
@@ -192,6 +193,7 @@ def _top_line_to_json(line: TopLine) -> TopLineJson:
         san=line.san,
         pv_san=list(line.pv_san),
         eval_cp=line.eval_cp,
+        mate=line.mate,
     )
 
 

@@ -81,7 +81,8 @@ def test_check_eval_drop_within_threshold() -> None:
     )
     check = check_eval_drop(START_FEN, "e2e4", threshold_cp=100, analyzer=analyzer)
     assert check.ok
-    assert check.drop_cp == 10  # 30 - (-(-20))
+    # The engine's own move costs nothing, whatever the second search says.
+    assert check.drop_cp == 0
     assert check.best_move_uci == "e2e4"
 
 
@@ -170,7 +171,7 @@ def test_evalhold_full_pass_flow(tmp_path: Path) -> None:
 
     start = client.post(
         "/api/evalhold/start",
-        json={"target_moves": 2, "threshold_cp": 100, "maia_rating": 1500},
+        json={"target_moves": 2, "strictness": "normal", "maia_rating": 1500},
     )
     assert start.status_code == 200
     payload = start.json()
@@ -212,7 +213,7 @@ def test_evalhold_fails_on_big_drop_and_resets_streak(tmp_path: Path) -> None:
 
     session_id = client.post(
         "/api/evalhold/start",
-        json={"target_moves": 3, "threshold_cp": 100, "maia_rating": 1500},
+        json={"target_moves": 3, "strictness": "normal", "maia_rating": 1500},
     ).json()["session_id"]
 
     result = client.post(f"/api/evalhold/{session_id}/move", json={"move": "f2f3"})
@@ -280,7 +281,7 @@ def test_defense_holding_baseline_passes(tmp_path: Path) -> None:
     after_move = fen_after(bad_fen, "d2d4")
     client.app.state.analyze_fn = StubAnalyzer(
         by_fen={
-            bad_fen: [{"move": "d2d4", "eval": -150, "pv": ["d2d4"]}],
+            bad_fen: [{"move": "e2e4", "eval": -150, "pv": ["e2e4"]}],
             # Opponent's POV +160 => mover POV -160: a small slip, above floor.
             after_move: [{"move": "e7e5", "eval": 160, "pv": ["e7e5"]}],
         }
@@ -289,7 +290,7 @@ def test_defense_holding_baseline_passes(tmp_path: Path) -> None:
 
     session_id = client.post(
         "/api/defense/start",
-        json={"target_moves": 1, "threshold_cp": 100, "maia_rating": 1500},
+        json={"target_moves": 1, "strictness": "normal", "maia_rating": 1500},
     ).json()["session_id"]
 
     result = client.post(f"/api/defense/{session_id}/move", json={"move": "d2d4"}).json()
@@ -313,12 +314,46 @@ def test_defense_collapse_fails(tmp_path: Path) -> None:
 
     session_id = client.post(
         "/api/defense/start",
-        json={"target_moves": 4, "threshold_cp": 100, "maia_rating": 1500},
+        json={"target_moves": 4, "strictness": "normal", "maia_rating": 1500},
     ).json()["session_id"]
 
     result = client.post(f"/api/defense/{session_id}/move", json={"move": "g2g4"}).json()
     assert result["status"] == "failed"
     assert result["played_eval_cp"] == -450
+
+
+def test_the_same_drop_matters_less_in_a_won_position(tmp_path: Path) -> None:
+    """Judged by winning chances: a pawn and a half at +9 is not a failure."""
+
+    insert_position(tmp_path / "trainer.db", classification="quiet")
+    client = make_client(tmp_path)
+    after = fen_after(START_FEN, "d2d4")
+    client.app.state.analyze_fn = StubAnalyzer(
+        by_fen={
+            START_FEN: [{"move": "e2e4", "eval": 900, "pv": ["e2e4"]}],
+            after: [{"move": "e7e5", "eval": -750, "pv": ["e7e5"]}],
+        }
+    )
+    sid = client.post("/api/evalhold/start", json={"target_moves": 1}).json()["session_id"]
+    body = client.post(f"/api/evalhold/{sid}/move", json={"move": "d2d4"}).json()
+    assert body["status"] == "passed" and body["drop_cp"] == 150
+
+
+def test_a_replaced_session_is_not_a_loss(tmp_path: Path) -> None:
+    insert_position(tmp_path / "trainer.db", classification="quiet")
+    client = make_client(tmp_path)
+    client.app.state.analyze_fn = StubAnalyzer()
+    for _ in range(3):
+        client.post("/api/evalhold/start", json={})
+    assert client.get("/api/evalhold/summary").json()["total"] == 0
+
+
+def test_defense_can_use_a_good_position_from_the_other_side(tmp_path: Path) -> None:
+    insert_position(tmp_path / "trainer.db", classification="tactical", solution_moves="e2e4")
+    client = make_client(tmp_path)
+    client.app.state.analyze_fn = StubAnalyzer(default=[{"move": "e2e4", "eval": 180, "pv": []}])
+    body = client.post("/api/defense/start", json={}).json()
+    assert body["user_color"] == "b" and body["baseline_eval_cp"] == -180
 
 
 # --------------------------------------------------------------------------- #
@@ -419,7 +454,9 @@ def test_validate_forced_line_acceptable_deviation_within_tolerance() -> None:
         START_FEN, ["d2d4", "e7e5"], ["e2e4", "e7e5"], analyzer=analyzer
     )
     assert outcome.verdicts[0].verdict == "acceptable"
-    assert outcome.verdicts[1].verdict == "match"
+    # The stored reply belongs to a line nobody is playing any more; e5 is judged
+    # on its own merits in the position reached.
+    assert outcome.verdicts[1].verdict == "acceptable"
     assert outcome.passed
 
 

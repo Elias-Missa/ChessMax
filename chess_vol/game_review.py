@@ -5,11 +5,19 @@ from __future__ import annotations
 import io
 import math
 import statistics
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 
 import chess
 import chess.pgn
+
+from chess_vol.config import MATE_BASE
+from core.coach import explain
+from core.evaluation import to_white
+from core.grading import label_for_loss
+from core.openings import is_book as in_book
+from core.openings import opening_at
 
 if TYPE_CHECKING:
     from chess_vol.analyze import PlyResult
@@ -54,122 +62,15 @@ REVIEW_COLORS: dict[ReviewLabel, str] = {
     "blunder": "#B33430",
 }
 
-_OPENING_LINES = (
-    "e2e4 e7e5 g1f3 b8c6 f1b5",
-    "e2e4 c7c5 g1f3 d7d6 d2d4 c5d4",
-    "e2e4 e7e6 d2d4 d7d5",
-    "e2e4 c7c6 d2d4 d7d5",
-    "d2d4 d7d5 c2c4 e7e6",
-    "d2d4 g8f6 c2c4 g7g6",
-    "d2d4 g8f6 c2c4 e7e6",
-    "d2d4 d7d5 g1f3 g8f6 c1f4",
-    "c2c4 e7e5 b1c3 g8f6",
-    "g1f3 d7d5 d2d4 g8f6",
-)
-
-
-def _opening_prefixes() -> set[tuple[str, ...]]:
-    prefixes: set[tuple[str, ...]] = set()
-    for line in _OPENING_LINES:
-        moves = tuple(line.split())
-        prefixes.update(moves[:idx] for idx in range(1, len(moves) + 1))
-    return prefixes
-
-
-_BOOK_PREFIXES = _opening_prefixes()
-
-
-# Curated ECO book for opening-name detection. Each entry is
-# ``(uci_sequence, eco, name)``; the longest sequence that is a prefix of the
-# played moves wins. This is intentionally small and recognizable rather than a
-# full ECO database — PGN ``[Opening]`` headers are preferred when present.
-_OPENING_BOOK: tuple[tuple[str, str, str], ...] = (
-    # 1.e4 e5
-    ("e2e4 e7e5 g1f3 b8c6 f1b5 a7a6", "C68", "Ruy López: Morphy Defense"),
-    ("e2e4 e7e5 g1f3 b8c6 f1b5", "C60", "Ruy López"),
-    ("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5", "C50", "Italian Game: Giuoco Piano"),
-    ("e2e4 e7e5 g1f3 b8c6 f1c4 g8f6", "C55", "Italian Game: Two Knights Defense"),
-    ("e2e4 e7e5 g1f3 b8c6 f1c4", "C50", "Italian Game"),
-    ("e2e4 e7e5 g1f3 b8c6 d2d4", "C44", "Scotch Game"),
-    ("e2e4 e7e5 g1f3 g8f6", "C42", "Petrov's Defense"),
-    ("e2e4 e7e5 g1f3 d7d6", "C41", "Philidor Defense"),
-    ("e2e4 e7e5 b1c3", "C25", "Vienna Game"),
-    ("e2e4 e7e5 f2f4", "C30", "King's Gambit"),
-    ("e2e4 e7e5 f1c4", "C23", "Bishop's Opening"),
-    ("e2e4 e7e5", "C20", "King's Pawn Game"),
-    # 1.e4 c5 (Sicilian)
-    ("e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6", "B90", "Sicilian: Najdorf"),
-    ("e2e4 c7c5 g1f3 b8c6 d2d4 c5d4 f3d4 g7g6", "B34", "Sicilian: Accelerated Dragon"),
-    ("e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 g7g6", "B70", "Sicilian: Dragon"),
-    ("e2e4 c7c5 g1f3 e7e6", "B40", "Sicilian: French Variation"),
-    ("e2e4 c7c5 g1f3 b8c6", "B30", "Sicilian: Old Sicilian"),
-    ("e2e4 c7c5 g1f3 d7d6", "B50", "Sicilian Defense"),
-    ("e2e4 c7c5 b1c3", "B23", "Sicilian: Closed"),
-    ("e2e4 c7c5", "B20", "Sicilian Defense"),
-    # 1.e4 e6 / c6 / d5 / d6 / g6 / Nf6
-    ("e2e4 e7e6 d2d4 d7d5 b1c3", "C10", "French Defense: Paulsen"),
-    ("e2e4 e7e6 d2d4 d7d5 e4e5", "C02", "French Defense: Advance"),
-    ("e2e4 e7e6 d2d4 d7d5 e4d5", "C01", "French Defense: Exchange"),
-    ("e2e4 e7e6", "C00", "French Defense"),
-    ("e2e4 c7c6 d2d4 d7d5 e4e5", "B12", "Caro-Kann: Advance"),
-    ("e2e4 c7c6 d2d4 d7d5 b1c3", "B15", "Caro-Kann Defense"),
-    ("e2e4 c7c6 d2d4 d7d5 e4d5", "B13", "Caro-Kann: Exchange"),
-    ("e2e4 c7c6", "B10", "Caro-Kann Defense"),
-    ("e2e4 d7d5", "B01", "Scandinavian Defense"),
-    ("e2e4 d7d6", "B07", "Pirc Defense"),
-    ("e2e4 g7g6", "B06", "Modern Defense"),
-    ("e2e4 g8f6", "B02", "Alekhine's Defense"),
-    ("e2e4 b7b6", "B00", "Owen's Defense"),
-    ("e2e4", "B00", "King's Pawn Opening"),
-    # 1.d4
-    ("d2d4 d7d5 c2c4 e7e6", "D30", "Queen's Gambit Declined"),
-    ("d2d4 d7d5 c2c4 c7c6", "D10", "Slav Defense"),
-    ("d2d4 d7d5 c2c4 d5c4", "D20", "Queen's Gambit Accepted"),
-    ("d2d4 d7d5 c2c4", "D06", "Queen's Gambit"),
-    ("d2d4 g8f6 c2c4 g7g6 b1c3 f8g7 e2e4", "E70", "King's Indian Defense"),
-    ("d2d4 g8f6 c2c4 g7g6 b1c3 d7d5", "D80", "Grünfeld Defense"),
-    ("d2d4 g8f6 c2c4 g7g6", "E60", "King's Indian Defense"),
-    ("d2d4 g8f6 c2c4 e7e6 b1c3 f8b4", "E20", "Nimzo-Indian Defense"),
-    ("d2d4 g8f6 c2c4 e7e6 g1f3 b7b6", "E12", "Queen's Indian Defense"),
-    ("d2d4 g8f6 c2c4 e7e6", "E00", "Indian Game"),
-    ("d2d4 g8f6 c2c4 c7c5", "A15", "Benoni Defense"),
-    ("d2d4 g8f6 c1g5", "A45", "Trompowsky Attack"),
-    ("d2d4 g8f6 g1f3", "A46", "Indian Game"),
-    ("d2d4 g8f6", "A45", "Indian Game"),
-    ("d2d4 d7d5 c1f4", "D00", "London System"),
-    ("d2d4 d7d5 g1f3 g8f6 c1f4", "D02", "London System"),
-    ("d2d4 f7f5", "A80", "Dutch Defense"),
-    ("d2d4 d7d5", "D00", "Queen's Pawn Game"),
-    ("d2d4", "A40", "Queen's Pawn Opening"),
-    # Flank
-    ("c2c4 e7e5", "A20", "English: Reversed Sicilian"),
-    ("c2c4 g8f6", "A15", "English: Anglo-Indian"),
-    ("c2c4", "A10", "English Opening"),
-    ("g1f3 d7d5 d2d4 g8f6", "D02", "Queen's Pawn Game"),
-    ("g1f3", "A04", "Réti Opening"),
-    ("b2b3", "A01", "Nimzo-Larsen Attack"),
-    ("g2g3", "A00", "King's Fianchetto Opening"),
-    ("f2f4", "A02", "Bird's Opening"),
-)
-
-
-def _opening_index() -> dict[tuple[str, ...], tuple[str, str]]:
-    return {tuple(line.split()): (eco, name) for line, eco, name in _OPENING_BOOK}
-
-
-_OPENING_INDEX = _opening_index()
-_OPENING_MAX_PLIES = max((len(key) for key in _OPENING_INDEX), default=0)
-
-
 def detect_opening(
     results: list[PlyResult], headers: object | None = None
 ) -> dict[str, object] | None:
     """Identify the game's opening (spec §0: chess.com-parity).
 
     Prefers the PGN ``[Opening]``/``[ECO]`` headers when the game carries them
-    (lichess/chess.com exports do); otherwise falls back to a longest-prefix
-    match against the curated built-in book. Returns ``None`` when nothing
-    matches (e.g. an irregular first move outside the book).
+    (lichess/chess.com exports do); otherwise names the last position reached
+    that is on the Lichess openings list. Returns ``None`` when nothing matches,
+    for example a game that started from a set-up position.
     """
 
     if headers is not None:
@@ -183,14 +84,18 @@ def detect_opening(
                     name = f"{name}: {variation}"
                 return {"name": name, "eco": eco or None, "source": "headers"}
 
-    played = [result.move_uci for result in results if result.move_uci]
-    upper = min(len(played), _OPENING_MAX_PLIES)
-    for length in range(upper, 0, -1):
-        entry = _OPENING_INDEX.get(tuple(played[:length]))
-        if entry is not None:
-            eco, name = entry
-            return {"name": name, "eco": eco, "source": "book"}
-    return None
+    found = None
+    if results:
+        board = chess.Board(results[0].fen_before)
+        for result in results:
+            try:
+                board.push_uci(result.move_uci)
+            except ValueError:
+                break
+            found = opening_at(board) or found
+    if found is None:
+        return None
+    return {"name": found.name, "eco": found.eco, "source": "book"}
 
 
 def compute_key_moments(
@@ -279,27 +184,47 @@ def move_accuracy(expected_points_loss: float) -> float:
     return max(0.0, min(100.0, value))
 
 
-def _played_eval(prev: PlyResult, next_ply: PlyResult | None) -> int:
-    if next_ply is not None and next_ply.volatility.reason is None:
-        return -int(next_ply.eval_cp)
-    for line in prev.volatility.top_lines:
+def played_eval(
+    prev: PlyResult,
+    next_ply: PlyResult | None,
+    *,
+    final_eval_cp: int | None = None,
+) -> int | None:
+    """What the move played was worth, in centipawns from the mover's side.
+
+    Two searches of the same position disagree a little, and comparing one with
+    the other turned that noise into a player error: the engine's own first
+    choice could come out as a mistake. So a move among the listed lines is
+    valued by the *same* search that valued the best move. Any other move is
+    valued by the search of the position it led to, and never above the worst
+    listed line, because the first search already ranked it below that.
+
+    ``final_eval_cp`` is the position after the last move, from the side to move
+    there. ``None`` means the value is not known.
+    """
+
+    lines = prev.volatility.top_lines
+    for line in lines:
         if line.uci == prev.move_uci:
             return int(line.eval_cp)
-    return int(prev.eval_cp)
 
+    board = chess.Board(prev.fen_before)
+    try:
+        board.push_uci(prev.move_uci)
+    except ValueError:
+        return None
+    if board.is_checkmate():
+        return MATE_BASE
+    if board.is_stalemate() or board.is_insufficient_material():
+        return 0
 
-def _standard_label(loss: float, played_best: bool) -> ReviewLabel:
-    if played_best and loss <= 0.0005:
-        return "best"
-    if loss <= 0.02:
-        return "excellent"
-    if loss <= 0.05:
-        return "good"
-    if loss <= 0.10:
-        return "inaccuracy"
-    if loss <= 0.20:
-        return "mistake"
-    return "blunder"
+    if next_ply is not None:
+        value = -int(next_ply.eval_cp)
+    elif final_eval_cp is not None:
+        value = -int(final_eval_cp)
+    else:
+        return None
+    return min([value, *(int(line.eval_cp) for line in lines)])
 
 
 def _is_great(prev: PlyResult, before: float, after: float) -> bool:
@@ -352,27 +277,23 @@ def _is_brilliant(
     return balance_before - balance_after >= generosity
 
 
-def _coach(label: ReviewLabel, best_san: str | None, loss: float) -> str:
-    if label == "book":
-        return "This follows established opening theory."
-    if label == "brilliant":
-        return "A sound sacrifice that preserves the advantage."
-    if label == "great":
-        return "You found the only move that changes the course of the game."
-    if label == "best":
-        return "Best move. You matched the engine's first choice."
-    if label == "excellent":
-        return "Excellent move; it keeps virtually all of the position's value."
-    if label == "good":
-        return "A solid move with only a small concession."
-    suggestion = f" {best_san} was stronger." if best_san else ""
-    if label == "inaccuracy":
-        return f"This gave up {loss * 100:.1f} expected points.{suggestion}"
-    if label == "mistake":
-        return f"This materially changed the position.{suggestion}"
-    if label == "miss":
-        return f"You missed the chance to punish the previous error.{suggestion}"
-    return f"This lost a large share of the position's winning chances.{suggestion}"
+def coach_line(
+    ply: PlyResult,
+    next_ply: PlyResult | None,
+    label: str,
+    before: float,
+    after: float,
+    tags: Sequence[str] = (),
+) -> str:
+    """The sentence shown under a move, from lines both searches already hold."""
+
+    lines = ply.volatility.top_lines
+    replies = next_ply.volatility.top_lines if next_ply is not None else []
+    return explain(
+        ply.fen_before, ply.move_uci, label, before=before, after=after,
+        best_line=lines[0].pv_san if lines else (),
+        reply_line=replies[0].pv_san if replies else (), tags=tags,
+    )
 
 
 def _parse_elo(value: object, default: int = 1500) -> int:
@@ -382,8 +303,14 @@ def _parse_elo(value: object, default: int = 1500) -> int:
         return default
 
 
-def attach_move_reviews(results: list[PlyResult], pgn: str) -> None:
-    """Attach expected-points reviews to analyzed plies in place."""
+def attach_move_reviews(
+    results: list[PlyResult], pgn: str, *, final_eval_cp: int | None = None
+) -> None:
+    """Attach expected-points reviews to analyzed plies in place.
+
+    A move whose value is not known (the last move, when nothing searched the
+    position after it) keeps ``review = None`` rather than a made-up zero loss.
+    """
 
     game = chess.pgn.read_game(io.StringIO(pgn))
     headers = game.headers if game is not None else {}
@@ -391,27 +318,38 @@ def attach_move_reviews(results: list[PlyResult], pgn: str) -> None:
         chess.WHITE: _parse_elo(headers.get("WhiteElo")),
         chess.BLACK: _parse_elo(headers.get("BlackElo")),
     }
-    played_prefix: list[str] = []
+    in_theory = True
 
     for idx, prev in enumerate(results):
         next_ply = results[idx + 1] if idx + 1 < len(results) else None
-        mover = chess.Board(prev.fen_before).turn
-        played_prefix.append(prev.move_uci)
-        is_book = tuple(played_prefix) in _BOOK_PREFIXES
-        played_eval = _played_eval(prev, next_ply)
-        before = expected_points(prev.eval_cp)
-        after = expected_points(played_eval)
-        loss = max(0.0, before - after)
+        board = chess.Board(prev.fen_before)
+        mover = board.turn
         lines = prev.volatility.top_lines
         best = lines[0] if lines else None
         played_best = bool(best and prev.move_uci == best.uci)
-        label = "book" if is_book else _standard_label(loss, played_best)
+        value = played_eval(prev, next_ply, final_eval_cp=final_eval_cp)
+        try:
+            board.push_uci(prev.move_uci)
+            in_theory = in_theory and in_book(board)
+        except ValueError:
+            in_theory = False
+        if value is None:
+            continue
+        before = expected_points(prev.eval_cp)
+        after = expected_points(value)
+        loss = 0.0 if played_best else max(0.0, before - after)
+        label: ReviewLabel = label_for_loss(loss * 100.0, played_best=played_best)
+        # The openings list also names a few bad moves. Having a name does not
+        # excuse one.
+        is_book = in_theory and label not in {"mistake", "blunder"}
+        if is_book:
+            label = "book"
         if not is_book and label in {"best", "excellent"}:
             if _is_brilliant(prev, before, after, player_elo=ratings[mover]):
                 label = "brilliant"
             elif _is_great(prev, before, after):
                 label = "great"
-        eval_after_white = played_eval if mover == chess.WHITE else -played_eval
+        eval_after_white = to_white(value, mover)
         prev.review = MoveReview(
             classification=label,
             symbol=REVIEW_SYMBOLS[label],
@@ -424,7 +362,7 @@ def attach_move_reviews(results: list[PlyResult], pgn: str) -> None:
             best_move_san=best.san if best else None,
             best_line_san=tuple(best.pv_san) if best else (),
             eval_after_cp_white=eval_after_white,
-            coach=_coach(label, best.san if best else None, loss),
+            coach=coach_line(prev, next_ply, label, before, after),
         )
 
     for idx in range(1, len(results)):
@@ -440,7 +378,10 @@ def attach_move_reviews(results: list[PlyResult], pgn: str) -> None:
                 classification="miss",
                 symbol=REVIEW_SYMBOLS["miss"],
                 color=REVIEW_COLORS["miss"],
-                coach=_coach("miss", current.best_move_san, current.expected_points_loss),
+                coach=coach_line(
+                    results[idx], results[idx + 1] if idx + 1 < len(results) else None,
+                    "miss", current.expected_points_before, current.expected_points_after,
+                ),
             )
 
 
@@ -456,12 +397,6 @@ def _side_accuracy(reviews: list[MoveReview]) -> float | None:
     weighted = sum(a * w for a, w in zip(accuracies, weights, strict=True)) / sum(weights)
     harmonic = len(accuracies) / sum(1.0 / max(0.01, value) for value in accuracies)
     return (weighted + harmonic) / 2.0
-
-
-def _estimated_elo(accuracy: float | None, base_elo: int) -> int | None:
-    if accuracy is None:
-        return None
-    return int(round(max(400, min(3200, base_elo + (accuracy - 75.0) * 12.0)) / 10) * 10)
 
 
 def build_game_review_summary(results: list[PlyResult], pgn: str) -> dict[str, object]:
@@ -487,25 +422,22 @@ def build_game_review_summary(results: list[PlyResult], pgn: str) -> dict[str, o
 
     white_accuracy = _side_accuracy(sides["white"])
     black_accuracy = _side_accuracy(sides["black"])
-    all_reviews = sides["white"] + sides["black"]
-    worst = max(all_reviews, key=lambda item: item.expected_points_loss, default=None)
+    worst = max(
+        (r for r in results if r.review is not None),
+        key=lambda r: r.review.expected_points_loss, default=None,
+    )
     if worst is None:
         coach = "Analyze a game to receive coach feedback."
-    elif worst.classification in {"blunder", "mistake", "miss"}:
-        coach = (
-            f"The key lesson is tactical awareness: the largest swing cost "
-            f"{worst.expected_points_loss * 100:.1f} expected points. {worst.coach}"
-        )
+    elif worst.review.classification in {"blunder", "mistake", "miss"}:
+        board = chess.Board(worst.fen_before)
+        dots = "." if board.turn == chess.WHITE else "..."
+        coach = f"The game turned on {board.fullmove_number}{dots}{worst.san}. {worst.review.coach}"
     else:
-        coach = "A well-played game. Most moves preserved the position's expected value."
+        coach = "A well-played game with no large mistakes."
     return {
         "players": names,
         "ratings": ratings,
         "accuracy": {"white": white_accuracy, "black": black_accuracy},
-        "estimated_elo": {
-            "white": _estimated_elo(white_accuracy, ratings["white"]),
-            "black": _estimated_elo(black_accuracy, ratings["black"]),
-        },
         "classification_counts": counts,
         "opening": detect_opening(results, headers),
         "key_moments": compute_key_moments(results),
@@ -522,5 +454,6 @@ __all__ = [
     "detect_opening",
     "expected_points",
     "move_accuracy",
+    "played_eval",
     "win_probability",
 ]

@@ -8,8 +8,9 @@ Two corpora, and the difference between them is the product:
   Answers "what actually scores for people like me", which is the question the
   repertoire is really asking. This is the corpus the results dot reads.
 
-No auth and no key; the explorer is a public endpoint with a soft rate limit, so
-every answer is cached (see :mod:`server.opening_cache`) and a cached position
+The explorer is a public service with a soft rate limit, and at times it only
+answers clients that sign in: ``LICHESS_API_TOKEN`` (a personal token without any
+permission) is sent when it is set. Every answer is cached (see :mod:`server.opening_cache`) and a cached position
 costs no network at all. ``fetch_json`` is injectable for exactly the reason the
 rest of this repo injects its engines: the tests must run with no network, and
 so must the app on a box that cannot reach lichess.org.
@@ -25,6 +26,7 @@ whose score it is computing.
 from __future__ import annotations
 
 import json
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -73,10 +75,17 @@ class ExplorerUnavailable(ExplorerError):
         )
 
 
+def request_headers(user_agent: str = DEFAULT_USER_AGENT, accept: str = "application/json") -> dict[str, str]:
+    """Headers for any call to Lichess, signed in when a token is configured."""
+
+    headers = {"User-Agent": user_agent, "Accept": accept}
+    if token := os.environ.get("LICHESS_API_TOKEN", "").strip():
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
 def _default_fetch_json(url: str, user_agent: str) -> Any:
-    request = urllib.request.Request(
-        url, headers={"User-Agent": user_agent, "Accept": "application/json"}
-    )
+    request = urllib.request.Request(url, headers=request_headers(user_agent))
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
             return json.loads(response.read().decode("utf-8"))
@@ -85,6 +94,12 @@ def _default_fetch_json(url: str, user_agent: str) -> Any:
             raise ExplorerError(
                 "Lichess explorer rate limit reached — try again shortly",
                 kind="rate_limited",
+            ) from exc
+        if exc.code in (401, 403):
+            raise ExplorerError(
+                "Lichess wants a token before it shares opening statistics. Make one without any "
+                "permission at lichess.org/account/oauth/token and set LICHESS_API_TOKEN.",
+                kind="needs_token",
             ) from exc
         raise ExplorerError(f"explorer returned HTTP {exc.code}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
@@ -235,5 +250,6 @@ __all__ = [
     "fetch_position",
     "normalize",
     "rating_band",
+    "request_headers",
     "total_games",
 ]

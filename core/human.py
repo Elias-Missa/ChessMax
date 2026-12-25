@@ -160,7 +160,6 @@ class MaiaPolicy:
         return False
 
     def close(self) -> None:
-        import chess.engine
 
         for engine in self._engines.values():
             try:

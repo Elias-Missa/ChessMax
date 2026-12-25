@@ -203,7 +203,7 @@ def _render_constants_py_diff(c: Constants) -> str:
     return (
         "\n--- Suggested replacement for chess_vol/config.py ---\n"
         f"K_SHALLOW: Final[float]        = {c.k_shallow:.2f}\n"
-        f"K_DEEP:    Final[float]        = K_SHALLOW   # tune separately when deep corpus exists\n"
+        "# K_DEEP is measured on its own; this script does not fit it.\n"
         f"EVAL_SCALE_GRACE: Final[float] = {c.eval_scale_grace:.2f}\n"
         f"EVAL_SCALE_WIDTH: Final[float] = {c.eval_scale_width:.2f}\n"
         f"EVAL_SCALE_MAX:   Final[float] = {c.eval_scale_max:.2f}\n"

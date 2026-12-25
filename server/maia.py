@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import atexit
+import logging
+import math
 import os
 import random
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -14,6 +17,8 @@ import chess
 import chess.engine
 
 from server.engine import analyze
+
+logger = logging.getLogger(__name__)
 
 
 MAIA_RATINGS: tuple[int, ...] = (1100, 1300, 1500, 1700, 1900)
@@ -28,15 +33,21 @@ DEFAULT_WEIGHTS_DIR = Path(
         str(_REPO_ROOT / "data" / "maia_weights"),
     )
 )
-DEFAULT_MAIA_NODES = int(os.environ.get("CHESS_TRAINER_MAIA_NODES", "800"))
-MAIA_STRENGTH_PROFILES: dict[int, dict[str, float]] = {
-    # Lower buckets intentionally use fewer nodes + sampled top-k to feel
-    # closer to human practical play, rather than deterministic engine play.
-    1100: {"nodes": 35, "topk": 4, "temperature": 2.2},
-    1300: {"nodes": 60, "topk": 4, "temperature": 1.8},
-    1500: {"nodes": 120, "topk": 3, "temperature": 1.5},
-    1700: {"nodes": 220, "topk": 2, "temperature": 1.25},
-    1900: {"nodes": float(DEFAULT_MAIA_NODES), "topk": 1, "temperature": 1.0},
+# Maia is a policy network trained to predict the human move, and its rating
+# labels hold for ONE node. Any search on top corrects the human mistakes it was
+# trained to reproduce, so more nodes is a stronger, less human opponent under
+# the same label. Raise this only to experiment.
+MAIA_NODES = int(os.environ.get("CHESS_TRAINER_MAIA_NODES", "1"))
+# Moves the policy gives less than this share of its favourite are not sampled.
+POLICY_FLOOR = 0.05
+
+# Stand-in when Maia is not installed: Stockfish's top moves, sampled with a
+# spread that grows as the rating falls. PLACEHOLDER spreads in centipawns; they
+# order the levels, they do not claim to match real ratings.
+FALLBACK_DEPTH = 8
+FALLBACK_MULTIPV = 8
+FALLBACK_SPREAD_CP: dict[int, float] = {
+    1100: 120.0, 1300: 90.0, 1500: 65.0, 1700: 45.0, 1900: 30.0,
 }
 
 
@@ -218,12 +229,12 @@ def maia_top_moves(fen: str, net: int = 1900, k: int = 3) -> list[str] | None:
         return engine.top_moves(fen, k)
 
 
-def best_move(
-    fen: str,
-    maia_rating: int,
-    fallback_depth: int = 12,
-) -> tuple[str | None, str]:
-    """Return (uci_move, engine_name) for the given playout position."""
+def best_move(fen: str, maia_rating: int) -> tuple[str | None, str]:
+    """Return ``(uci_move, engine_name)`` for the side to move.
+
+    ``engine_name`` is what actually played. Callers show it, because a
+    Stockfish stand-in must not be presented as Maia.
+    """
 
     board = chess.Board(fen)
     if board.is_game_over():
@@ -234,11 +245,20 @@ def best_move(
         move = _best_move_maia(fen, normalized)
         if move is not None:
             return move, "maia"
+        logger.warning("Maia %s gave no move; using the Stockfish stand-in", normalized)
 
-    top_moves = analyze(fen, depth=fallback_depth, multipv=1).get("top_moves", [])
+    top_moves = analyze(fen, depth=FALLBACK_DEPTH, multipv=FALLBACK_MULTIPV).get("top_moves", [])
     if not top_moves:
         return None, "stockfish"
-    return str(top_moves[0]["move"]), "stockfish"
+    return _sample_weakened(top_moves, FALLBACK_SPREAD_CP[normalized]), "stockfish"
+
+
+def _sample_weakened(top_moves: list[dict[str, Any]], spread_cp: float) -> str:
+    # Clamped, so a mate score does not make every other move impossible: a
+    # 1100 misses mates.
+    evals = [max(-1000.0, min(1000.0, float(row["eval"]))) for row in top_moves]
+    weights = [math.exp((value - max(evals)) / spread_cp) for value in evals]
+    return str(random.choices(top_moves, weights=weights, k=1)[0]["move"])
 
 
 # Long-lived lc0 processes keyed by Maia rating. Spawning lc0 (and reloading
@@ -259,7 +279,10 @@ def _persistent_engine_locked(rating: int) -> chess.engine.SimpleEngine | None:
     try:
         engine = chess.engine.SimpleEngine.popen_uci(command)
     except (chess.engine.EngineError, OSError, ValueError):
+        logger.exception("could not start lc0 for Maia %s", rating)
         return None
+    if "VerboseMoveStats" in engine.options:
+        engine.configure({"VerboseMoveStats": True})
     _PERSISTENT_ENGINES[rating] = engine
     return engine
 
@@ -284,53 +307,51 @@ atexit.register(_close_persistent_engines)
 
 def _best_move_maia(fen: str, maia_rating: int) -> str | None:
     board = chess.Board(fen)
-    profile = MAIA_STRENGTH_PROFILES.get(
-        maia_rating,
-        {"nodes": float(DEFAULT_MAIA_NODES), "topk": 1, "temperature": 1.0},
-    )
-    nodes = max(1, int(profile["nodes"]))
-    topk = max(1, int(profile["topk"]))
-
     with _PERSISTENT_LOCK:
         for _attempt in range(2):
             engine = _persistent_engine_locked(maia_rating)
             if engine is None:
                 return None
             try:
-                if topk == 1:
-                    result = engine.play(board, chess.engine.Limit(nodes=nodes))
-                    if result.move is None:
-                        return None
-                    return result.move.uci()
-                infos = engine.analyse(
-                    board,
-                    chess.engine.Limit(nodes=nodes),
-                    multipv=topk,
-                )
-            except Exception:  # engine died mid-request — restart once
+                policy = _policy_from_engine(engine, board)
+                if policy:
+                    return _sample_policy(policy)
+                # No policy output from this lc0 build: play its own choice.
+                result = engine.play(board, chess.engine.Limit(nodes=MAIA_NODES))
+                return result.move.uci() if result.move is not None else None
+            except Exception:  # noqa: BLE001 — engine died mid-request; restart once
+                logger.exception("Maia %s failed; restarting lc0", maia_rating)
                 _drop_persistent_engine_locked(maia_rating)
-                continue
-            return _sample_uci_from_infos(infos, float(profile["temperature"]))
     return None
 
 
-def _sample_uci_from_infos(
-    infos: dict[str, Any] | list[dict[str, Any]],
-    temperature: float,
-) -> str | None:
-    rows = infos if isinstance(infos, list) else [infos]
-    moves: list[str] = []
-    for row in rows:
-        pv = row.get("pv")
-        if not pv:
-            continue
-        moves.append(pv[0].uci())
-    if not moves:
-        return None
-    if len(moves) == 1:
-        return moves[0]
+# lc0 with VerboseMoveStats prints one line per move:
+#   e2e4  (322 ) N:       0 (+ 0) (P: 47.12%) (WL:  -.-----) ...
+_POLICY_LINE = re.compile(r"^([a-h][1-8][a-h][1-8][qrbn]?)\s.*\(P:\s*([0-9.]+)%\)")
 
-    temp = max(0.5, temperature)
-    exponent = 1.0 / temp
-    weights = [(1.0 / (index + 1)) ** exponent for index, _ in enumerate(moves)]
-    return random.choices(moves, weights=weights, k=1)[0]
+
+def _policy_from_engine(
+    engine: chess.engine.SimpleEngine, board: chess.Board
+) -> dict[str, float]:
+    """Move probabilities from lc0's policy head; empty when it prints none."""
+
+    policy: dict[str, float] = {}
+    with engine.analysis(board, chess.engine.Limit(nodes=MAIA_NODES)) as analysis:
+        for info in analysis:
+            match = _POLICY_LINE.match(str(info.get("string", "")))
+            if match is None:
+                continue
+            try:
+                move = board.parse_uci(match.group(1))
+            except ValueError:
+                continue
+            policy[move.uci()] = float(match.group(2))
+    return policy
+
+
+def _sample_policy(policy: dict[str, float]) -> str:
+    floor = max(policy.values()) * POLICY_FLOOR
+    kept = {uci: p for uci, p in policy.items() if p >= floor}
+    if sum(kept.values()) <= 0:
+        return max(policy, key=lambda uci: policy[uci])
+    return random.choices(list(kept), weights=list(kept.values()), k=1)[0]

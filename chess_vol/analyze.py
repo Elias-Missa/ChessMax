@@ -14,7 +14,9 @@ import chess
 import chess.pgn
 
 from chess_vol.classify import Classification, classify_move
-from chess_vol.game_review import MoveReview, attach_move_reviews
+from chess_vol.config import DEFAULT_DEPTH
+from chess_vol.game_review import MoveReview, attach_move_reviews, played_eval
+from core.clocks import MoveTime, move_times
 from core.findability import PositionFindability
 from core.human_eval import HumanEval
 from core.vol_advice import VolAdvice
@@ -22,6 +24,7 @@ from core.volatility import (
     EngineLike,
     VolatilityResult,
     compute_volatility,
+    info_to_cp,
 )
 
 
@@ -57,6 +60,10 @@ class PlyResult:
     """Expected-points game-review verdict attached after all plies are known."""
 
     findability: PositionFindability | None = None
+    """Findability verdict (Game Review 2.0 §3). ``None`` when the position is
+    gated out (decided position, book move) or no human model is installed.
+    Attached opt-in by :func:`chess_vol.findability_review.attach_findability`."""
+
     human_eval: "HumanEval | None" = None
     """Policy-weighted evaluation — what the position is worth to a player of
     the user's strength, rather than to Stockfish. ``None`` without a human
@@ -64,9 +71,8 @@ class PlyResult:
     vol_advice: "VolAdvice | None" = None
     """Steering note: winning-and-sharp or losing-and-quiet. Needs no human
     model, but does need the *next* ply, so the final ply never carries one."""
-    """Findability verdict (Game Review 2.0 §3). ``None`` when the position is
-    gated out (decided position, book move) or no human model is installed.
-    Attached opt-in by :func:`chess_vol.findability_review.attach_findability`."""
+    time: MoveTime = MoveTime()
+    """Clock readings for this move, empty when the PGN carries no clock."""
 
 
 ProgressCallback = Callable[[int, int, PlyResult], None]
@@ -159,6 +165,7 @@ def analyze_pgn(
     total_plies = sum(1 for _ in game.mainline_moves())
     ply_cap = total_plies if max_plies is None else min(total_plies, max_plies)
     jobs = _ply_jobs(game, ply_cap)
+    times = move_times(game)
 
     pool: list[EngineLike] = [engine] if not engines else list(engines)
     if len(pool) > 1:
@@ -166,12 +173,36 @@ def analyze_pgn(
     else:
         results = _analyze_sequential(jobs, pool[0], ply_cap, progress, volatility_kwargs)
 
+    for result, time in zip(results, times, strict=False):
+        result.time = time
+    final_eval_cp = _final_eval(results, pool[0], volatility_kwargs)
     for idx, result in enumerate(results):
         next_result = results[idx + 1] if idx + 1 < len(results) else None
-        result.classification = classify_move(result, next_result)
+        result.classification = classify_move(
+            result, next_result, final_eval_cp=final_eval_cp
+        )
 
-    attach_move_reviews(results, pgn)
+    attach_move_reviews(results, pgn, final_eval_cp=final_eval_cp)
     return results
+
+
+def _final_eval(
+    results: list[PlyResult], engine: EngineLike, volatility_kwargs: dict[str, Any]
+) -> int | None:
+    """Evaluate the position after the last move, from the side to move there.
+
+    Every other move is judged by the next ply's search. The last one had none,
+    so a game-ending queen blunder used to score as a perfect move. Skipped when
+    the last move is already valued: it was a listed line, or it ended the game.
+    """
+
+    if not results or played_eval(results[-1], None) is not None:
+        return None
+    board = chess.Board(results[-1].fen_after)
+    infos = engine.analyse(
+        board, depth=int(volatility_kwargs.get("depth", DEFAULT_DEPTH)), multipv=1
+    )
+    return info_to_cp(infos[0], board.turn) if infos else None
 
 
 def _to_result(job: _PlyJob, vol: VolatilityResult) -> PlyResult:

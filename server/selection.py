@@ -15,6 +15,11 @@ import sqlite3
 from collections.abc import Sequence
 from typing import Literal
 
+from server.position_bank import random_positions
+
+RATING_BAND = 200
+# Ratings of mined quiet positions are estimates, so their band is wider.
+QUIET_BAND = 300
 
 Bucket = Literal["tactical_general", "tactical_opening", "quiet"]
 FALLBACK_ORDER: tuple[Bucket, ...] = ("tactical_general", "quiet", "tactical_opening")
@@ -35,10 +40,15 @@ def select_next_position(
     preferred = roll_bucket(rng, has_openings=bool(openings))
     order = [preferred, *[b for b in FALLBACK_ORDER if b != preferred]]
 
-    for bucket in order:
-        row = select_from_bucket(connection, user_id, user_rating, bucket, openings)
-        if row is not None:
-            return row
+    # Near the player's level first; a thin bank then falls back to any rating,
+    # because an off-level puzzle beats "no positions available".
+    for any_rating in (False, True):
+        for bucket in order:
+            row = select_from_bucket(
+                connection, user_id, user_rating, bucket, openings, rng, any_rating=any_rating
+            )
+            if row is not None:
+                return row
     return None
 
 
@@ -59,6 +69,9 @@ def select_from_bucket(
     user_rating: int,
     bucket: Bucket,
     selected_openings: Sequence[str],
+    rng: random.Random | None = None,
+    *,
+    any_rating: bool = False,
 ) -> sqlite3.Row | None:
     if bucket == "tactical_opening" and not selected_openings:
         return None
@@ -70,8 +83,6 @@ def select_from_bucket(
         where.append("classification = 'quiet'")
     else:
         where.append("classification = 'tactical'")
-        where.append("rating BETWEEN ? AND ?")
-        params.extend([user_rating - 200, user_rating + 200])
         if bucket == "tactical_opening":
             placeholders = ",".join("?" for _ in selected_openings)
             where.append(f"opening_tag IN ({placeholders})")
@@ -97,11 +108,9 @@ def select_from_bucket(
         where.append(f"id NOT IN ({placeholders})")
         params.extend(recent_ids)
 
-    sql = f"""
-        SELECT *
-        FROM positions
-        WHERE {' AND '.join(where)}
-        ORDER BY RANDOM()
-        LIMIT 1
-    """
-    return connection.execute(sql, params).fetchone()
+    if not any_rating:
+        band = QUIET_BAND if bucket == "quiet" else RATING_BAND
+        where.append("rating BETWEEN ? AND ?")
+        params.extend([user_rating - band, user_rating + band])
+    rows = random_positions(connection, " AND ".join(where), params, rng=rng)
+    return rows[0] if rows else None

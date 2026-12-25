@@ -35,6 +35,10 @@ WINNING = "winning"
 LOSING = "losing"
 BUCKETS: tuple[str, ...] = (DRAWN, WINNING, LOSING)
 
+#: Seconds a player may take for a whole ending on the clock. PLACEHOLDER:
+#: about what is left when time gets short in bullet, blitz and rapid.
+CLOCK_CHOICES: tuple[int, ...] = (30, 60, 120, 180)
+
 #: Maia ships one net per rung. One step is 200 Elo; the ladder clamps rather
 #: than wraps, so a 1900 player converting still faces 1900 and not 1100.
 MAIA_NETS: tuple[int, ...] = (1100, 1300, 1500, 1700, 1900)

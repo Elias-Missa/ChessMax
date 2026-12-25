@@ -93,6 +93,11 @@ def info_to_cp(info: dict[str, Any], turn: chess.Color) -> int:
     return int(cp)
 
 
+def _mate_in(info: dict[str, Any], turn: chess.Color) -> int | None:
+    score = info.get("score")
+    return None if score is None else score.pov(turn).mate()
+
+
 def default_weights(n: int) -> list[float]:
     """Return the default drop weights ``[1/(i-1) for i in 2..n]`` (README §3.1)."""
     if n < 2:
@@ -170,6 +175,9 @@ class TopLine:
     san: str
     pv_san: list[str]
     eval_cp: int
+    #: Moves to a forced mate, from the side to move; ``None`` when there is none.
+    #: ``eval_cp`` alone cannot say: +15 pawns and a distant mate share a number.
+    mate: int | None = None
 
 
 @dataclass
@@ -292,7 +300,7 @@ def _build_top_lines(
                 break
             pv_san.append(san)
             scratch.push(mv)
-        lines.append(TopLine(uci=uci, san=first_san, pv_san=pv_san, eval_cp=int(cp)))
+        lines.append(TopLine(uci=uci, san=first_san, pv_san=pv_san, eval_cp=int(cp), mate=_mate_in(info, board.turn)))
     return lines
 
 

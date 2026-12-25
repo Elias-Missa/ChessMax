@@ -1,0 +1,64 @@
+/* Fingers and small screens, for every section at once. Loaded last.
+ *
+ * Sections are scoped by ID, and an ID beats any class here, so the few rules
+ * that must hold everywhere say !important. */
+
+@media (pointer: coarse) {
+  /* Safari zooms the page into any field with smaller text, and stays there. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), select, textarea {
+    font-size: 16px !important;
+  }
+
+  /* A finger needs about 40 px. Text buttons keep their looks and gain height. */
+  .shell-subnav a, .shell-logout, .shell-profile, .hub-card, summary,
+  #puzzles-root .board-tools button, #puzzles-root .board-tools input, #puzzles-root .set-row a,
+  #puzzles-root .eg-pick, #puzzles-root #eg-draw, #puzzles-root #eg-resign, #puzzles-root .puzzle-hero-toggle,
+  #openings-root .op-mini, #openings-root .op-link, #openings-root [aria-pressed],
+  #daily-root .dy-mini, #daily-root #dyPrevMonth, #daily-root #dyNextMonth,
+  #vol-root #turnWhite, #vol-root #turnBlack, #vol-root #reviewSample,
+  #insights-root button:not(.leak-board):not([class*="chart"]), #insights-root select,
+  .sp-back, .sp-print, .sp-link, .sp-panel button, .sp-panel select {
+    min-height: 2.5rem;
+  }
+  #openings-root .op-mini, #daily-root .dy-mini, #daily-root #dyPrevMonth, #daily-root #dyNextMonth { min-width: 2.5rem; }
+  .shell-subnav a, .shell-logout, .shell-profile, #puzzles-root .set-row a { align-items: center; box-sizing: border-box; display: inline-flex; }
+  .shell-user .hidden { display: none; }
+  .shell-subnav { padding-block: 0.25rem; }
+  summary { align-content: center; }
+  input[type="checkbox"], input[type="radio"] { flex: none; height: 1.25rem; width: 1.25rem; }
+  .td-check, #daily-root label:has(> input), #insights-root label:has(> input[type="checkbox"]) { min-height: 2.5rem; }
+  input[type="range"] { min-height: 2.5rem; }
+
+  /* Pressing and holding a piece should move it, not select the page. */
+  .cg-wrap { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+}
+
+/* Clear of a notch, when the phone is on its side. */
+body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+.shell-header { padding-top: max(0.55rem, env(safe-area-inset-top)); }
+
+/* A phone on its side: hardly 400 px high, so the header scrolls away and the
+ * board gets the whole height, with everything else beside it. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
+  .shell-header, .shell-subnav { position: static; }
+  .shell-header { padding-block: 0.3rem; }
+  .shell-tab { align-items: center; box-sizing: border-box; display: inline-flex; min-height: 2.5rem; }
+  .shell-tab.shell-more { display: none; }
+
+  #puzzles-root { --board-size: clamp(200px, min(100dvh - 1.6rem, 46vw), 640px); }
+  #puzzles-root:has(.board-panel.has-actions) { --board-size: clamp(200px, min(100dvh - 5.4rem, 46vw), 640px); }
+  #puzzles-root .topbar, #puzzles-root .puzzle-hero.is-collapsed { display: none; }
+  #puzzles-root .layout { gap: 0.75rem; grid-template-columns: auto minmax(0, 1fr); padding-block: 0.4rem; }
+  #puzzles-root .board-panel { padding: 0.4rem; top: 0.4rem; }
+
+  #openings-root .op-two { gap: 1rem; grid-template-columns: min(46vw, 100dvh - 1rem) minmax(0, 1fr); }
+  #openings-root .op-boardcol { position: sticky; top: 0.4rem; width: 100%; }
+
+  body[data-tab="game"] #vol-root, body[data-tab="editor"] #vol-root { --bar-width: 16px; --board-size: min(100dvh - 3.4rem, 46vw); }
+  body[data-tab="game"] .app--game-wide .board-row { align-items: flex-start; flex-direction: row; gap: 12px; }
+  body[data-tab="game"] .board-row > :first-child { position: sticky; top: 0.2rem; }
+  body[data-tab="game"] .game-right-panel { flex: 1 1 0; width: auto; }
+
+  .du-duel { grid-template-columns: auto minmax(0, 1fr); }
+  .du-board { min-width: 0; width: min(100dvh - 1.6rem, 46vw); }
+}

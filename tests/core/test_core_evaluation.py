@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import chess
 import pytest
 
 from core.evaluation import (
     MATE_CP_CLAMP,
     clamp_mate_cp,
     delta_w,
+    to_mover,
+    to_white,
     win_prob,
     win_prob_cp,
 )
@@ -64,3 +67,9 @@ class TestDeltaW:
     def test_accepts_wdl_and_prob_mixed(self) -> None:
         assert delta_w((1000, 0, 0), 0.5) == pytest.approx(50.0)
         assert delta_w((600, 300, 100), (400, 300, 300)) == pytest.approx(20.0)
+
+
+def test_sides_are_one_sign_apart() -> None:
+    assert to_white(50, chess.WHITE) == 50 and to_white(50, chess.BLACK) == -50
+    for turn in (chess.WHITE, chess.BLACK):
+        assert to_mover(to_white(37, turn), turn) == 37

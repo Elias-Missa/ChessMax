@@ -111,18 +111,18 @@
     { id: "analyzing", label: "Analyze" },
     { id: "measuring", label: "Measure" },
     { id: "practice", label: "Select" },
-    { id: "story", label: "Compose" },
+    { id: "story", label: "Write" },
   ];
 
   const STAGE_COPY = {
-    pending: { kicker: "Standing by", line: "Opening the run" },
+    pending: { kicker: "Standing by", line: "Getting ready" },
     fetching: { kicker: "Step one", line: "Collecting your games" },
-    analyzing: { kicker: "Step two", line: "Walking every move through the engine" },
+    analyzing: { kicker: "Step two", line: "Checking every move with the engine" },
     measuring: { kicker: "Step three", line: "Measuring what each move cost you" },
     practice: { kicker: "Step four", line: "Choosing the positions worth drilling" },
     story: { kicker: "Step five", line: "Writing your report" },
     complete: { kicker: "Ready", line: "Your report is finished" },
-    error: { kicker: "Stopped", line: "The run could not finish" },
+    error: { kicker: "Stopped", line: "The report could not be finished" },
   };
 
   const forge = {
@@ -155,13 +155,13 @@
           </svg>
           <div class="forge-readout">
             <div class="forge-pct" id="forge-pct">0<sup>%</sup></div>
-            <div class="forge-count" id="forge-count">warming up</div>
+            <div class="forge-count" id="forge-count">getting ready</div>
           </div>
         </div>
 
         <div class="forge-stage">
           <p class="forge-kicker" id="forge-kicker">Standing by</p>
-          <p class="forge-line" id="forge-line">Opening the run</p>
+          <p class="forge-line" id="forge-line">Getting ready</p>
           <p class="forge-detail" id="forge-detail"></p>
         </div>
 
@@ -172,8 +172,8 @@
         <div class="forge-stream" id="forge-stream" aria-hidden="true"></div>
 
         <div class="forge-foot">
-          <p class="forge-hint" id="forge-hint">This runs on your machine — the engine is analyzing every move you played.</p>
-          <button type="button" class="forge-quit" id="forge-quit">Run in background</button>
+          <p class="forge-hint" id="forge-hint">You can leave this page. The report keeps going.</p>
+          <button type="button" class="forge-quit" id="forge-quit">Hide this and keep going</button>
         </div>
       </div>`;
 
@@ -190,13 +190,13 @@
   }
 
   function forgeOpen(meta, opts) {
-    if (!forge.ring) forgeBuild();
+    forgeBuild();
     forge.lastStage = null;
     forge.seen = new Set();
     forge.onCancel = (opts && opts.onBackground) || null;
     $("#forge-stream", forgeEl).innerHTML = "";
     $("#forge-detail", forgeEl).textContent = "";
-    $("#forge-count", forgeEl).textContent = "warming up";
+    $("#forge-count", forgeEl).textContent = "getting ready";
     $("#forge-pct", forgeEl).innerHTML = `0<sup>%</sup>`;
     forge.ring.style.strokeDashoffset = `${forge.circumference}`;
     $$(".forge-step", forgeEl).forEach((s) => s.classList.remove("is-done", "is-live"));
@@ -206,7 +206,7 @@
     const handle = (meta && (meta.handle || meta.username)) || "";
     if (handle) {
       $("#forge-hint", forgeEl).textContent =
-        `Analyzing ${handle}'s games on this machine — every move goes through the engine.`;
+        `Checking every move ${handle} played. You can leave this page; the report keeps going.`;
     }
   }
 
@@ -259,7 +259,7 @@
     $("#forge-pct", forgeEl).innerHTML = `${Math.round(shown * 100)}<sup>%</sup>`;
     $("#forge-count", forgeEl).textContent = total
       ? `${done} / ${total} games`
-      : done ? `${done} games` : "warming up";
+      : done ? `${done} games` : "getting ready";
 
     const stage = data.stage || (data.status === "complete" ? "complete" : "analyzing");
     forgeStage(stage, data.stage_detail || "");
@@ -287,44 +287,17 @@
     while (stream.children.length > 6) stream.removeChild(stream.firstElementChild);
   }
 
-  /**
-   * The run finished. Hold on a completion beat rather than snapping to the
-   * launcher — then roll the film. `onPlay` runs either when the button is hit
-   * or when the countdown lapses; `onDismiss` when the viewer opts out.
-   */
-  function forgeReady(summary, onPlay, onDismiss) {
-    if (forgeEl.classList.contains("hidden")) { if (onPlay) onPlay(); return; }
+  /** Finished. The player picks what to open; nothing starts by itself. */
+  function forgeReady(summary, onPlay) {
+    if (forgeEl.classList.contains("hidden")) return;
     forgeStage("complete", summary || "");
-    const foot = $(".forge-foot", forgeEl);
-    if (!foot) { if (onPlay) onPlay(); return; }
-
-    let countdown = reduced() ? 0 : 3;
-    let timer = null;
-    const stop = () => { if (timer) clearInterval(timer); timer = null; };
-
-    foot.innerHTML = `
-      <button type="button" class="cine-btn cine-btn--go" id="forge-play"
-              style="font-size:.92rem; padding:.55rem 1.3rem">
-        <span id="forge-play-label">Play your report</span>
-      </button>
-      <button type="button" class="forge-quit" id="forge-later">Just show me the launcher</button>`;
-
-    const play = () => { stop(); if (onPlay) onPlay(); };
-    $("#forge-play", forgeEl).addEventListener("click", play);
-    $("#forge-later", forgeEl).addEventListener("click", () => {
-      stop();
-      forgeClose();
-      if (onDismiss) onDismiss();
-    });
-
-    if (!countdown) { play(); return; }
-    const label = $("#forge-play-label", forgeEl);
-    label.textContent = `Play your report · ${countdown}`;
-    timer = setInterval(() => {
-      countdown -= 1;
-      if (countdown <= 0) { play(); return; }
-      label.textContent = `Play your report · ${countdown}`;
-    }, 1000);
+    $(".forge-foot", forgeEl).innerHTML = `
+      <button type="button" class="cine-btn cine-btn--go" id="forge-later"
+              style="font-size:.92rem; padding:.55rem 1.3rem">See the summary</button>
+      <button type="button" class="forge-quit" id="forge-play">Play it as a film</button>`;
+    $("#forge-later", forgeEl).addEventListener("click", forgeClose);
+    $("#forge-play", forgeEl).addEventListener("click", () => { forgeClose(); if (onPlay) onPlay(); });
+    $("#forge-later", forgeEl).focus();
   }
 
   function forgeFail(message) {
@@ -529,10 +502,8 @@
 
   function renderAtlas() {
     const m = cine.metrics || {};
-    const h = (m.pro && m.pro.headline) || {};
     const meta = cine.meta || {};
     const items = ((m.practice_flags || {}).items || []).filter((it) => it.fen);
-    const elo = h.elo_left_on_board || {};
     const handle = meta.handle || meta.chesscom_handle || "your report";
     const chapters = film() ? film().panels() : [];
     const atlas = $("#cine-atlas", cineEl);
@@ -540,19 +511,16 @@
     atlas.innerHTML = `
       <div class="atlas-inner">
         <header class="atlas-hero">
-          <p class="pnl-kicker">${esc(handle)} · ${esc(meta.window_days || 30)} days · ${esc(meta.time_class || "blitz")}</p>
+          <p class="pnl-kicker">${esc(handle)} · ${esc(meta.window_days || 30)} days · ${esc(meta.time_class === "all" ? "every time control" : meta.time_class || "")}</p>
           <h2>Everything, in one place</h2>
           <p>
-            The film is the summary. This is the whole report: the positions worth
-            drilling, the chapters you can replay, and every table the numbers came from.
-            ${isNum(elo.points) && elo.points > 0
-              ? `There are about <b>${Math.round(elo.points)} rating points</b> sitting in the moves below.` : ""}
+            The positions worth drilling, every chapter of the film, and the tables behind the numbers.
           </p>
           <div class="atlas-cta">
             ${items.length ? `<button type="button" class="cine-btn cine-btn--go" data-act="practice" data-arg="mistakes">Drill these ${items.length} positions →</button>` : ""}
             <button type="button" class="cine-btn" data-act="story" data-arg="why">Read why you lose</button>
             <button type="button" class="cine-btn" data-act="story" data-arg="how">How to fix it</button>
-            <button type="button" class="cine-btn" data-act="deep">Deep dive tables</button>
+            <button type="button" class="cine-btn" data-act="deep">All the numbers</button>
             <button type="button" class="cine-btn" data-act="replay" data-arg="0">Replay the film</button>
           </div>
         </header>
@@ -561,12 +529,12 @@
           <div class="atlas-sec-head">
             <h3>Your practice set</h3>
             <p>${items.length
-              ? "Costly, findable misses from your own games — click any board to inspect it."
-              : "Nothing crossed the bar this window."}</p>
+              ? "Costly mistakes from your own games. Click a board to look closer."
+              : "Nothing costly enough in these games."}</p>
           </div>
           ${items.length ? `<div class="arena" id="cine-arena">
             ${items.slice(0, 40).map((it, i) => arenaCard(it, i)).join("")}
-          </div>` : `<div class="atlas-empty">No position in this window was both costly enough and findable enough to be worth drilling. That is a good sign.</div>`}
+          </div>` : `<div class="atlas-empty">No costly mistakes in these games. A good sign.</div>`}
         </section>
 
         <section class="atlas-sec">
@@ -586,7 +554,7 @@
         <section class="atlas-sec">
           <div class="atlas-sec-head">
             <h3>Go deeper</h3>
-            <p>The written report and the full seven-section dashboard.</p>
+            <p>The written report and the tables.</p>
           </div>
           <div class="chapters">
             <button type="button" class="chapter" data-act="story" data-arg="verdict">
@@ -596,7 +564,7 @@
             <button type="button" class="chapter" data-act="story" data-arg="how">
               <span class="n">STORY</span><span class="t">How to fix it</span></button>
             <button type="button" class="chapter" data-act="deep">
-              <span class="n">TABLES</span><span class="t">Deep dive dashboard</span></button>
+              <span class="n">TABLES</span><span class="t">All the numbers</span></button>
             <button type="button" class="chapter" data-act="practice" data-arg="mistakes">
               <span class="n">TRAIN</span><span class="t">Your Mistakes</span></button>
             <button type="button" class="chapter" data-act="practice" data-arg="defense">
@@ -614,7 +582,7 @@
     const payload = esc(JSON.stringify({
       fen: it.fen, san: it.san, ply: it.ply, delta_w: it.delta_w,
       findability: it.findability, volatility: it.volatility,
-      best_uci: it.best_uci, move_uci: it.move_uci,
+      best_uci: it.best_uci, best_san: it.best_san, opponent: it.opponent, move_uci: it.move_uci,
       game_id: it.game_id, user_color: it.user_color,
     }));
     return `
@@ -628,7 +596,7 @@
         </div>
         <div class="arena-meta">
           <span class="arena-line">${moveNo ? `Move <b>${moveNo}</b>` : `#${i + 1}`}${it.san ? ` · played <b>${esc(it.san)}</b>` : ""}</span>
-          ${isNum(it.findability) ? `<span class="arena-find">${Math.round(it.findability)} findable</span>` : ""}
+          ${isNum(it.findability) && it.findability > 60 ? `<span class="arena-find">within reach</span>` : ""}
         </div>
         ${it.opponent ? `<div class="arena-line">vs ${esc(it.opponent)}</div>` : ""}
       </button>`;

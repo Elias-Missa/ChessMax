@@ -9,6 +9,7 @@ from server import db
 from server.insights_metrics import compute_tier1_metrics
 from server.insights_narrative import (
     BANNED_JARGON,
+    NARRATIVE_SCHEMA,
     build_narrative,
     contains_jargon,
     ensure_narrative,
@@ -106,7 +107,7 @@ def _window(connection: sqlite3.Connection) -> None:
              "classification": "good", "vol": 45, "clock": 90},
             {"ply": 31, "san": "Qxf7", "dw": dw, "wp": 0.22, "phase": "middlegame",
              "classification": "blunder", "vol": 70, "clock": clock,
-             "tags": tags or ["fork"], "san": "Qxf7"},
+             "tags": tags or ["fork"]},
         ]
 
     # Wins as White in the London.
@@ -223,14 +224,14 @@ def test_ensure_narrative_rebuilds_old_schema() -> None:
         },
     }
     out = ensure_narrative(metrics)
-    assert out["narrative"]["schema"] == "story-3"
+    assert out["narrative"]["schema"] == NARRATIVE_SCHEMA
     assert isinstance(out["narrative"]["verdict"]["headline"], str)
 
 
 def test_empty_metrics_still_have_a_story() -> None:
     narr = build_narrative({})
     assert narr["verdict"]["headline"]
-    assert narr["schema"] == "story-3"
+    assert narr["schema"] == NARRATIVE_SCHEMA
     assert narr["sufficiency"]["ok"] is False
     assert contains_jargon(narr) == []
 

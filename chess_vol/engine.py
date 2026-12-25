@@ -12,9 +12,11 @@ is raised with install instructions.
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import sys
+from concurrent.futures import CancelledError
 from pathlib import Path
 from types import TracebackType
 from typing import Any
@@ -23,6 +25,9 @@ import chess
 import chess.engine
 
 from chess_vol.config import DEFAULT_DEPTH, DEFAULT_MULTIPV
+from core.positions import check_searchable
+
+logger = logging.getLogger("chess_vol.engine")
 
 
 class EngineNotFoundError(RuntimeError):
@@ -127,6 +132,11 @@ class Engine:
             raise RuntimeError("Engine is not started; use it as a context manager.")
         return self._resolved_path
 
+    @property
+    def version(self) -> str:
+        """The name the binary gives itself, such as ``Stockfish 17.1``."""
+        return "" if self._engine is None else str(self._engine.id.get("name") or "")
+
     def __enter__(self) -> Engine:
         self._resolved_path = _resolve_path(self._explicit_path)
         self._engine = chess.engine.SimpleEngine.popen_uci(self._resolved_path)
@@ -151,6 +161,16 @@ class Engine:
                 pass
             except Exception:
                 engine.close()
+
+    def _search(self, board: chess.Board, depth: int, multipv: int) -> Any:
+        assert self._engine is not None
+        return self._engine.analyse(
+            board,
+            chess.engine.Limit(depth=depth),
+            multipv=multipv,
+            # A fresh marker each call makes python-chess emit `ucinewgame`.
+            game=object(),
+        )
 
     def analyse(
         self,
@@ -178,13 +198,18 @@ class Engine:
             raise ValueError(f"multipv must be >= 1, got {multipv}")
         if depth < 1:
             raise ValueError(f"depth must be >= 1, got {depth}")
-        raw = self._engine.analyse(
-            board,
-            chess.engine.Limit(depth=depth),
-            multipv=multipv,
-            # A fresh marker each call makes python-chess emit `ucinewgame`.
-            game=object(),
-        )
+        check_searchable(board)
+        try:
+            raw = self._search(board, depth, multipv)
+        except (chess.engine.EngineTerminatedError, CancelledError):
+            # Cancelled is what python-chess says when it died before the search.
+            if self._engine is None:  # closed on purpose, from another thread
+                raise
+            # Stockfish itself crashes now and then. The new process gives the
+            # same answer, because no search depends on the one before.
+            logger.warning("Stockfish died on %s; starting it again", board.fen())
+            self._engine = chess.engine.SimpleEngine.popen_uci(self.path)
+            raw = self._search(board, depth, multipv)
         info_list: list[dict[str, Any]] = (
             [dict(item) for item in raw] if isinstance(raw, list) else [dict(raw)]
         )

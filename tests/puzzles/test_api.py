@@ -1,4 +1,3 @@
-import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -89,7 +88,7 @@ def test_tactical_one_move_puzzle_solved(tmp_path: Path) -> None:
     assert payload["solution_line"] == "e4"
     assert payload["opponent_move"] is None
     assert payload["opponent_move_uci"] is None
-    assert payload["user_rating_after"] == 1510
+    assert payload["user_rating_after"] > 1550  # a new account moves quickly
 
 
 def test_attempt_exposes_puzzle_rating_and_opening(tmp_path: Path) -> None:
@@ -138,7 +137,7 @@ def test_tactical_two_move_puzzle_solved_with_opponent_reply(tmp_path: Path) -> 
     assert payload["solution_line"] == "e4 e5"
     assert payload["opponent_move"] == "e5"
     assert payload["opponent_move_uci"] == "e7e5"
-    assert payload["user_rating_after"] == 1510
+    assert payload["user_rating_after"] > 1550  # a new account moves quickly
 
     with db.connect(db_path) as connection:
         attempts = connection.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
@@ -187,7 +186,7 @@ def test_tactical_three_move_puzzle_continue_then_solved(tmp_path: Path) -> None
     assert second_payload["solved"] is True
     assert second_payload["best_move"] == "Nf3"
     assert second_payload["solution_line"] == "e4 e5 Nf3"
-    assert second_payload["user_rating_after"] == 1510
+    assert second_payload["user_rating_after"] > 1550
 
     with db.connect(db_path) as connection:
         final_attempts = connection.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
@@ -220,7 +219,7 @@ def test_tactical_wrong_move_fails_immediately(tmp_path: Path) -> None:
     assert payload["grade"] == "blunder"
     assert payload["best_move"] == "e4"
     assert payload["solution_line"] == "e4 e5 Nf3"  # full intended line
-    assert payload["user_rating_after"] == 1490
+    assert payload["user_rating_after"] < 1450
     assert payload["refutation"] == "Nf6"
     assert payload["refutation_uci"] == "g8f6"
 
@@ -251,8 +250,9 @@ def test_quiet_attempt_returns_top_lines_with_evals(tmp_path: Path) -> None:
     payload = response.json()
     assert payload["status"] == "graded"
     assert payload["solved"] is True
-    assert payload["grade"] == "good"
-    assert payload["eval_loss"] == 25.0
+    # The engine's own first choice costs nothing, whatever a second search says.
+    assert payload["grade"] == "best"
+    assert payload["eval_loss"] == 0.0
     assert payload["best_move"] == "e4"
     assert payload["position_classification"] == "quiet"
 
@@ -374,7 +374,10 @@ def test_playout_start_move_end_roundtrip(tmp_path: Path) -> None:
     assert end.status_code == 200
     end_payload = end.json()
     assert "Chess Trainer Playout" in end_payload["final_pgn"]
-    assert end_payload["result"] in {"win", "loss", "draw"}
+    # Stopped early: nobody won, lost or drew.
+    assert end_payload["result"] == "ended"
+    playouts = client.get("/api/stats").json()["playouts"]
+    assert (playouts["total"], playouts["draws"], playouts["unfinished"]) == (0, 0, 1)
 
     with db.connect(db_path) as connection:
         archived = connection.execute("SELECT COUNT(*) FROM playouts").fetchone()[0]
@@ -610,3 +613,170 @@ def insert_position(
         )
         connection.commit()
         return int(cursor.lastrowid)
+
+
+# --------------------------------------------------------------------------- #
+# Regressions                                                                 #
+# --------------------------------------------------------------------------- #
+
+
+def _attempt(client: TestClient, position_id: int, move: str, step: int = 0) -> Any:
+    return client.post(
+        f"/api/puzzle/{position_id}/attempt", json={"move": move, "step": step}
+    )
+
+
+def _set_position(db_path: Path, position_id: int, fen: str, solution: str) -> None:
+    with db.connect(db_path) as connection:
+        connection.execute(
+            "UPDATE positions SET fen = ?, side_to_move = ?, best_move = ?, solution_moves = ? "
+            "WHERE id = ?",
+            (fen, fen.split()[1], solution.split()[0], solution, position_id),
+        )
+        connection.commit()
+
+
+def test_a_puzzle_cannot_be_answered_from_the_middle(tmp_path: Path) -> None:
+    db_path = tmp_path / "trainer.db"
+    position_id = insert_position(
+        db_path, classification="tactical", solution_moves="e2e4 e7e5 g1f3"
+    )
+    client = make_client(tmp_path, db_path)
+    client.app.state.analyze_fn = ShouldNotBeCalled()
+    assert _attempt(client, position_id, "g1f3", 2).status_code == 409
+    assert _attempt(client, position_id, "e2e4").status_code == 200
+    assert _attempt(client, position_id, "g1f3", 2).json()["status"] == "solved"
+
+
+def test_only_the_first_try_is_rated(tmp_path: Path) -> None:
+    db_path = tmp_path / "trainer.db"
+    position_id = insert_position(db_path, classification="tactical", solution_moves="e2e4")
+    client = make_client(tmp_path, db_path)
+    client.app.state.analyze_fn = FlatAnalyzer()
+    failed = _attempt(client, position_id, "d2d4").json()
+    again = _attempt(client, position_id, "e2e4").json()
+    assert failed["rated"] is True and again["rated"] is False
+    assert again["user_rating_after"] == failed["user_rating_after"]
+    assert client.get("/api/stats").json()["overall"]["attempts"] == 1
+
+
+def test_solving_never_rewrites_the_puzzle(tmp_path: Path) -> None:
+    db_path = tmp_path / "trainer.db"
+    position_id = insert_position(
+        db_path, classification="tactical", solution_moves="e2e4 e7e5 g1f3"
+    )
+    client = make_client(tmp_path, db_path)
+    client.app.state.analyze_fn = ShouldNotBeCalled()
+    _attempt(client, position_id, "e2e4")
+    _attempt(client, position_id, "g1f3", 2)
+    with db.connect(db_path) as connection:
+        row = connection.execute("SELECT best_move, best_eval, rating FROM positions").fetchone()
+    assert tuple(row) == ("e2e4", 60.0, 1500)
+
+
+def test_any_mate_solves_the_puzzle(tmp_path: Path) -> None:
+    db_path = tmp_path / "trainer.db"
+    position_id = insert_position(db_path, classification="tactical", solution_moves="e2e4")
+    # Two mates on the back rank: Ra8# is listed, Qe8# is just as mate.
+    _set_position(db_path, position_id, "6k1/5ppp/8/8/8/8/4Q3/R5K1 w - - 0 1", "a1a8")
+    client = make_client(tmp_path, db_path)
+    client.app.state.analyze_fn = ShouldNotBeCalled()
+    body = _attempt(client, position_id, "e2e8").json()
+    assert body["status"] == "solved" and body["alternative"] is True
+
+
+def test_an_equally_winning_move_is_accepted_and_a_weaker_one_is_not(tmp_path: Path) -> None:
+    def run(name: str, reply_cp: int) -> str:
+        db_path = tmp_path / name
+        position_id = insert_position(db_path, classification="tactical", solution_moves="e2e4")
+        client = make_client(tmp_path, db_path)
+        start = chess.Board(START_FEN).fen()
+        client.app.state.analyze_fn = lambda fen, **kw: {
+            "top_moves": [{"move": "e2e4" if fen == start else "e7e5",
+                           "eval": 700 if fen == start else reply_cp, "pv": []}]
+        }
+        return _attempt(client, position_id, "d2d4").json()["status"]
+
+    assert run("a.db", -690) == "solved"
+    assert run("b.db", -300) == "failed"
+
+
+def test_a_quiet_move_that_ends_the_game_is_graded(tmp_path: Path) -> None:
+    db_path = tmp_path / "trainer.db"
+    position_id = insert_position(db_path, classification="quiet")
+    _set_position(db_path, position_id, "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", "a1a8")
+    client = make_client(tmp_path, db_path)
+    client.app.state.analyze_fn = FakeAnalyzer(
+        [{"top_moves": [{"move": "a1a8", "eval": 99999, "pv": ["a1a8"]}]}]
+    )
+    body = _attempt(client, position_id, "a1a8")
+    assert body.status_code == 200, body.text
+    assert body.json()["solved"] is True
+
+
+def test_playouts_see_a_threefold_repetition(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    client.app.state.playout_move_fn = FakePlayoutMover(["g8f6", "f6g8"] * 6)
+    start = client.post(
+        "/api/playout/start",
+        json={"maia_rating": 1500, "fen": START_FEN, "user_color": "w"},
+    ).json()  # no position_id: a playout can start from any legal position
+    status = "active"
+    for move in ["g1f3", "f3g1"] * 6:
+        body = client.post(
+            f"/api/playout/{start['playout_id']}/move", json={"move": move}
+        ).json()
+        status = body["status"]
+        if status != "active":
+            break
+    assert (status, body["result"]) == ("draw", "draw")
+
+
+def test_quiet_ratings_and_tactical_ratings_are_separate(tmp_path: Path) -> None:
+    db_path = tmp_path / "trainer.db"
+    position_id = insert_position(db_path, classification="tactical", solution_moves="e2e4")
+    client = make_client(tmp_path, db_path)
+    client.app.state.analyze_fn = ShouldNotBeCalled()
+    _attempt(client, position_id, "e2e4")
+    ratings = client.get("/api/stats").json()["puzzle_ratings"]
+    assert ratings["tactical"]["rating"] > ratings["quiet"]["rating"]
+    assert ratings["tactical"]["deviation"] < ratings["quiet"]["deviation"]
+
+
+def test_a_hint_shows_a_square_and_makes_the_answer_unrated(tmp_path: Path) -> None:
+    db_path = tmp_path / "trainer.db"
+    position_id = insert_position(db_path, classification="tactical", solution_moves="e2e4")
+    client = make_client(tmp_path, db_path)
+    hint = client.post(f"/api/puzzle/{position_id}/hint", json={"step": 0})
+    assert hint.json() == {"square": "e2"}
+    solved = _attempt(client, position_id, "e2e4").json()
+    assert solved["solved"] is True and solved["rated"] is False
+
+
+def test_showing_the_answer_counts_as_a_miss_and_queues_the_puzzle(tmp_path: Path) -> None:
+    db_path = tmp_path / "trainer.db"
+    position_id = insert_position(db_path, classification="tactical", solution_moves="e2e4")
+    client = make_client(tmp_path, db_path)
+    client.app.state.analyze_fn = ShouldNotBeCalled()
+    shown = client.post(f"/api/puzzle/{position_id}/reveal", json={"step": 0}).json()
+    assert shown["status"] == "failed" and shown["rated"] is True
+    assert shown["solution_uci"] == ["e2e4"]
+    assert client.get("/api/practice/summary").json()["by_kind"]["puzzle"]["total"] == 1
+
+
+def test_health_reports_parts_without_a_login_or_paths(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    client.cookies.clear()
+    body = client.get("/api/health").json()
+    assert body["database"] is True
+    assert set(body) >= {"stockfish", "maia", "maia_ratings"}
+    assert not any("/" in str(value) for value in body.values())
+
+
+def test_training_overview_covers_every_mode(tmp_path: Path) -> None:
+    body = make_client(tmp_path).get("/api/training").json()
+    assert set(body["modes"]) == {
+        "evalhold", "defense", "endgame", "forced", "guess", "mistakes", "practice", "playout",
+        "threats", "safe", "debrief", "plans",
+    }
+    assert body["recommended"] == {}

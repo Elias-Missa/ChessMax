@@ -1,0 +1,268 @@
+const { test, expect, move } = require("./helpers");
+
+const open = async (page, path) => {
+  await page.goto(path);
+  await expect(page.locator("#board cg-board piece").first()).toBeVisible();
+};
+
+test("a promotion puzzle can be solved with a knight", async ({ page }) => {
+  await open(page, "/puzzles?theme=underPromotion");
+  await move(page, "c7c8");
+  await page.getByRole("button", { name: "knight" }).click();
+  await expect(page.locator("#status")).toHaveText("Correct.");
+  await expect(page.locator("#feedback")).toContainText("not rated");
+});
+
+test("cancelling a promotion leaves the position alone", async ({ page }) => {
+  await open(page, "/puzzles?theme=underPromotion");
+  await move(page, "c7c8");
+  await expect(page.locator(".cm-promotion")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cm-promotion")).toHaveCount(0);
+  await page.locator("#move-input").fill("c8=N");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#status")).toHaveText("Correct.");
+});
+
+test("calculating moves pieces without answering", async ({ page }) => {
+  await open(page, "/puzzles?theme=mateIn2");
+  let asked = 0;
+  page.on("request", (r) => { if (r.url().includes("/attempt")) asked += 1; });
+  await page.locator("#calc-toggle").click();
+  for (const uci of ["d5d8", "e7d8", "e1e8"]) await move(page, uci);
+  await expect(page.locator("#calc-toggle")).toHaveText("Stop calculating");
+  await page.locator("#calc-toggle").click();
+  expect(asked).toBe(0);
+  await move(page, "d5d8");
+  await expect(page.locator("#status")).toHaveText("Right. Find the next move.");
+  await move(page, "e1e8");
+  await expect(page.locator("#status")).toHaveText("Correct.");
+});
+
+test("a miss names the answer, is saved, and comes back in practice", async ({ page }) => {
+  await open(page, "/puzzles?theme=testMiss");
+  await page.locator("#hint-button").click();
+  await expect(page.locator("#status")).toContainText("Move the marked piece");
+  await page.locator("#reveal-button").click();
+  await expect(page.locator("#feedback")).toContainText("1... Rc1#");
+  await page.locator("#retry-button").click();
+  await expect(page.locator("#status")).toContainText("no longer counts");
+  await page.goto("/training/practice");
+  const status = page.locator("#view-practice [data-el=status]");
+  await expect(status).toHaveText("Black to move. Find the move.");
+  await move(page, "c3c1");
+  await expect(status).toHaveText("Correct.");
+  await page.locator("#view-practice [data-el=next]").click();
+  await expect(status).toContainText("The next one is due in");
+});
+
+test("skipping gives another position and is not counted", async ({ page }) => {
+  await open(page, "/puzzles");
+  await page.locator("#skip-button").click();
+  await expect(page.locator("#status")).toContainText("Find the best move");
+  await expect(page.locator("#session-seen")).toHaveText("0");
+});
+
+test("an arena game can be played, taken back and resigned", async ({ page }) => {
+  await page.goto("/training/endgame?study=philidor");
+  await expect(page.locator("#eg-status")).toHaveText("Your move.");
+  await expect(page.locator("#eg-opponent")).toContainText(/Maia|Stockfish/);
+  const legal = await page.evaluate(async () => {
+    const { session } = await (await fetch("/api/endgame/active")).json();
+    const { Chess } = await import("/vendor/chess.js/dist/esm/chess.js");
+    return new Chess(session.fen).moves({ verbose: true }).filter((m) => m.piece === "r")[0];
+  });
+  await move(page, legal.from + legal.to);
+  await expect(page.locator("#eg-status")).toHaveText("Your move.");
+  await page.locator("#eg-takeback").click();
+  await expect(page.locator("#eg-takebacks")).toHaveText("1");
+  await page.locator("#eg-resign").click();
+  await expect(page.locator("#eg-result-title")).toHaveText("Not this time");
+});
+
+test("an arena game on the clock counts down, survives a reload and is lost at zero", async ({ page }) => {
+  await page.goto("/training/endgame?study=philidor&clock=30");
+  const left = page.locator("#view-endgame .eg-clock b");
+  await expect(left).toHaveText(/^0:(2|30)/);
+  await expect(page.locator("#eg-takeback")).toBeHidden();
+  await expect(page.locator("#eg-analysis-row")).toBeHidden();
+  await expect(left).toHaveText(/^0:2[0-8]$/, { timeout: 8000 });
+  await page.reload();
+  await expect(left).toHaveText(/^0:[12]/);
+  // Jump to the last second instead of waiting for it. The server is asked, and decides.
+  await page.route("**/api/endgame/active", async (route) => {
+    const response = await route.fetch();
+    const { session } = await response.json();
+    await route.fulfill({ response, json: { session: { ...session, clock_left: 1 } } });
+  });
+  await page.route("**/flag", (route) => route.fulfill({ json: {
+    session_id: 1, bucket: "drawn", source: "study", user_color: "w", maia_rating: 1500,
+    initial_fen: "8/8/8/8/8/4k3/8/4K2R w - - 0 1", fen: "8/8/8/8/8/4k3/8/4K2R w - - 0 1", moves: [],
+    status: "finished", result: "loss", passed: false, message: "Your time ran out.", takebacks: 0,
+    clock_seconds: 30, clock_left: 0,
+  } }));
+  await page.reload();
+  await expect(page.locator("#eg-result-detail")).toHaveText("Your time ran out.");
+  await expect(left).toHaveText("0.0");
+});
+
+test("a run of steady moves survives the browser and the server", async ({ page }) => {
+  await page.goto("/training/eval-hold");
+  const view = page.locator("#view-evalhold");
+  await view.getByRole("button", { name: "Start run" }).click();
+  await expect(view.locator("[data-el=counter]")).toHaveText("0 / 5", { timeout: 30000 });
+  await view.getByRole("button", { name: "Give up" }).click();
+  await expect(view.getByRole("button", { name: "Start run" })).toBeVisible();
+});
+
+test("a forced line is checked as a whole", async ({ page }) => {
+  await page.goto("/training/forced");
+  const entered = page.locator("#forced-entered");
+  const next = page.locator("#forced-next");
+  await expect(entered).toHaveText(/^0 \/ [1-9]/);
+  for (let tries = 0; tries < 30 && (await entered.textContent()) !== "0 / 3"; tries += 1) {
+    await next.click();
+    await expect(next).toBeEnabled();
+  }
+  // While another one loads, the old board takes no moves that would be lost.
+  await page.route("**/api/forced/next", async (route) => {
+    await new Promise((done) => { setTimeout(done, 600); });
+    await route.continue();
+  }, { times: 1 });
+  await next.click();
+  await expect(next).toBeDisabled();
+  await move(page, "d5d8");
+  await expect(entered).toHaveText(/^0 /);
+  await expect(next).toBeEnabled();
+  for (let tries = 0; tries < 30 && (await entered.textContent()) !== "0 / 3"; tries += 1) {
+    await next.click();
+    await expect(next).toBeEnabled();
+  }
+  for (const uci of ["d5d8", "e7d8", "e1e8"]) await move(page, uci);
+  await expect(page.locator("#forced-line")).toContainText("Qd8+");
+  await page.locator("#forced-submit").click();
+  await expect(page.locator("#forced-feedback")).toContainText("You saw it all.");
+});
+
+test("any position can be played out, with the right move numbers", async ({ page }) => {
+  await page.goto("/training/playout");
+  await page.locator("#playout-fen").fill("4k3/8/8/8/8/8/4P3/4K3 b - - 0 30");
+  await page.locator("#playout-color").selectOption("b");
+  await page.locator("#playout-form button").click();
+  await expect(page.locator("#playout-status")).toHaveText("Your move.");
+  await move(page, "e8e7");
+  await expect(page.locator("#playout-moves li").nth(1)).toContainText("31.");
+  await expect(page.locator("#playout-moves li").first()).toContainText("30...Ke7");
+  await page.locator("#playout-end-button").click();
+  await expect(page.locator("#playout-status")).toContainText("Stopped.");
+});
+
+test("a guess is compared with the engine", async ({ page }) => {
+  await page.goto("/training/guess-eval");
+  await page.locator("#guess-submit").click();
+  await expect(page.locator("#guess-reveal")).toContainText("Actual:", { timeout: 30000 });
+});
+
+test("a tactic that got through is found for the opponent, then stopped", async ({ page }) => {
+  await page.request.post("/test/mistakes");
+  await page.goto("/training/mistakes?tactics=allowed");
+  const status = page.locator("#view-mistakes [data-el=status]");
+  const chip = page.locator("#view-mistakes .set-row a[aria-current]");
+  await expect(status).toContainText("look at White first. What are they threatening?");
+  await expect(page.locator("#topbar-tagline")).toContainText("What are they threatening?");
+  await expect(chip).toHaveText("What are they threatening? 2");
+  await move(page, "h5f7");
+  await expect(status).toHaveText("Right. Qxf7# is mate. Now play a move that stops it.");
+  await move(page, "g7g6");
+  await expect(status).toHaveText("Correct.");
+  await page.locator("#view-mistakes [data-el=next]").click();
+  await expect(status).toHaveText("You played g4 here. What does it allow? Play Black's answer.");
+  await move(page, "a7a6");
+  await expect(status).toHaveText("Missed.");
+  await expect(page.locator("#view-mistakes [data-el=feedback]")).toContainText("It allows Qh4# (green). Qh4# is mate.");
+  await page.locator("#view-mistakes [data-el=retry]").click();
+  await move(page, "d8h4");
+  await expect(status).toHaveText("That is the move.");
+  await page.locator("#view-mistakes .set-row a", { hasText: "Tactics you missed" }).click();
+  await expect(status).toHaveText("No missed tactic from your games yet.");
+  await expect(page).toHaveURL(/tactics=missed$/);
+});
+
+test("a move is judged safe or not, and an unsafe one has to be proved", async ({ page }) => {
+  await page.request.post("/test/safe");
+  await page.goto("/training/safe");
+  const ask = page.locator("#safe-status");
+  const button = (name) => page.locator("#board-actions").getByRole("button", { name, exact: true });
+  for (let i = 0; i < 2; i += 1) {
+    await expect(ask).toContainText("Is it safe?");
+    const queen = (await ask.textContent()).includes("Qxf6") || (await ask.textContent()).includes("Qf6");
+    await button(queen ? "Not safe" : "Safe").click();
+    if (queen) {
+      await expect(ask).toHaveText("Right, Qf6 is not safe. Play Black's answer.");
+      await move(page, "g8f6");
+      await expect(page.locator("#safe-feedback")).toContainText("Nxf6 wins a queen.");
+    } else {
+      await expect(ask).toContainText("Right, Bxc6 is safe. Nothing is lost in the end.");
+      await expect(page.locator("#safe-feedback")).toContainText("Nothing is lost in the end.");
+    }
+    if (!i) await button("Next").click();
+  }
+  await expect(page.locator("#safe-caught")).toHaveText("1 of 1");
+  await expect(page.locator("#safe-trusted")).toHaveText("1 of 1");
+});
+
+test("a lost game is looked back on in two minutes", async ({ page }) => {
+  await page.request.post("/test/game");
+  await page.goto("/");
+  await page.locator("#tdDebrief").getByRole("link", { name: "Look back" }).click();
+  const status = page.locator("#debrief-status");
+  await expect(status).toHaveText("Move 2: you played Qh5 after 4 seconds. What was better?");
+  await move(page, "h2h4");
+  await expect(status).toHaveText("Not h4. Try once more, or ask to be shown.");
+  await move(page, "g1f3");
+  await expect(status).toHaveText("Yes, Nf3. Why did you play Qh5?");
+  await page.locator("#board-actions").getByRole("button", { name: "I moved too fast" }).click();
+  await expect(status).toContainText("For your next game: Once you have chosen a move");
+  await expect(page.locator("#debrief-end")).toContainText("Because you said: I moved too fast.");
+  await page.goto("/");
+  await expect(page.locator("#tdGames li")).toHaveCount(1);
+  await expect(page.locator("#tdDebrief")).toBeHidden();
+});
+
+test("a master's moves are guessed in a pawn structure", async ({ page }) => {
+  await page.goto("/training/plans");
+  const status = page.locator("#plans-status");
+  const button = (name) => page.locator("#board-actions").getByRole("button", { name, exact: true });
+  await expect(page.locator("#plans-list li")).toHaveCount(3);
+  await page.locator("#plans-cards .plan-card").nth(1).click();
+  await expect(page).toHaveURL(/structure=/);
+  const [answer] = await Promise.all([
+    page.waitForResponse((r) => r.url().includes("/api/plans/next")),
+    button("Guess a master’s moves").click(),
+  ]);
+  const { questions } = await answer.json();
+  for (let number = 1; number <= questions; number += 1) {
+    await expect(status).toContainText("What did", { timeout: 20000 });
+    await expect(page.locator("#plans-count")).toHaveText(`${number} of ${questions}`);
+    // Any legal move will do: the first piece that can go somewhere.
+    const board = page.locator("#board cg-board");
+    const pieces = await board.locator("piece").evaluateAll((nodes) => nodes.map((node) => {
+      const at = node.getBoundingClientRect();
+      return [at.x + at.width / 2, at.y + at.height / 2];
+    }));
+    for (const [x, y] of pieces) {
+      await page.mouse.click(x, y);
+      const to = await board.locator("square.move-dest").first().boundingBox({ timeout: 150 }).catch(() => null);
+      if (!to) continue;
+      await page.mouse.click(to.x + to.width / 2, to.y + to.height / 2);
+      const queen = page.locator(".cm-promotion button, #promotion button").first();
+      if (await queen.isVisible().catch(() => false)) await queen.click();
+      break;
+    }
+    await expect(page.locator("#plans-feedback")).toBeVisible();
+    await expect(status).toContainText("played");
+    await button("Next").click();
+  }
+  await expect(status).toContainText(`of ${questions} good moves`);
+  await expect(button("Another game")).toBeVisible();
+});

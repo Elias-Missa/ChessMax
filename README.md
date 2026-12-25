@@ -1,43 +1,49 @@
 # ChessMax
 
-A single local website combining two projects:
+A chess trainer that works from your own games. It runs on your computer or your
+server, as one website.
 
-- **Chess Trainer** (puzzles): tactical + quiet-position training, Maia playouts, stats dashboard. Spec: [`chess_trainer_spec.md`](chess_trainer_spec.md) (source of truth for trainer behavior).
-- **Chess Volatility Bar** (vol): PGN game analyzer, position editor, saved-game library, volatility algorithm explainer. Algorithm docs: [`docs/VOL_README.md`](docs/VOL_README.md).
-
-One FastAPI app, one page, twelve tabs in two groups:
-
-- **Train**: `Puzzles | Eval Hold | Defense Gym | Forced Lines | Guess | Your Mistakes | Play Out | Stats`
-- **Analyze**: `Game Analyzer | Position Editor | Library | Why`
+- **Game Review**: every move graded and explained, with how sharp the position was and how hard the best move was to find. Try your mistakes again, share a review by link, export it as PGN.
+- **Insights**: a report over your Chess.com or Lichess games. It says what costs you points, how sure that is, and turns it into a study plan you can tick off.
+- **Puzzles and training**: tactical and quiet positions mixed without telling you which is which, plus the modes below.
+- **Practice**: everything you missed comes back when it is due.
+- **Daily check-in**: the phases and length you choose, with a timer and a streak.
+- **Openings**: the lines you really play, a builder for the ones you want to play, and what your next opponent usually plays.
+- **Duels**: guess the rating or the evaluation, alone or against somebody.
 
 ## Training modes
 
 | Mode | Goal |
 |------|------|
-| **Puzzles** | Classic tactical + quiet-position puzzles with Elo-style rating |
-| **Eval Hold** | Survive N consecutive moves in a quiet-ish position without ever dropping the eval more than a configurable threshold (default 100cp). The engine answers with a human-like reply (Maia or top-3 sample). Tracks a survival streak. |
-| **Defense Gym** | Start from a worse position (roughly -1 to -2) and *hold* it: pass if the eval doesn't collapse below your starting baseline minus the threshold over N moves, or if you reach a draw. |
-| **Forced Lines** | Enter the entire line — your moves *and* the opponent's replies — before anything animates. The full sequence is validated ply-by-ply against the engine's principal variation (exact match or within eval tolerance). |
-| **Guess** | Eval + sharpness guessing: both bars hidden, you estimate the eval (cp) and volatility (0-100), then the actuals are revealed and your error is scored. Calibration charts plot guessed vs actual over time. |
-
-All four new modes share two backend utilities: `server/replies.py` (engine reply service: best move, top-N sample, or Maia) and `server/evalcheck.py` (eval-drop checker).
+| **Puzzles** | Tactical and quiet positions, rated separately |
+| **Your Mistakes** | Positions from your own games, as puzzles |
+| **Endgame Arena** | Convert a win, hold a draw or save a loss against a human-like opponent |
+| **Forced Lines** | Enter the whole line, both sides, before anything is checked |
+| **Eval Hold** | Play several moves without letting the position slip |
+| **Defense Gym** | Start worse and hold |
+| **Guess** | Estimate the evaluation and how sharp the position is |
+| **Play Out** | Play any position to the end |
 
 ## Layout
 
 | Path | What |
 |------|------|
-| `server/` | Puzzles backend (API, db, grading, playout, maia, selection, stats, training modes) + app entrypoint |
-| `pipeline/` | Puzzle data pipeline (import, mine_quiet, seed_demo, download) |
-| `chess_vol/` | Volatility package (algorithm, engine wrapper, cli, server routes) |
-| `frontend/` | Merged single-page frontend (shell tab bar + both apps) |
-| `data/` | Runtime data: `trainer.db`, optional engine binaries, Maia weights |
-| `tests/puzzles/`, `tests/vol/` | Both test suites |
+| `server/` | Web app, database, training modes, reviews, Insights |
+| `core/` | Chess rules and maths shared by everything |
+| `chess_vol/` | Volatility: how much hangs on finding the right move |
+| `pipeline/` | Puzzle import and game download |
+| `scripts/` | Generators and repair tools |
+| `frontend/` | The website |
+| `tests/` | Python and browser tests |
+| `data/` | Your database, engines and weights (not in git) |
+
+Working on the code? Start with [`CLAUDE.md`](CLAUDE.md) and [`docs/guide/`](docs/guide/).
 
 ## Setup
 
 ```powershell
-pip install -r requirements.txt
-npm install          # chessground + chess.js for the trainer board
+pip install -r requirements.lock   # exact versions that were tested
+npm install                        # board and rules for the browser
 ```
 
 Stockfish is required for grading/analysis. Both backends resolve the binary
@@ -60,7 +66,7 @@ Start the app (from the repo root):
 uvicorn server.main:app --host 0.0.0.0 --port 8000
 ```
 
-Open http://localhost:8000 — you'll be asked to **sign in or create an account** (email + password). Each account keeps its own puzzle rating, attempt history/stats, mined "Your Mistakes" puzzles, saved analyzed games, and openings.
+Open http://localhost:8000 — the home page, example review and position editor work at once. **Create an account** (email + password) for the rest. Each account keeps its own puzzle rating, attempt history/stats, mined "Your Mistakes" puzzles, saved analyzed games, and openings.
 
 ## Accounts
 
@@ -74,17 +80,26 @@ Email + password, hashed with the standard library's `scrypt` (no extra dependen
 | `STOCKFISH_PATH` | auto-detect | Stockfish binary (trainer + vol analysis) |
 | `CHESS_TRAINER_LC0` | `lc0` (or `data/lc0.exe`) | lc0 binary for Maia playouts |
 | `CHESS_TRAINER_MAIA_WEIGHTS_DIR` | `data/maia_weights` | Maia weight files |
-| `CHESS_TRAINER_MAIA_NODES` | `800` | lc0 node budget (1900 bucket) |
+| `CHESS_TRAINER_MAIA_NODES` | `1` | Search nodes for Maia; it is meant to play at 1 |
+| `CHESS_TRAINER_ENGINES` | half the cores, at most 3 | Stockfish processes for training |
+| `CHESS_REVIEW_ENGINES` | half the cores, at most 6 | Stockfish processes for one review |
 
 ## Tests
 
 ```powershell
-pytest tests
+pytest                  # Python tests
+npm run test:browser    # the real pages, in Chromium
 ```
 
 Engine-dependent tests skip automatically when Stockfish is not installed.
 
-## Known gaps (inherited from source repos)
+Both run on GitHub for every push.
 
-- Sound files now ship in `frontend/sounds/` (Lichess standard `Move`/`Capture`/`GenericNotify` plus a synthesized `Check` cue, in `.mp3` and `.ogg`). Both the trainer and the vol tab load from `/static/sounds/`.
-- Stockfish / lc0 binaries and Maia weights are user-provided.
+## Not included
+
+- Stockfish, lc0 and the Maia weights: install them yourself. `/api/health` lists what is missing, and the site says so where it matters. Without Maia, a weakened Stockfish plays the opponents, and human-likeness scores stay empty.
+- Puzzles: `python -m pipeline.seed_demo` adds a few. For the full Lichess set see `pipeline/download_data.py` and `pipeline/import_puzzles.py`.
+
+## On a phone
+
+Open the site and choose "Add to Home Screen". This needs `https` or `localhost`.

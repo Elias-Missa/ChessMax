@@ -14,6 +14,7 @@ from server.insights_metrics import (
     persist_practice_flags,
 )
 from server.mistakes_run import _start_run
+from server.reviews import GRADING_VERSION
 from datetime import datetime, timezone
 
 
@@ -51,9 +52,9 @@ def _seed(
     )
     connection.execute(
         "INSERT INTO reviews (review_id, user_id, game_id, user_color, depth_tier, "
-        "status, progress, accuracy, total_loss, loss_type) "
-        "VALUES (?, ?, ?, 'white', 'shallow', 'complete', 1, ?, 30, 'cliff')",
-        (review_id, user_id, game_id, accuracy),
+        "status, progress, accuracy, total_loss, loss_type, grading_version) "
+        "VALUES (?, ?, ?, 'white', 'shallow', 'complete', 1, ?, 30, 'cliff', ?)",
+        (review_id, user_id, game_id, accuracy, GRADING_VERSION),
     )
     for m in moves:
         detail = {
@@ -73,11 +74,12 @@ def _seed(
             "INSERT INTO review_moves ("
             "review_id, ply, san, is_user_move, phase, is_book, win_prob, delta_w, "
             "volatility, findability, detail"
-            ") VALUES (?, ?, ?, 1, 'middlegame', 0, ?, ?, ?, ?, ?)",
+            ") VALUES (?, ?, ?, ?, 'middlegame', 0, ?, ?, ?, ?, ?)",
             (
                 review_id,
                 m["ply"],
                 m["san"],
+                int(m.get("is_user", True)),
                 m.get("wp", 0.5),
                 m.get("dw", 5),
                 m.get("vol", 40),
@@ -124,43 +126,22 @@ def test_tier3_tilt_and_after_loss(connection: sqlite3.Connection) -> None:
     assert len(t3["by_session_index"]) >= 2
 
 
-def test_volatility_steering(connection: sqlite3.Connection) -> None:
+def test_steering_is_the_change_a_move_makes(connection: sqlite3.Connection) -> None:
+    """The sharpness before a move is mostly the opponent's doing."""
+
     _seed(
-        connection,
-        game_id="gs",
-        review_id="rs",
-        result="1-0",
+        connection, game_id="gs", review_id="rs", result="1-0",
         played_at="2026-06-01T15:00:00",
         moves=[
-            {
-                "ply": 1,
-                "san": "e4",
-                "uci": "e2e4",
-                "vol": 20,
-                "lines": [
-                    {"uci": "e2e4", "san": "e4", "eval_cp": 40},
-                    {"uci": "d2d4", "san": "d4", "eval_cp": 35},
-                ],
-            },
-            {
-                "ply": 3,
-                "san": "d4",
-                "uci": "d2d4",
-                "vol": 70,
-                "lines": [
-                    {"uci": "e2e4", "san": "e4", "eval_cp": 40},
-                    {"uci": "d2d4", "san": "d4", "eval_cp": 35},
-                ],
-            },
+            {"ply": ply, "san": "e4", "uci": "e2e4", "is_user": ply % 2 == 1, "vol": vol}
+            for ply, vol in enumerate([20, 50, 40, 70], start=1)
         ],
     )
-    metrics = compute_tier1_metrics(connection, review_ids=["rs"])
-    steer = metrics["volatility_steering"]
-    assert steer["n_best"] == 1
-    assert steer["n_alt"] == 1
-    assert steer["mean_vol_played_best"] == 20
-    assert steer["mean_vol_played_alt"] == 70
-    assert steer["note"]
+    steer = compute_tier1_metrics(connection, review_ids=["rs"])["volatility_steering"]
+
+    assert steer["mean_change"] == pytest.approx(30.0)
+    assert steer["opponent_mean_change"] == pytest.approx(-10.0)
+    assert steer["n"] == 2
 
 
 def test_practice_flags_and_persist(connection: sqlite3.Connection) -> None:
@@ -230,67 +211,57 @@ def test_practice_flags_and_persist(connection: sqlite3.Connection) -> None:
     assert puzzle["best_move"] == "g1f3"
 
 
-def test_compute_run_trend_highlights_fixable_drop(connection: sqlite3.Connection) -> None:
-    user_id = int(connection.execute("SELECT id FROM users").fetchone()["id"])
-    prior_metrics = {
-        "total_loss": 400.0,
-        "fixable_loss": 120.0,
-        "tier2": {
-            "phase_attribution": [
-                {"phase": "endgame", "delta_w_per_move": 4.0, "moves": 10},
-            ]
-        },
+def _trend_game(i: int, loss: float) -> dict:
+    return {
+        "game_id": f"g{i}", "accuracy": 80.0 - loss / 10 + i % 3, "blunders": i % 2,
+        "total_delta_w": loss + i % 5, "points": float(i % 2), "expected_points": 0.5,
     }
-    connection.execute(
-        """
-        INSERT INTO insight_runs (
-            run_id, user_id, chesscom_handle, source, window_days, time_class,
-            status, games_analyzed, metrics, created_at
-        ) VALUES (
-            'old', ?, 'alice', 'chesscom', 30, 'blitz', 'complete', 40, ?,
-            '2026-05-01 00:00:00'
+
+
+def test_trend_compares_new_games_per_game(connection: sqlite3.Connection) -> None:
+    """Shared games are left out, and only a real change becomes a highlight."""
+
+    user_id = int(connection.execute("SELECT id FROM users").fetchone()["id"])
+    before = [_trend_game(i, 60.0) for i in range(20)]
+    for run_id, created, stored in (
+        ("old", "2026-05-01 00:00:00", {"game_explorer": before}),
+        ("new", "2026-06-01 00:00:00", None),
+        ("later", "2026-07-01 00:00:00", {"game_explorer": []}),
+    ):
+        connection.execute(
+            "INSERT INTO insight_runs (run_id, user_id, chesscom_handle, source, window_days, "
+            "time_class, status, games_analyzed, metrics, created_at) "
+            "VALUES (?, ?, 'alice', 'chesscom', 30, 'blitz', 'complete', 20, ?, ?)",
+            (run_id, user_id, json.dumps(stored) if stored else None, created),
         )
-        """,
-        (user_id, json.dumps(prior_metrics)),
-    )
-    connection.execute(
-        """
-        INSERT INTO insight_runs (
-            run_id, user_id, chesscom_handle, source, window_days, time_class,
-            status, games_analyzed, created_at
-        ) VALUES (
-            'new', ?, 'alice', 'chesscom', 30, 'blitz', 'running', 42,
-            '2026-06-01 00:00:00'
-        )
-        """,
-        (user_id,),
-    )
     connection.commit()
 
-    current = {
-        "total_loss": 350.0,
-        "fixable_loss": 90.0,
-        "tier2": {
-            "phase_attribution": [
-                {"phase": "endgame", "delta_w_per_move": 2.5, "moves": 12},
-            ]
-        },
-    }
-    trend = compute_run_trend(
-        connection,
-        user_id=user_id,
-        run_id="new",
-        handle="alice",
-        window_days=30,
-        time_class="blitz",
-        source="chesscom",
-        current_metrics=current,
-    )
-    assert trend is not None
-    assert trend["previous_run_id"] == "old"
-    assert trend["fixable_loss"]["delta"] == pytest.approx(-30.0)
-    assert any("Fixable loss dropped" in h for h in trend["highlights"])
-    assert "endgame" in trend["phase_delta_w_per_move"]
+    def trend(games: list[dict]) -> dict:
+        out = compute_run_trend(
+            connection, user_id=user_id, run_id="new", handle="alice", window_days=30,
+            time_class="blitz", current_metrics={"game_explorer": games},
+        )
+        assert out is not None and out["previous_run_id"] == "old"
+        return out
+
+    # Rated games alone are another question than all games.
+    assert compute_run_trend(
+        connection, user_id=user_id, run_id="new", handle="alice", window_days=30,
+        time_class="blitz", rated_only=True, current_metrics={"game_explorer": before},
+    ) is None
+
+    better = trend(before[10:] + [_trend_game(i, 30.0) for i in range(100, 115)])
+    assert (better["new_games"], better["compared_with"]) == (15, 10)
+    loss = next(r for r in better["rows"] if r["key"] == "loss")
+    assert loss["better"] and loss["level"] == "clear"
+    assert loss["delta"] == pytest.approx(-30.0, abs=1.0)
+    assert any("given away" in h and "improved" in h for h in better["highlights"])
+
+    same = trend([_trend_game(i, 60.0) for i in range(100, 120)])
+    assert same["highlights"] == ["Nothing changed by more than your games normally vary."]
+
+    few = trend(before + [_trend_game(i, 30.0) for i in range(100, 103)])
+    assert few["rows"] == [] and "too few" in few["highlights"][0]
 
 
 def test_compute_run_trend_none_without_prior(connection: sqlite3.Connection) -> None:

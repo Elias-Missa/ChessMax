@@ -8,7 +8,7 @@ dots it lights (:mod:`core.opening_signals`).
 The ranking follows the clone spec's §6.1 formula::
 
     rank_score = w_masters·popularity + w_peer·peer + w_engine·quality
-                 + w_recency·recency − obscure_penalty
+                 − obscure_penalty
 
 Three things about it are deliberate and easy to get wrong:
 
@@ -21,6 +21,9 @@ Three things about it are deliberate and easy to get wrong:
 * **Engine quality is centipawn *loss*, not evaluation.** Near the start every
   reasonable move evaluates within a few centipawns; ranking on raw eval ranks
   on search noise. Loss against the position's own best move is the signal.
+* **A move the engine did not list ranks as the worst one it did.** The lines
+  come sorted, so an unlisted move is no better than the last of them. Without
+  any engine lines every move gets the same neutral value.
 * **No legal move is ever suppressed.** The spec is explicit (§2.3, §10) that
   "Something else…" must work: ranking decides order and what is shown by
   default, never what is *allowed*. :func:`rank_candidates` will happily return
@@ -49,7 +52,6 @@ class OpeningBookConstants:
     w_masters: float = 0.45
     w_peer: float = 0.25
     w_engine: float = 0.20
-    w_recency: float = 0.10
     engine_loss_scale_cp: float = 60.0
     peer_prior_games: float = 12.0
     obscure_min_share: float = 0.02
@@ -59,6 +61,34 @@ class OpeningBookConstants:
     default_multipv: int = 6
     default_depth: int = 18
     maia_rating: int = 1900
+    goal_by_rating: tuple[Sequence[int], ...] = ((0, 25), (1200, 50), (1600, 100), (2000, 200))
+    own_games_min: int = 5
+    chesscom_to_lichess: tuple[Sequence[int], ...] = (
+        (400, 400), (1000, 300), (1500, 220), (2000, 120), (2500, 20),
+    )
+    session_moves: int = 20
+    session_new: int = 8
+
+    def goal_for(self, rating: int | None) -> int:
+        """The coverage goal to start with: once in this many games."""
+
+        goal = self.goal_by_rating[0][1]
+        for start, value in self.goal_by_rating:
+            if (rating or 1500) >= start:
+                goal = value
+        return int(goal)
+
+    def lichess_rating(self, chesscom: int) -> int:
+        """Where a Chess.com player of this rating is found on Lichess."""
+
+        points = self.chesscom_to_lichess
+        if chesscom <= points[0][0]:
+            return chesscom + points[0][1]
+        for (low, more), (high, less) in zip(points, points[1:]):
+            if chesscom <= high:
+                part = (chesscom - low) / (high - low)
+                return round(chesscom + more + (less - more) * part)
+        return chesscom + points[-1][1]
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "OpeningBookConstants":
@@ -90,6 +120,7 @@ class Candidate:
     # Masters corpus
     master_games: int = 0
     master_share: float = 0.0
+    master_score: float | None = None
 
     # Peer corpus (the user's own rating band)
     peer_games: int = 0
@@ -119,6 +150,7 @@ class Candidate:
             "san": self.san,
             "master_games": self.master_games,
             "master_share": round(self.master_share, 4),
+            "master_score": None if self.master_score is None else round(self.master_score, 4),
             "peer_games": self.peer_games,
             "peer_score": None if self.peer_score is None else round(self.peer_score, 4),
             "peer_wins": self.peer_wins,
@@ -246,6 +278,7 @@ def build_candidates(
                 san=board.san(move),
                 master_games=m_games,
                 master_share=(m_games / master_total) if master_total else 0.0,
+                master_score=row_score(m_row, for_white=for_white),
                 peer_games=p_games,
                 peer_score=shrunk_score(
                     p_wins, p_draws, p_losses, prior_games=constants.peer_prior_games
@@ -258,7 +291,8 @@ def build_candidates(
                 eval_cp=eval_cp,
                 loss_cp=loss_cp,
                 signals=(signals or {}).get(uci, MoveSignals()),
-                low_sample=max(m_games, p_games) < constants.min_candidate_games,
+                low_sample=bool(master_total or peer_total)
+                and max(m_games, p_games) < constants.min_candidate_games,
                 in_repertoire=uci in set(repertoire_ucis),
             )
         )
@@ -283,29 +317,28 @@ def rank_candidates(
     popularity = _normalized(
         {c.uci: math.log1p(c.master_games) for c in candidates}
     )
-    # Recency stands in as "who plays this" — see the constants file's note.
-    recency = _normalized(
-        {c.uci: float(c.average_rating or 0) for c in candidates}
-    )
+    losses = [c.loss_cp for c in candidates if c.loss_cp is not None]
+    best_loss = min(losses, default=None)
+    unlisted = engine_quality(max(losses, default=None), scale_cp=constants.engine_loss_scale_cp)
 
-    best_loss = min(
-        (c.loss_cp for c in candidates if c.loss_cp is not None), default=None
-    )
-
+    counted = any(c.master_games or c.peer_games for c in candidates)
     for c in candidates:
         quality = engine_quality(c.loss_cp, scale_cp=constants.engine_loss_scale_cp)
         score = (
             constants.w_masters * popularity.get(c.uci, 0.0)
             + constants.w_peer * (c.peer_score if c.peer_score is not None else 0.5)
-            + constants.w_engine * (quality if quality is not None else 0.5)
-            + constants.w_recency * recency.get(c.uci, 0.0)
+            + constants.w_engine * next(
+                (q for q in (quality, unlisted) if q is not None), 0.5
+            )
         )
         # The obscure penalty, and its escape hatch: a rare move that IS the
         # engine's best is a find, not an obscurity. `best_loss == 0` identifies
         # the engine's own top line among the candidates we scored.
         share = max(c.master_share, c.peer_share)
+        # Without opening statistics nothing is known to be rare.
         c.obscure = bool(
-            share < constants.obscure_min_share
+            counted
+            and share < constants.obscure_min_share
             and not c.in_repertoire
             and not (
                 c.loss_cp is not None
