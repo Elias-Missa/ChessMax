@@ -104,6 +104,16 @@ e4 e5 Nf3 Nc6 Bb5 Nf6 O-O Nxe4 d4 Nd6 Bxc6 dxc6 dxe5 Nf5
 e4 e6 d4 d5 Nc3 dxe4 Nxe4 Be7
 e4 c5 Nf3 e6 c3 d5 e5
 e4 c5 c3 Nf6 e5 Nd5 d4 cxd4 Nf3
+d4 d5 Bf4 Nf6 e3 e6 Nf3 Bd6 Bg3
+d4 d5 Bf4 c5 e3 Nc6 c3 Nf6 Nd2 e6 Ngf3 Bd6 Bg3
+d4 d5 Bf4 Nf6 e3 c5 c3 Nc6 Nd2 Qb6 Qb3
+d4 d5 Nf3 Nf6 Bf4 e6 e3 c5 c3 Nc6 Nbd2 Bd6 Bg3 O-O Bd3
+d4 d5 Nf3 Nf6 e3 e6 Bd3 c5 b3
+d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Bc4 c5 Ne2
+d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Nf3 c5 Rb1
+d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Nf3 c5 Be3
+d4 d5 c4 e6 Nc3 Nf6 Nf3 Be7 Bf4 O-O e3
+d4 d5 c4 c6 Nf3 Nf6 Nc3 e6 e3 Nbd7 Qc2 Bd6
 """.strip().splitlines()
 
 #: Decisions asked in one game, and games kept for each side of a structure.
