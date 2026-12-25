@@ -168,7 +168,8 @@ async function apply(route, query) {
   highlight(route);
   const app = APPS[route.app];
   const locked = !signedIn && !app.open;
-  window.ChessMax.setSignInShown(locked);
+  // The first page leaves the form alone: it may have been opened while this loaded.
+  if (locked || turn > 1) window.ChessMax.setSignInShown(locked);
   if (locked) return;
 
   const slow = setTimeout(() => loading.classList.remove("hidden"), 150);

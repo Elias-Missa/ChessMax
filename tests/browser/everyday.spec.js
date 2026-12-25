@@ -81,3 +81,21 @@ test("the installed app opens without a connection and says so", async ({ page, 
   await expect(page.locator("#bootError")).toContainText("cannot be reached");
   await context.setOffline(false);
 });
+
+for (const late of ["**/api/auth/status", "**/static/shell.js*"]) {
+  test(`the sign-in form stays open when ${late} comes late`, async ({ browser }) => {
+    const page = await (await browser.newContext()).newPage();
+    await page.route(late, async (route) => {
+      await new Promise((resolve) => { setTimeout(resolve, 1500); });
+      await route.continue();
+    });
+    await page.goto("/", { waitUntil: "commit" });
+    await page.locator("#login-btn").click();
+    await expect(page.locator("#auth-overlay")).toBeVisible();
+    await expect(page.locator("#home-root")).toBeVisible(); // the page is ready
+    await expect(page.locator("#auth-overlay")).toBeVisible();
+    // Going somewhere closes it.
+    await page.locator("#shell-tabs a[href='/game-review']").click();
+    await expect(page.locator("#auth-overlay")).toBeHidden();
+  });
+}

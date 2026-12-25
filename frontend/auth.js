@@ -81,7 +81,6 @@
     }
     el("shell-user").classList.toggle("hidden", !user);
     el("logout-btn").classList.toggle("hidden", !user);
-    el("login-btn").classList.toggle("hidden", Boolean(user));
     if (user) {
       window.ChessMax.user = user;
       el("shell-user").title = user.email || "";
@@ -89,6 +88,7 @@
       // The very first visitor has no account to log in to.
       const status = await api("/api/auth/status").catch(() => ({ has_accounts: true }));
       setMode(!status.has_accounts);
+      el("login-btn").classList.remove("hidden");
     }
     return user;
   }
