@@ -17,6 +17,8 @@ certifi==2026.11.20
     # via
     #   httpcore
     #   httpx
+cffi==2.1.1 ; platform_python_implementation != 'PyPy'
+    # via cryptography
 chess==1.11.2
     # via python-chess
 click==8.5.1
@@ -25,12 +27,18 @@ colorama==0.4.6 ; sys_platform == 'win32'
     # via
     #   pytest
     #   typer
+cryptography==51.0.1
+    # via
+    #   -r requirements.txt
+    #   http-ece
 fastapi==0.168.4
     # via -r requirements.txt
 h11==0.16.0
     # via
     #   httpcore
     #   uvicorn
+http-ece==1.2.3
+    # via -r requirements.txt
 httpcore==1.0.9
     # via httpx
 httptools==0.9.0
@@ -57,6 +65,8 @@ packaging==26.4
     # via pytest
 pluggy==1.7.0
     # via pytest
+pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+    # via cffi
 pydantic==2.14.4
     # via
     #   fastapi

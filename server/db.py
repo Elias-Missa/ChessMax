@@ -716,6 +716,55 @@ CREATE TABLE IF NOT EXISTS debrief_moments (
     UNIQUE (user_id, game_id, ply)
 );
 
+-- The pawn structure of a game (``core/structures.py``); NULL when it has none.
+CREATE TABLE IF NOT EXISTS game_structures (
+    game_id   TEXT PRIMARY KEY,
+    structure TEXT,
+    owner     TEXT,
+    ply       INTEGER,
+    version   INTEGER NOT NULL
+);
+-- Guesses in the master games of Middlegame plans.
+CREATE TABLE IF NOT EXISTS plan_answers (
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    game_id     TEXT NOT NULL,
+    number      INTEGER NOT NULL,
+    move        TEXT NOT NULL,
+    loss        INTEGER,
+    good        INTEGER NOT NULL,
+    answered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_plan_answers ON plan_answers(user_id, game_id, number);
+
+-- Reminders on a phone or computer (``server/push.py``, ``server/reminders.py``).
+CREATE TABLE IF NOT EXISTS site_keys (
+    name  TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS push_devices (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    endpoint   TEXT NOT NULL UNIQUE,
+    p256dh     TEXT NOT NULL,
+    auth       TEXT NOT NULL,
+    origin     TEXT NOT NULL,
+    label      TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS reminder_settings (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id),
+    daily_at   TEXT,
+    after_game INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS reminders_sent (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    kind    TEXT NOT NULL,
+    ref     TEXT NOT NULL,
+    sent_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (user_id, kind, ref)
+);
+
 CREATE TABLE IF NOT EXISTS daily_phase_runs (
     id             INTEGER PRIMARY KEY,
     session_id     INTEGER NOT NULL,

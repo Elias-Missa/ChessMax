@@ -27,7 +27,7 @@ from fastapi.routing import APIRoute  # noqa: E402
 
 from core import openings  # noqa: E402
 from pipeline.seed_demo import DEMO_POSITIONS, DemoPosition, seed_demo_positions  # noqa: E402
-from server import db, opening_cache  # noqa: E402
+from server import db, opening_cache, safe_moves  # noqa: E402
 from server.reviews import GRADING_VERSION  # noqa: E402
 from server.deps import current_user, get_connection  # noqa: E402
 from server.main import create_app  # noqa: E402
@@ -185,6 +185,8 @@ def main() -> None:
         app.router.routes.insert(0, APIRoute("/test/game", add_game, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/test/safe", add_safe_moves, methods=["POST"]))
         opening_cache.FETCH_JSON = explorer
+        # Only the two moves above, or an engine would sometimes add its own.
+        safe_moves.from_bank = lambda *_args, **_kwargs: None
         app.state.fetch_json = chesscom
         app.state.fetch_text = lambda *_args, **_kwargs: ""  # a Lichess account without games
         uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

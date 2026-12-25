@@ -37,7 +37,17 @@
 
   el("auth-toggle-btn").addEventListener("click", () => setMode(!registering));
   el("login-btn").addEventListener("click", () => window.ChessMax.setSignInShown(true));
+  /** Reminders name opponents, so they stop on a browser that signs out. */
+  async function forgetDevice() {
+    const worker = await navigator.serviceWorker?.getRegistration();
+    const device = await worker?.pushManager?.getSubscription();
+    if (!device) return;
+    await api("/api/reminders/devices/forget", { method: "POST", body: { endpoint: device.endpoint } });
+    await device.unsubscribe();
+  }
+
   el("logout-btn").addEventListener("click", async () => {
+    await forgetDevice().catch(() => {});
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});
     window.location.assign("/");
   });

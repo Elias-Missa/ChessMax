@@ -17,3 +17,7 @@ rich>=13
 
 # Time zones for "hour of day" (Windows ships no zone data)
 tzdata
+
+# Reminders on a phone (Web Push: encryption and signing)
+http-ece
+cryptography

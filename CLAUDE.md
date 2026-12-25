@@ -7,8 +7,8 @@ needs. **Before changing an area, read its guide:**
 |------|-------|
 | Game Review, stored reviews, sharing, Human Eval | [`docs/guide/review.md`](docs/guide/review.md) |
 | Insights, findings, study plan, the film | [`docs/guide/insights.md`](docs/guide/insights.md) |
-| Puzzles, training modes, practice queue, Endgame Arena, duels | [`docs/guide/training.md`](docs/guide/training.md) |
-| Daily check-in, mined repertoire | [`docs/guide/daily.md`](docs/guide/daily.md) |
+| Puzzles, training modes, practice queue, debrief, middlegame plans, Endgame Arena, duels | [`docs/guide/training.md`](docs/guide/training.md) |
+| Daily check-in, reminders, mined repertoire | [`docs/guide/daily.md`](docs/guide/daily.md) |
 | Openings: repertoire, practice, import, opponent prep | [`docs/guide/openings.md`](docs/guide/openings.md) |
 | Findability, volatility, piece values, Dev tab: what was measured | [`docs/guide/measurement.md`](docs/guide/measurement.md) |
 | Home page | [`docs/guide/home.md`](docs/guide/home.md) |
@@ -48,7 +48,7 @@ ruff check --select F .                   # what CI checks
 - **Never compare centipawns.** Reason in winning chances (`win_prob_cp`). Losses are in points, 0-100, and the cut-offs live in `core/grading.py` alone.
 - **Missing is `null`, never `0`.** No engine, no Maia, no data: say so, do not show a number.
 - **A constant nobody measured is a PLACEHOLDER** and says so in the `_comment` beside it in `core/constants/*.json`. A measured one records the number that justifies it.
-- **Generated data is regenerated, not edited**: `opera.js`, `sample.json`, `famous.json`, `eval_positions.json`.
+- **Generated data is regenerated, not edited**: `opera.js`, `sample.json`, `famous.json`, `eval_positions.json`, `structure_games.json`.
 - `core/` has no FastAPI and no route imports. `core/volatility.py` is the implementation; `chess_vol/volatility.py` only re-exports it.
 - **Whatever the page says about the player comes from `pro.findings`**, with its level of certainty.
 - Broad `except` blocks must log. A swallowed error once made the arena play the first legal move every time.
@@ -79,7 +79,8 @@ Plain JavaScript, no build step.
 - `shell.js` holds the addresses (`ROUTES`) and what each section loads on first visit (`APPS`). **A new address must also be in `server/main.py:spa_routes`**, or a reload gives 404.
 - `shared/core.js` publishes `window.ChessMax`: `api`, `escapeHtml`, promotion, typed moves (`moveBox`), notation, preferences, `openReview`, `reviewPgn`. Use it before writing a helper.
 - Every page must work at 390 px without sideways scrolling, and every board by keyboard. `tests/browser/everyday.spec.js` checks the width.
-- `app/sw.js` makes the app installable. It asks the network first and keeps a copy for when there is none; answers from `/api` are never kept.
+- **Every page must work on a phone, upright and on its side**: fields with letters of at least 16 px (Safari zooms in otherwise), nothing to tap under 32 px, a board that fits the screen. `shared/touch.css` does this for all sections, and `tests/browser/phone.spec.js` checks every page; add a new page to its list.
+- `app/sw.js` makes the app installable. It asks the network first and keeps a copy for when there is none; answers from `/api` are never kept. It also shows the reminders.
 
 Styling traps, each paid for once:
 

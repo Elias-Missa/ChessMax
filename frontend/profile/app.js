@@ -27,9 +27,22 @@ root.innerHTML = `
       <label class="td-check"><input type="checkbox" name="dev_tools" /> Show developer tools</label>
       <p class="td-note" id="pfPrefsStatus" role="status"></p>
     </form>
+    <form class="td-card" id="pfPush">
+      <h2>Reminders</h2>
+      <p id="pfPushAbout">A short message on this phone or computer, even when ChessMax is closed.</p>
+      <button class="td-button" type="button" id="pfPushOn" hidden>Turn on for this device</button>
+      <div id="pfPushSet" hidden>
+        <label class="td-check"><input type="checkbox" name="after_game" /> After a game, when a move is worth looking back on</label>
+        <label class="td-check"><input type="checkbox" name="daily" /> Every day, if I have not done my check-in</label>
+        <label class="td-field"><span>Time</span><input name="time" type="time" value="19:00" required /></label>
+        <ul class="td-devices" id="pfDevices"></ul>
+        <button class="td-link" type="button" id="pfPushTest">Send a test</button>
+      </div>
+      <p class="td-note" id="pfPushStatus" role="status"></p>
+    </form>
     <form class="td-card" id="pfReminder">
-      <h2>Daily reminder</h2>
-      <p>Adds a repeating entry to the calendar on your phone or computer. Delete it there to stop.</p>
+      <h2>Calendar entry</h2>
+      <p>Another way to be reminded, which works without a connection. It adds a repeating entry to the calendar on your phone or computer. Delete it there to stop.</p>
       <label class="td-field"><span>Time</span><input name="time" type="time" value="19:00" required /></label>
       <button class="td-button" type="submit">Get the calendar file</button>
     </form>
@@ -88,6 +101,96 @@ prefs.addEventListener("change", reporting("pfPrefsStatus", async (event) => {
   el("pfPrefsStatus").textContent = "Saved.";
 }));
 
+// ── Reminders ────────────────────────────────────────────────────────────
+
+const pushForm = el("pfPush");
+const pushSay = (text) => { el("pfPushStatus").textContent = text; };
+const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+
+/** Why this device cannot show reminders, or "" when it can. */
+function pushTrouble() {
+  if (!window.isSecureContext) return "Reminders need a secure address, one that starts with https. This page was opened without it.";
+  if (iOS && !installed) return "On an iPhone or iPad, add ChessMax to your Home Screen first: tap Share, then Add to Home Screen. Open it from there and turn reminders on.";
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return "This browser cannot show reminders.";
+  if (Notification.permission === "denied") return "Notifications from ChessMax are blocked. Allow them in your browser’s settings for this site, then come back.";
+  return "";
+}
+
+async function thisDevice() {
+  const worker = await navigator.serviceWorker?.getRegistration();
+  return worker?.pushManager ? worker.pushManager.getSubscription() : null;
+}
+
+async function paintPush(state) {
+  const trouble = pushTrouble();
+  const device = trouble ? null : await thisDevice().catch(() => null);
+  const here = device && state.devices.some((d) => d.endpoint === device.endpoint);
+  el("pfPushOn").hidden = Boolean(trouble || here);
+  el("pfPushSet").hidden = !state.devices.length;
+  if (trouble) pushSay(trouble);
+  const { after_game: after, daily, time } = pushForm.elements;
+  after.checked = state.settings.after_game;
+  daily.checked = Boolean(state.settings.daily_at);
+  if (state.settings.daily_at) time.value = state.settings.daily_at;
+  time.disabled = !daily.checked;
+  el("pfDevices").innerHTML = state.devices.map((d) => `<li><span>${escapeHtml(d.label)}${
+    device && d.endpoint === device.endpoint ? " (this one)" : ""}</span>
+    <button class="td-link" type="button" data-remove="${d.id}">Remove</button></li>`).join("");
+}
+
+function deviceName() {
+  const agent = navigator.userAgent;
+  const kind = [[/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android/, "Android"], [/Windows/, "Windows"], [/Mac/, iOS ? "iPad" : "Mac"], [/Linux/, "Linux"]]
+    .find(([test]) => test.test(agent));
+  const browser = [[/Edg/, "Edge"], [/Firefox/, "Firefox"], [/Chrome/, "Chrome"], [/Safari/, "Safari"]].find(([test]) => test.test(agent));
+  return [browser?.[1], kind?.[1]].filter(Boolean).join(" on ") || "This device";
+}
+
+const keyBytes = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+
+el("pfPushOn").addEventListener("click", reporting("pfPushStatus", async () => {
+  // First, while the tap still counts as one: browsers only ask right after it.
+  if (await Notification.requestPermission() !== "granted") {
+    pushSay(pushTrouble() || "Reminders stay off until you allow notifications.");
+    return;
+  }
+  pushSay("Turning on…");
+  const state = await api("/api/reminders");
+  const worker = await navigator.serviceWorker.ready;
+  const options = { userVisibleOnly: true, applicationServerKey: keyBytes(state.public_key) };
+  const device = await worker.pushManager.subscribe(options).catch(async () => {
+    // An older subscription made with another key stands in the way.
+    await (await worker.pushManager.getSubscription())?.unsubscribe();
+    return worker.pushManager.subscribe(options);
+  });
+  const { endpoint, keys } = device.toJSON();
+  let next = await api("/api/reminders/devices", { method: "POST", body: { endpoint, ...keys, label: deviceName() } });
+  if (!next.settings.after_game && !next.settings.daily_at) {
+    next = await api("/api/reminders", { method: "PUT", body: { after_game: true, daily_at: null } });
+  }
+  await paintPush(next);
+  pushSay("On. You can send a test to see one.");
+}));
+pushForm.addEventListener("change", reporting("pfPushStatus", async () => {
+  const { after_game: after, daily, time } = pushForm.elements;
+  await paintPush(await api("/api/reminders", {
+    method: "PUT", body: { after_game: after.checked, daily_at: daily.checked ? time.value || "19:00" : null },
+  }));
+  pushSay("Saved.");
+}));
+pushForm.addEventListener("submit", (event) => event.preventDefault());
+el("pfDevices").addEventListener("click", reporting("pfPushStatus", async (event) => {
+  const { remove } = event.target.dataset;
+  if (!remove) return;
+  await paintPush(await api(`/api/reminders/devices/${remove}`, { method: "DELETE" }));
+  pushSay("Removed.");
+}));
+el("pfPushTest").addEventListener("click", reporting("pfPushStatus", async () => {
+  const { sent } = await api("/api/reminders/test", { method: "POST" });
+  pushSay(sent ? "Sent. It should arrive in a few seconds." : "It could not be delivered. Turn reminders off and on again on that device.");
+}));
+
 /** A calendar entry at that time every day, in whatever time zone the device is in. */
 el("pfReminder").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -111,6 +214,8 @@ el("pfReminder").addEventListener("submit", (event) => {
 window.__profileShow = async () => {
   el("pfEmail").textContent = `Signed in as ${window.ChessMax.user.email || window.ChessMax.user.username}`;
   el("pfPrefsStatus").textContent = "";
+  pushSay("");
+  api("/api/reminders").then(paintPush).catch((error) => pushSay(error.message));
   try {
     const [profile, sync] = await Promise.all([api("/api/profile"), api("/api/sync")]);
     accounts.elements.chesscom.value = profile.chesscom_username || "";

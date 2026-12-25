@@ -54,4 +54,7 @@
 }
 .td-check { align-items: center; display: flex; gap: 0.5rem; margin: 0.4rem 0; }
 .td-check input { accent-color: #44d62c; }
+#profile-root [hidden] { display: none; }
+.td-devices { list-style: none; margin: 0 0 0.75rem; padding: 0; }
+.td-devices li { align-items: center; border-top: 1px solid var(--line); display: flex; justify-content: space-between; padding: 0.4rem 0; }
 @media (max-width: 480px) { .td-field { grid-template-columns: 1fr; } }

@@ -35,6 +35,7 @@ def build_sync_router(app: FastAPI) -> APIRouter:
     router = APIRouter(prefix="/api")
     running: set[int] = set()
     lock = threading.Lock()
+    tried: dict[int, datetime] = {}
 
     def _payload(connection: sqlite3.Connection, user: sqlite3.Row) -> dict[str, Any]:
         return {
@@ -85,16 +86,26 @@ def build_sync_router(app: FastAPI) -> APIRouter:
                 status_code=400, detail="Link a Chess.com or Lichess account first."
             )
         if body.auto:
-            cutoff = datetime.now(timezone.utc) - AUTO_EVERY
-            for one in game_sync.state(connection, user):
-                last = one["last_synced_at"]
-                if last and datetime.fromisoformat(last) > cutoff:
-                    accounts.pop(one["source"], None)
-            if not accounts:
-                return {**_payload(connection, user), "started": False}
+            accounts = _stale(connection, user, AUTO_EVERY)
+        return {**_payload(connection, user), "started": bool(accounts) and _start(user_id, accounts)}
+
+    def _stale(
+        connection: sqlite3.Connection, user: sqlite3.Row, every: timedelta
+    ) -> dict[str, str]:
+        """The linked accounts not looked at for ``every``."""
+
+        accounts = game_sync.linked(user)
+        cutoff = datetime.now(timezone.utc) - every
+        for one in game_sync.state(connection, user):
+            last = one["last_synced_at"]
+            if last and datetime.fromisoformat(last) > cutoff:
+                accounts.pop(one["source"], None)
+        return accounts
+
+    def _start(user_id: int, accounts: dict[str, str]) -> bool:
         with lock:
             if user_id in running:
-                return {**_payload(connection, user), "started": False}
+                return False
             running.add(user_id)
         try:
             threading.Thread(target=_work, args=(user_id, accounts), daemon=True).start()
@@ -102,7 +113,27 @@ def build_sync_router(app: FastAPI) -> APIRouter:
             with lock:
                 running.discard(user_id)
             raise
-        return {**_payload(connection, user), "started": True}
+        return True
+
+    def sync_user(user_id: int, every: timedelta) -> bool:
+        """For the reminders: look for new games while nobody has the page open.
+
+        Asked every minute, so a site that is down must not be tried every minute.
+        """
+
+        now = datetime.now(timezone.utc)
+        if user_id in tried and now - tried[user_id] < every:
+            return False
+        tried[user_id] = now
+        connection = db.connect(app.state.db_path)
+        try:
+            user = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            accounts = {} if user is None else _stale(connection, user, every)
+        finally:
+            connection.close()
+        return bool(accounts) and _start(user_id, accounts)
+
+    app.state.sync_user = sync_user
 
     def _work(user_id: int, accounts: dict[str, str]) -> None:
         connection = None

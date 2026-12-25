@@ -8,6 +8,7 @@ import "./forced.js";
 import "./guess.js";
 import "./practice.js";
 import "./safe.js";
+import "./plans.js";
 import "./debrief.js";
 import "./arena.js";
 import "./stats.js";

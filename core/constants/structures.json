@@ -1,0 +1,247 @@
+{
+  "_comment": "Pawn structures and what to do in them. Written for the side that owns the structure playing White; every square in the texts is in braces and is flipped when Black owns it. A structure matches when all pawns in own/their stand there and no pawn stands on the files in no_own/no_their; `own_any` and `their_any` need one of their squares. The first match counts, so the order is from special to general. `moves` are what a plan looks like on the board: a pawn's target square, or a piece letter and its target. The plans are general teaching, not measured.",
+  "structures": [
+    {
+      "id": "hedgehog", "name": "Hedgehog", "own": ["c4", "e4"], "no_own": ["d"], "their": ["b6", "d6", "e6"], "no_their": ["c"],
+      "with": {"label": "the side with more space", "plans": [
+        {"text": "Keep the space. Watch {b5} and {d5}, the two breaks that free the other side, before starting anything.", "moves": ["a4", "Rd1", "Rc1", "Re1", "f3"]},
+        {"text": "Push on the kingside with {f4} and then {e5} or {f5}, once {d5} is under control.", "moves": ["f4", "f5", "e5", "g4", "g5"]},
+        {"text": "Look for a knight jump to {d5}. The pawn that takes it opens lines at the king.", "moves": ["Nd5"]}]},
+      "against": {"label": "the side behind the hedgehog", "plans": [
+        {"text": "Wait behind the pawns and prepare {d5}. If it works, every piece wakes up at once.", "moves": ["d5"]},
+        {"text": "The other break is {b5}. A rook on the c-file and pressure on {c4} make it stronger.", "moves": ["b5", "Rc8", "Qc7", "Qb8", "Ne5"]},
+        {"text": "Tie the other side to {e4} with a bishop on {b7} and a rook on the e-file.", "moves": ["Bb7", "Re8", "Qa8", "Nc5"]}]}
+    },
+    {
+      "id": "maroczy", "name": "Maróczy bind", "own": ["c4", "e4"], "no_own": ["d"], "their": [], "their_any": ["d6", "d7"], "no_their": ["c"],
+      "with": {"label": "the side with the bind", "plans": [
+        {"text": "Put a knight on {d5}. When it is taken, take back with a pawn and squeeze along the open file.", "moves": ["Nd5", "exd5", "cxd5"]},
+        {"text": "You have more space, so avoid trades and gain more with {b4} or {f4}.", "moves": ["b4", "b3", "a3", "f4", "Rb1"]},
+        {"text": "Put the rooks behind the {c4} and {e4} pawns and stop {b5}.", "moves": ["Rc1", "Rd1", "Re1", "a4", "f3"]}]},
+      "against": {"label": "the side under the bind", "plans": [
+        {"text": "Trade a pair or two of light pieces. With less space, fewer pieces are easier to place.", "moves": ["Nxd4", "Nxe3", "Bxd4", "Bxf3", "Bxd5", "Nxd5"]},
+        {"text": "Take the dark squares: a knight on {c5}, held there by a pawn on {a5}.", "moves": ["Nc5", "Nd7", "a5", "Qa5", "Qb6"]},
+        {"text": "Break the bind with {b5} or {f5} once the pieces are ready.", "moves": ["b5", "a6", "f5", "Rb8", "Rc8"]}]}
+    },
+    {
+      "id": "dragon", "name": "Dragon", "own": ["e4"], "no_own": ["d"], "their": ["d6", "g6", "e7"], "no_their": ["c"],
+      "with": {"label": "the side against the Dragon", "plans": [
+        {"text": "Go for the king: {h4} and {h5}, and trade the dark-squared bishop with a bishop on {h6}.", "moves": ["h4", "h5", "Bh6", "g4", "hxg6", "Bxg7"]},
+        {"text": "Put a knight on {d5}. It hits {e7} and removes the knight that guards the king.", "moves": ["Nd5", "Nxf6"]},
+        {"text": "Hold {e4} with {f3}, and only then start.", "moves": ["f3", "Be3", "Qd2", "Kb1", "Bb3"]}]},
+      "against": {"label": "the Dragon side", "plans": [
+        {"text": "Use the open c-file: a rook on {c8} and a knight on {c4}. Giving a rook for the knight on {c3} is often worth it.", "moves": ["Rc8", "Rc4", "Rxc3", "Nc4", "Ne5", "Qa5"]},
+        {"text": "Run the queenside pawns with {b5} and {b4} to push the knight away.", "moves": ["b5", "b4", "a6", "a5", "a4"]},
+        {"text": "If {d5} works, play it. The long-range bishop gets the whole board.", "moves": ["d5", "e6"]}]}
+    },
+    {
+      "id": "najdorf_e5", "name": "Sicilian with a pawn on e5", "own": ["e4"], "no_own": ["d"], "their": ["d6", "e5"], "no_their": ["c"],
+      "with": {"label": "the side playing for the {d5} square", "plans": [
+        {"text": "{d5} can never be guarded by a pawn again. Trade the pieces that watch it and settle a knight there.", "moves": ["Nd5", "Bg5", "Bxf6", "Bd5", "Bb3", "Nb4"]},
+        {"text": "Gain space on the kingside with {f3}, {g4} and {g5}, which also chases the knight from {f6}.", "moves": ["f3", "g4", "g5", "h4", "h5"]},
+        {"text": "Slow the queenside with {a4}, or open the f-file with {f4}.", "moves": ["a4", "f4", "fxe5", "f5"]}]},
+      "against": {"label": "the side with the pawn on {e5}", "plans": [
+        {"text": "Aim for {d5}. If it can be played safely, the weak pawn is gone and the pieces are free.", "moves": ["d5"]},
+        {"text": "Play on the queenside with {b5} and {b4}, and a rook on the c-file.", "moves": ["b5", "b4", "Rc8", "a5", "a4", "Qc7"]},
+        {"text": "Bring a knight to {b6} or {c5}, where it eyes {c4} and {e4}.", "moves": ["Nb6", "Nc4", "Nc5", "Nbd7", "Be6"]}]}
+    },
+    {
+      "id": "scheveningen", "name": "Sicilian with pawns on d6 and e6", "own": ["e4"], "no_own": ["d"], "their": ["d6", "e6"], "no_their": ["c"],
+      "with": {"label": "the attacking side", "plans": [
+        {"text": "Push the g-pawn to {g5}. It drives away the knight that guards the king.", "moves": ["g4", "g5", "h4", "h5", "Rg1", "g6"]},
+        {"text": "Use the f-pawn: {f4} and then {f5} hits {e6}, or {e5} opens the centre.", "moves": ["f4", "f5", "e5", "fxe6", "f3"]},
+        {"text": "Keep an eye on sacrifices at {d5}, {e6} and {b5}. They work when the king is still in the centre.", "moves": ["Nd5", "Bxe6", "Nxe6", "Bxb5", "Ndxb5"]}]},
+      "against": {"label": "the side with the small centre", "plans": [
+        {"text": "Take the c-file: a rook on {c8} and a knight heading for {c4}.", "moves": ["Rc8", "Nc4", "Ne5", "Na5", "Qc7", "Nb6", "Nc5", "Rxc3"]},
+        {"text": "Push {b5} and {b4} to chase the knight that guards {e4}.", "moves": ["b5", "b4", "a6", "Bb7"]},
+        {"text": "Answer an attack on the wing with a break in the centre: {d5} or {e5}.", "moves": ["d5", "e5"]}]}
+    },
+    {
+      "id": "benoni", "name": "Benoni", "own": ["d5"], "no_own": ["c"], "their": ["c5", "d6"], "no_their": ["e"],
+      "with": {"label": "the side with the pawn on {d5}", "plans": [
+        {"text": "Prepare {e5}. It opens the centre while the other side is cramped.", "moves": ["e5", "e4", "f4", "Re1"]},
+        {"text": "Send a knight by {d2} to {c4}, where it hits the weak pawn on {d6}.", "moves": ["Nd2", "Nc4", "Bf4", "Nb5"]},
+        {"text": "Hold back {b5} with {a4}.", "moves": ["a4", "a5", "Rb1"]}]},
+      "against": {"label": "the Benoni side", "plans": [
+        {"text": "Push {b5} with help from {a6} and a rook on {b8}. The extra queenside pawn is your trump.", "moves": ["b5", "a6", "Rb8", "b4", "c4"]},
+        {"text": "Use the open e-file, and put a knight on {e5}.", "moves": ["Re8", "Ne5", "Nd7", "Nf6"]},
+        {"text": "Hit the centre with {f5} when {e4} can be shaken.", "moves": ["f5", "g5", "Nh5"]}]}
+    },
+    {
+      "id": "kings_indian", "name": "Locked centre (King’s Indian)", "own": ["d5", "e4"], "no_own": [], "their": ["d6", "e5"], "no_their": [],
+      "with": {"label": "the side with the pawn on {d5}", "plans": [
+        {"text": "Your chain points to the queenside, so play there: {b4} and {c5} to open the c-file.", "moves": ["b4", "c5", "c4", "cxd6", "a4", "a5", "Rc1", "Rb1", "b5"]},
+        {"text": "Move a knight to {d3} or {c4}, where it helps {c5} and hits {d6}.", "moves": ["Nd3", "Nc4", "Ne1", "Nd2", "Nb5"]},
+        {"text": "Know when to hold on the kingside: {f3} keeps the centre, {f4} opens it.", "moves": ["f3", "f4", "h3", "g3", "g4"]}]},
+      "against": {"label": "the side with the pawn on {e5}", "plans": [
+        {"text": "Your chain points to the kingside. Move the knight from {f6} and break with {f5}.", "moves": ["f5", "Nh5", "Ne8", "Nd7", "Kh8", "fxe4"]},
+        {"text": "If the centre stays shut, push {f4}, {g5} and {g4} at the king.", "moves": ["f4", "g5", "g4", "h5", "Rf6", "Ng6"]},
+        {"text": "Slow the queenside first with {a5} and a knight on {c5}.", "moves": ["a5", "Nc5", "Na6", "c5", "b6", "Bd7"]}]}
+    },
+    {
+      "id": "advance_chain", "name": "Advanced chain (French and Caro-Kann)", "own": ["d4", "e5"], "no_own": [], "their": ["d5"], "no_their": [],
+      "with": {"label": "the side with the pawn on {e5}", "plans": [
+        {"text": "The pawn on {e5} takes away {f6}, so attack on the kingside: {h4}, a queen on {g4}, a bishop on {d3}.", "moves": ["h4", "h5", "Qg4", "Bd3", "Ng5", "Qh5", "Qd3"]},
+        {"text": "Push {f4} and {f5} to open the king’s cover.", "moves": ["f4", "f5", "g4", "Nf4", "Ne2"]},
+        {"text": "Keep {d4} safe. When it falls, {e5} goes with it.", "moves": ["c3", "b4", "a3", "Nf3", "Be3", "Nb3"]}]},
+      "against": {"label": "the side facing the chain", "plans": [
+        {"text": "Hit the base of the chain: {c5}, then a knight on {c6} and a queen on {b6} against {d4}.", "moves": ["c5", "cxd4", "Nc6", "Qb6", "Nf5", "Ne7"]},
+        {"text": "Hit the head of the chain with {f6}, which also frees the rook on the f-file.", "moves": ["f6", "fxe5", "g5"]},
+        {"text": "Trade the bishop locked in by its own pawns, often by {b6} and {a6} or by {d7} and {b5}.", "moves": ["Ba6", "b6", "Bd7", "Bb5", "Bf5", "Bg4", "a5"]}]}
+    },
+    {
+      "id": "carlsbad", "name": "Carlsbad", "own": ["d4"], "no_own": ["c"], "their": ["c6", "d5"], "no_their": ["e"],
+      "with": {"label": "the side with the half-open c-file", "plans": [
+        {"text": "Play the minority attack: {b4} and {b5}, so that {c6} or {d5} becomes weak.", "moves": ["b4", "b5", "bxc6", "Rb1", "a3", "a4", "Rc1", "Qb3"]},
+        {"text": "Or play in the centre: {f3} and {e4}, with the rooks behind.", "moves": ["f3", "e4", "Nge2", "Rad1", "Re1"]},
+        {"text": "Put a knight on {c5} or {e5}, where no pawn can chase it easily.", "moves": ["Na4", "Nc5", "Ne5", "Nd3"]}]},
+      "against": {"label": "the side with the half-open e-file", "plans": [
+        {"text": "Use the e-file and {e4} for your pieces, and look at the king.", "moves": ["Ne4", "Re8", "Re6", "Bd6", "Qh4", "Bf5", "Ng4", "Rae8"]},
+        {"text": "Meet {b5} by putting a knight on {d6}, ready for {c4}.", "moves": ["Nd6", "Nc4", "Nb6", "Nc8"]},
+        {"text": "Slow the queenside with {a5} or {a6}, or stop it with {b5} when {c4} can be used.", "moves": ["a5", "a6", "b5", "f5"]}]}
+    },
+    {
+      "id": "stonewall", "name": "Stonewall", "own": ["d4", "e3", "f4"], "no_own": [], "their": ["d5"], "no_their": [],
+      "with": {"label": "the Stonewall side", "plans": [
+        {"text": "Put a knight on {e5}. The pawns on {d4} and {f4} hold it there.", "moves": ["Ne5", "Nf3", "Nd2", "Ndf3", "Nd3"]},
+        {"text": "Attack the king: a rook by {f3} to {h3}, the queen to {h5}, or the g-pawn.", "moves": ["Rf3", "Rh3", "Qh5", "g4", "g5", "Bd3", "Qf3", "Rg3"]},
+        {"text": "Your dark-squared bishop is behind the pawns. Trade it, or walk it out by {d2} and {e1} to {h4}.", "moves": ["Bd2", "Be1", "Bh4", "Ba3", "b3", "Bb2"]}]},
+      "against": {"label": "the side against the Stonewall", "plans": [
+        {"text": "{e4} can never be guarded by a pawn. Put a knight there.", "moves": ["Ne4", "Nf6", "Nd6", "Nd7"]},
+        {"text": "Trade the dark-squared bishops, then use the dark squares.", "moves": ["Ba6", "Bd6", "b6", "Bf5", "Bxd3", "Bb7"]},
+        {"text": "Open the queenside with {c5}, or push {b5} when the c-file is closed.", "moves": ["c5", "cxd4", "b5", "c4", "a5", "Rc8", "f6"]}]}
+    },
+    {
+      "id": "london", "name": "London triangle", "own": ["d4", "e3"], "own_any": ["c2", "c3"], "no_own": [], "their": ["d5"], "no_their": [],
+      "with": {"label": "the London side", "plans": [
+        {"text": "Put a knight on {e5} and back it up with {f4}. Then turn to the king.", "moves": ["Ne5", "f4", "Ndf3", "Qf3", "Qh5"]},
+        {"text": "Break with {e4} when your pieces stand behind it.", "moves": ["e4", "Qe2", "Re1", "dxc5"]},
+        {"text": "Aim the bishop on {d3} at {h7}, and use the h-pawn if the other side has castled there.", "moves": ["Bd3", "h4", "h5", "Bg3", "Qb1", "Ng5"]}]},
+      "against": {"label": "the side against the London", "plans": [
+        {"text": "Play on the queenside with {c5}, then {c4} and {b5}, or trade on {d4} for the c-file.", "moves": ["c5", "c4", "b5", "b4", "cxd4", "a5", "a4", "Rc8"]},
+        {"text": "Trade or chase the bishop from {f4} with {d6} or a knight on {h5}.", "moves": ["Bd6", "Nh5", "Bxf4", "Bxg3", "Nxg3"]},
+        {"text": "Free the game with {e5}, or put a knight on {e4}.", "moves": ["e5", "Ne4", "f6", "Re8", "Qb6"]}]}
+    },
+    {
+      "id": "queens_gambit", "name": "Queen’s Gambit tension", "own": ["c4", "d4"], "no_own": [], "their": ["d5"], "their_any": ["c6", "e6"], "no_their": [],
+      "with": {"label": "the side with pawns on {c4} and {d4}", "plans": [
+        {"text": "Prepare {e4}. If it works you have the whole centre.", "moves": ["e4", "Qc2", "Rd1", "Re1", "Bd3"]},
+        {"text": "Choose the moment for {cxd5}: it fixes the centre and gives you a clear plan.", "moves": ["cxd5"]},
+        {"text": "Gain space with {c5} and {b4} when {d5} is locked.", "moves": ["c5", "b4", "a3", "Rc1", "Ne5"]}]},
+      "against": {"label": "the side holding {d5}", "plans": [
+        {"text": "Take on {c4} once the bishop has moved, so it has to move twice, and follow with {b5} or {c5}.", "moves": ["dxc4", "b5", "a6", "Bb7", "b6"]},
+        {"text": "Free the game with {c5} or {e5}. Without one of them your light-squared bishop stays shut in.", "moves": ["c5", "e5", "cxd4", "Nbd7"]},
+        {"text": "A knight on {e4} trades pieces and makes room.", "moves": ["Ne4", "Nxc3", "Bxc3", "Bxe7", "Qxe7", "Nd5"]}]}
+    },
+    {
+      "id": "caro", "name": "Caro-Kann and Slav centre", "own": ["d4"], "no_own": ["e"], "their": ["c6", "e6"], "no_their": ["d"],
+      "with": {"label": "the side with the pawn on {d4}", "plans": [
+        {"text": "Use your space: a knight on {e5}, and the h-pawn if the king is over there.", "moves": ["Ne5", "h4", "h5", "Ne4", "g4", "Qg4"]},
+        {"text": "Break with {d5}, usually after {c4}, before the other side is settled.", "moves": ["d5", "c4"]},
+        {"text": "Put the rooks on {d1} and {e1} and keep pieces on. Trades help the smaller centre.", "moves": ["Rd1", "Re1", "Rad1", "Rfe1", "Rhe1", "Bf4", "Qe2"]}]},
+      "against": {"label": "the solid side", "plans": [
+        {"text": "Break with {c5}. After the trade on {d4} your pieces have good squares.", "moves": ["c5", "cxd4", "Bxc5", "Qc7"]},
+        {"text": "Trade a few pieces. The pawn on {d4} is easier to press with fewer around it.", "moves": ["Nxe4", "Bxd3", "Bxe5", "Nxe5", "Bxf3", "Nxf6", "Bd6"]},
+        {"text": "Settle a knight on {d5} or {f6}, in front of the pawn.", "moves": ["Nd5", "Nf6", "Ngf6", "Rd8", "b5"]}]}
+    },
+    {
+      "id": "hanging_pawns", "name": "Hanging pawns", "own": ["c4", "d4"], "no_own": ["b", "e"], "their": [], "no_their": ["c", "d"],
+      "with": {"label": "the side with the two pawns", "plans": [
+        {"text": "Look for {d5}. It opens the centre while your pieces are better placed.", "moves": ["d5"]},
+        {"text": "Use the space for an attack: a knight on {e5} and a rook along the third rank.", "moves": ["Ne5", "Rd3", "Re3", "Qg3", "Qe3", "Ng5", "a4"]},
+        {"text": "Keep both pawns side by side. When one steps forward, the other needs a guard.", "moves": ["Rd1", "Rc1", "Rfd1", "Rac1", "Qe2", "Bb2"]}]},
+      "against": {"label": "the side against the two pawns", "plans": [
+        {"text": "Press the pawns with rooks on {c8} and {d8} until one must move.", "moves": ["Rd8", "Rc8", "Rfd8", "Rac8", "Rad8", "Qe7", "Qa5", "Bb7"]},
+        {"text": "Hit them with {e5} or {b5}.", "moves": ["e5", "b5"]},
+        {"text": "Trade light pieces. In a quieter game the pawns are only targets.", "moves": ["Bxf3", "Nxe5", "Bxe5", "Nxd2", "Ne4", "Bxe2"]}]}
+    },
+    {
+      "id": "isolated_pawn", "name": "Isolated queen’s pawn", "own": ["d4"], "no_own": ["c", "e"], "their": [], "no_their": ["d"],
+      "with": {"label": "the side with the lone pawn", "plans": [
+        {"text": "Push {d5} when you can. It trades the weak pawn and opens lines for better placed pieces.", "moves": ["d5"]},
+        {"text": "Attack while pieces are on: a knight on {e5}, queen and bishop aimed at {h7}, a rook on the third rank.", "moves": ["Ne5", "Qd3", "Bc2", "Bb1", "Rd3", "Re3", "Bg5", "Ng5", "Qh5", "Ne4", "h4", "Ba2"]},
+        {"text": "Avoid trading light pieces. The endgame with a lone pawn is the other side’s wish.", "moves": ["Re1", "Rd1", "Rad1", "Rfd1", "a3", "Bb3"]}]},
+      "against": {"label": "the side against the lone pawn", "plans": [
+        {"text": "Block the pawn. A knight on {d5} stops it and stands well.", "moves": ["Nd5", "Nbd5", "Nfd5", "Nb4", "Ncb4", "Bd5", "Qd5", "Nb6"]},
+        {"text": "Trade light pieces one by one. Each trade takes something from the attack.", "moves": ["Nxc3", "Bxf6", "Nxe5", "Bxe7", "Qxe7", "Nxe7", "Bxf3", "Bxd5"]},
+        {"text": "Then line up on the d-file and win the pawn, or tie the other side to it.", "moves": ["Rd8", "Rfd8", "Rad8", "Qd6", "Rd7", "Rd6", "Qb6", "Bf6"]}]}
+    },
+    {
+      "id": "grunfeld_centre", "name": "Big centre (Grünfeld)", "own": ["c3", "d4", "e4"], "no_own": [], "their": [], "no_their": ["d"],
+      "with": {"label": "the side with the big centre", "plans": [
+        {"text": "Push {d5} to turn the centre into a passed pawn, or {e5} to shut out the long bishop.", "moves": ["d5", "e5"]},
+        {"text": "Use the cover of the centre to attack: {h4} and {h5}, or {f4} and {f5}.", "moves": ["h4", "h5", "f4", "f5", "Bh6", "Qd2"]},
+        {"text": "Hold {d4} and use the b-file.", "moves": ["Rb1", "Be3", "Ne2", "Rd1", "Rc1", "Qd2"]}]},
+      "against": {"label": "the side attacking the centre", "plans": [
+        {"text": "Hit {d4} with everything: {c5}, a knight on {c6}, a bishop on {g4}.", "moves": ["c5", "cxd4", "Nc6", "Bg4", "Rd8", "Na5", "Qa5"]},
+        {"text": "Trade queens if you can. In the endgame the queenside majority is worth more than the centre.", "moves": ["Qxd2", "Qa5", "Qxd1", "Rc8", "b5"]},
+        {"text": "Break the chain from the side with {f5} or {e6}.", "moves": ["f5", "e6", "b6", "Bb7", "e5"]}]}
+    },
+    {
+      "id": "far_e_pawn", "name": "Advanced e-pawn without a d-pawn", "own": ["e5"], "no_own": ["d"], "their": ["d5"], "no_their": [],
+      "with": {"label": "the side with the pawn on {e5}", "plans": [
+        {"text": "The pawn on {e5} keeps a knight off {f6}. Aim your pieces at the king: a bishop on {d3}, the queen to {g4} or {h5}.", "moves": ["Bd3", "Qg4", "Qh5", "h4", "h5", "Ng5", "Qe2", "Qd3"]},
+        {"text": "Put a knight on {d4}. It stops the d-pawn and helps {f4} and {f5}.", "moves": ["Nd4", "f4", "f5", "Nb3", "Nbd4", "Nf3"]},
+        {"text": "Guard {e5} before you attack. It is far from your other pawns.", "moves": ["Re1", "Bf4", "Bg3", "Rfe1", "Nf3", "Rae1"]}]},
+      "against": {"label": "the side with the pawn on {d5}", "plans": [
+        {"text": "Press {e5}: a knight on {c6}, the queen on {c7}, and {f6} when it is safe.", "moves": ["Nc6", "Qc7", "f6", "Ng6", "Nd7", "fxe5"]},
+        {"text": "Your d-pawn is free to run. Prepare {d4}.", "moves": ["d4", "Rd8", "Bc5", "Rfd8", "Rad8"]},
+        {"text": "Use the c-file and the {e4} and {c4} squares.", "moves": ["Rc8", "Nc5", "Ne4", "Nc4", "Na5", "b5", "Rfc8", "Rac8"]}]}
+    },
+    {
+      "id": "closed_spanish", "name": "Centre under tension (Spanish)", "own": ["d4", "e4"], "no_own": [], "their": ["d6", "e5"], "no_their": [],
+      "with": {"label": "the side with pawns on {d4} and {e4}", "plans": [
+        {"text": "Keep the tension and bring the knight over: {d2}, {f1}, then {g3} or {e3}.", "moves": ["Nbd2", "Nf1", "Ng3", "Ne3", "Nf5", "Nh2"]},
+        {"text": "Close the centre with {d5} when it gains time, then play where you have space.", "moves": ["d5", "c4", "b4", "b3"]},
+        {"text": "Open a second front with {a4}.", "moves": ["a4", "axb5", "Bc2", "Bd3", "Ra3"]}]},
+      "against": {"label": "the side with the pawn on {e5}", "plans": [
+        {"text": "Hold {e5}, and get counterplay with {c5} or by taking on {d4}.", "moves": ["c5", "exd4", "cxd4", "c4", "Qc7"]},
+        {"text": "Put pressure on {e4}: a rook on {e8}, a bishop on {b7}.", "moves": ["Re8", "Bb7", "Bf8", "Nf6", "Nc5"]},
+        {"text": "Prepare {d5}. If it works you have equal space at once.", "moves": ["d5", "Na5", "Nb8", "Nd7", "g6"]}]}
+    },
+    {
+      "id": "italian", "name": "Quiet centre (Italian)", "own": ["d3", "e4"], "no_own": [], "their": ["d6", "e5"], "no_their": [],
+      "with": {"label": "the side to choose the pace", "plans": [
+        {"text": "Prepare {d4} with {c3} and a rook on {e1}, and play it when it cannot be ignored.", "moves": ["d4", "c3", "Re1", "exd5"]},
+        {"text": "Move the knight from {b1} by {d2} and {f1} to {g3}, looking at {f5}.", "moves": ["Nbd2", "Nf1", "Ng3", "Nf5", "Ne3", "Nh4", "Nd5"]},
+        {"text": "Gain queenside space with {a4} or {b4}.", "moves": ["a4", "b4", "a5", "Bb3", "h3"]}]},
+      "against": {"label": "the side with the pawn on {d6}", "plans": [
+        {"text": "Play {d5} yourself, as soon as {e5} is safe.", "moves": ["d5", "Re8", "h6"]},
+        {"text": "Bring the knight by {e7} to {g6}, or to {h5}, and aim at {f4}.", "moves": ["Ne7", "Ng6", "Nh5", "Nf4", "Nd7", "Nf8"]},
+        {"text": "Offer to trade the strong bishop with a bishop on {e6}.", "moves": ["Be6", "Ba7", "a5", "a6", "Bxc4", "Bxb3", "Na5"]}]}
+    },
+    {
+      "id": "closed_sicilian", "name": "Closed Sicilian", "own": ["d3", "e4"], "no_own": [], "their": ["c5"], "no_their": [],
+      "with": {"label": "the side with the pawn on {e4}", "plans": [
+        {"text": "Attack on the kingside with {f4} and {f5}, and a bishop on {h6}.", "moves": ["f4", "f5", "Bh6", "g4", "Nh4", "Qd2", "h4", "h5"]},
+        {"text": "Take the centre with {c3} and {d4}.", "moves": ["c3", "d4", "Re1", "e5"]},
+        {"text": "Slow the queenside with {a3} or {a4} before it gets going.", "moves": ["a3", "a4", "Rb1", "Nd5"]}]},
+      "against": {"label": "the side with the pawn on {c5}", "plans": [
+        {"text": "Run the queenside: a rook on {b8}, then {b5} and {b4}.", "moves": ["b5", "b4", "Rb8", "a5", "a6", "c4"]},
+        {"text": "Put a knight on {d4}, where no pawn has chased it yet.", "moves": ["Nd4", "Nge7", "Ne7", "e6", "e5"]},
+        {"text": "Meet the kingside pawns with {f5}, or strike with {d5}.", "moves": ["f5", "d5", "d6"]}]}
+    },
+    {
+      "id": "small_centre", "name": "One centre pawn each", "own": ["e4"], "no_own": ["d"], "their": ["d6"], "no_their": ["e"],
+      "with": {"label": "the side with the pawn on {e4}", "plans": [
+        {"text": "You have more space. A knight on {d5} or {f5} is hard to push away.", "moves": ["Nd5", "Nf5", "Nc3", "Nd4"]},
+        {"text": "Gain more with {f4}, and open the centre with {e5} when the pieces are ready.", "moves": ["f4", "e5", "f3", "g4"]},
+        {"text": "Put rooks on {d1} and {e1}: pressure on {d6}, cover for {e4}.", "moves": ["Rd1", "Re1", "Rad1", "Rfe1", "Bf4", "Rhe1"]}]},
+      "against": {"label": "the side with the pawn on {d6}", "plans": [
+        {"text": "Press {e4} along the e-file, with a bishop and a knight helping.", "moves": ["Re8", "Nc5", "Bb7", "Bf6", "Bg7", "Nf6", "Qe7"]},
+        {"text": "Free yourself with {d5}, often after {c6}.", "moves": ["d5", "c6", "c5"]},
+        {"text": "Trade a piece or two. You have less room.", "moves": ["Nxd4", "Nxe4", "Bxd4", "Nxd3", "Ne5", "Be6", "Bg4"]}]}
+    },
+    {
+      "id": "open_e_file", "name": "Open e-file, equal centre", "own": ["d4"], "no_own": ["e"], "their": ["d5"], "no_their": ["e"],
+      "with": {"label": "the side with the pawn on {d4}", "plans": [
+        {"text": "Be first on the e-file, and use {e5} for a knight.", "moves": ["Re1", "Ne5", "Qe2", "Re5", "Rfe1", "Rae1"]},
+        {"text": "Unbalance the game with {c4}. You may get a lone pawn, but also active pieces.", "moves": ["c4", "cxd5", "c5", "Nc3"]},
+        {"text": "Point the bishops at the king and pin the knight on {f6}.", "moves": ["Bd3", "Bg5", "Bf4", "Qc2", "Qd2", "Nh4", "Qf3"]}]},
+      "against": {"label": "the side with the pawn on {d5}", "plans": [
+        {"text": "Answer on the e-file, and use {e4} for a knight.", "moves": ["Re8", "Ne4", "Qe7", "Rfe8", "Rae8"]},
+        {"text": "Break with {c5}, or keep {c6} and stay solid.", "moves": ["c5", "c6", "dxc4", "Nc6"]},
+        {"text": "Trade the bishops that look at your king.", "moves": ["Bf5", "Bg4", "Bd6", "Bxd3", "Bxf4", "Be6", "Nh5"]}]}
+    }
+  ]
+}

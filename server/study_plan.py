@@ -778,6 +778,10 @@ def _middlegame_drills(
         _facts(metrics, about),
         "Stop before the move that turned it and write down a plan.", minutes=15,
     ) + [_drill(
+        "trainer", "Plans for your pawn structures",
+        "What to do in the middlegames your openings lead to, and master games to guess along with.",
+        minutes=15, route="/training/plans",
+    ), _drill(
         "trainer", "Hold a level position",
         "Eval Hold gives you quiet positions with nothing forced in them.",
         minutes=20, route="/training/eval-hold",

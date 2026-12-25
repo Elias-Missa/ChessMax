@@ -34,6 +34,7 @@ _RESULTS = {
     "safe": "SELECT COUNT(*), SUM(correct), MAX(answered_at) FROM safe_answers WHERE user_id = ?",
     "debrief": "SELECT COUNT(*), SUM(found), MAX(answered_at) FROM debrief_moments "
     "WHERE user_id = ? AND reason IS NOT NULL",
+    "plans": "SELECT COUNT(*), SUM(good), MAX(answered_at) FROM plan_answers WHERE user_id = ?",
     "practice": "SELECT COUNT(*), SUM(remembered), MAX(answered_at) "
     "FROM practice_reviews WHERE user_id = ?",
     "playout": "SELECT COUNT(*), SUM(result = 'win'), MAX(timestamp) FROM playouts "
@@ -43,7 +44,7 @@ _RESULTS = {
 _ROUTE_MODE = {
     "/training/eval-hold": "evalhold", "/training/defense": "defense",
     "/training/endgame": "endgame", "/training/forced": "forced",
-    "/training/safe": "safe", "/training/mistakes": "mistakes", "/training/practice": "practice",
+    "/training/safe": "safe", "/training/plans": "plans", "/training/mistakes": "mistakes", "/training/practice": "practice",
 }
 
 

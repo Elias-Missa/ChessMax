@@ -228,3 +228,41 @@ test("a lost game is looked back on in two minutes", async ({ page }) => {
   await expect(page.locator("#tdGames li")).toHaveCount(1);
   await expect(page.locator("#tdDebrief")).toBeHidden();
 });
+
+test("a master's moves are guessed in a pawn structure", async ({ page }) => {
+  await page.goto("/training/plans");
+  const status = page.locator("#plans-status");
+  const button = (name) => page.locator("#board-actions").getByRole("button", { name, exact: true });
+  await expect(page.locator("#plans-list li")).toHaveCount(3);
+  await page.locator("#plans-cards .plan-card").nth(1).click();
+  await expect(page).toHaveURL(/structure=/);
+  const [answer] = await Promise.all([
+    page.waitForResponse((r) => r.url().includes("/api/plans/next")),
+    button("Guess a master’s moves").click(),
+  ]);
+  const { questions } = await answer.json();
+  for (let number = 1; number <= questions; number += 1) {
+    await expect(status).toContainText("What did", { timeout: 20000 });
+    await expect(page.locator("#plans-count")).toHaveText(`${number} of ${questions}`);
+    // Any legal move will do: the first piece that can go somewhere.
+    const board = page.locator("#board cg-board");
+    const pieces = await board.locator("piece").evaluateAll((nodes) => nodes.map((node) => {
+      const at = node.getBoundingClientRect();
+      return [at.x + at.width / 2, at.y + at.height / 2];
+    }));
+    for (const [x, y] of pieces) {
+      await page.mouse.click(x, y);
+      const to = await board.locator("square.move-dest").first().boundingBox({ timeout: 150 }).catch(() => null);
+      if (!to) continue;
+      await page.mouse.click(to.x + to.width / 2, to.y + to.height / 2);
+      const queen = page.locator(".cm-promotion button, #promotion button").first();
+      if (await queen.isVisible().catch(() => false)) await queen.click();
+      break;
+    }
+    await expect(page.locator("#plans-feedback")).toBeVisible();
+    await expect(status).toContainText("played");
+    await button("Next").click();
+  }
+  await expect(status).toContainText(`of ${questions} good moves`);
+  await expect(button("Another game")).toBeVisible();
+});

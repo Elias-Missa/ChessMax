@@ -80,7 +80,17 @@ nobody needs. Routes are built by `server/daily_api.py:build_daily_router` under
 |finish|reopen`, `plan`, `calendar`. Engine-free tests in
 `tests/puzzles/test_daily_checkin.py`.
 
-The signed-in front page (`frontend/today/`) reads the same data. A daily reminder is a calendar file made on the profile page; there is no mail or push.
+The signed-in front page (`frontend/today/`) reads the same data.
+
+## Reminders (`server/reminders.py`, `server/push.py`)
+
+Web Push to each device that allowed it, on the profile page. Two kinds, both off until asked for: the check-in at a chosen time, and a look back 20 minutes to 6 hours after a game, at most twice a day and not between 22:00 and 8:00. The calendar file is still there for anyone without it.
+
+- A thread started with the app asks `reminders.due` every minute, so **reminders need the server running**. For players who want the look back it also fetches new games every 30 minutes (`app.state.sync_user`).
+- A reminder is written to `reminders_sent` before it is sent: lost is better than twice.
+- **Browsers allow push only on an https address** (or localhost), and an iPhone only once the site is on the Home Screen (iOS 16.4). The page says which of these is missing.
+- A device's address comes from the page, so only the browsers' own push services are called (`push.HOSTS`). The site's signing key is made once and kept in `site_keys`; losing it means every device has to allow reminders again.
+- Tests put a fake in `push.POST`.
 
 ## Mined repertoire (`core/repertoire.py`, `server/repertoire.py`)
 

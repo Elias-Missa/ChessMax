@@ -608,6 +608,12 @@
 #puzzles-root .answer-row.hidden { display: none; }
 #puzzles-root .reasons { flex-wrap: wrap; gap: 0.5rem; }
 #puzzles-root .reasons button { flex: 1 1 9.5rem; font-size: 0.9rem; min-height: 2.75rem; padding: 0.4rem 0.6rem; }
+#puzzles-root #plans-own:not(:empty) { margin-top: 0.9rem; }
+#puzzles-root .plan-list { display: grid; gap: 0.6rem; line-height: 1.5; margin: 0.8rem 0 0; padding-left: 1.3rem; }
+#puzzles-root .plan-list .is-now { color: var(--accent); }
+#puzzles-root .plan-cards { display: grid; gap: 0.5rem; margin-top: 0.6rem; }
+#puzzles-root .plan-card { background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border); color: var(--text); display: grid; font-weight: 400; gap: 0.15rem; margin: 0; padding: 0.65rem 0.8rem; text-align: left; white-space: normal; }
+#puzzles-root .plan-card[aria-current="true"] { border-color: var(--accent); }
 #puzzles-root .debrief-take p { margin: 0 0 0.6rem; }
 #puzzles-root .debrief-take .btn-primary { display: inline-block; text-decoration: none; }
 #puzzles-root .debrief-tally { display: grid; gap: 0.45rem; list-style: none; margin: 0.6rem 0; padding: 0; }
@@ -1319,6 +1325,8 @@
   /* One column: the page scrolls, so only the width limits the board. */
   #puzzles-root { --board-size: min(100vw - 2.6rem, 640px); }
   .board-tools { width: 100%; }
+  /* Something has to be chosen first, so show the choices, not an empty board. */
+  #puzzles-root:is([data-view="endgame"], [data-view="playout"]) .board-panel.is-empty { display: none; }
 }
 
 /* ── Endgame Arena ──────────────────────────────────────────────────────── */

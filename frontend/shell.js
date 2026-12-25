@@ -86,6 +86,7 @@ const ROUTES = [
   row("/training/mistakes", "puzzles", "mistakes", "training"),
   row("/training/debrief", "puzzles", "debrief", "training"),
   row("/training/safe", "puzzles", "safe", "training"),
+  row("/training/plans", "puzzles", "plans", "training"),
   row("/training/endgame", "puzzles", "endgame", "training"),
   row("/training/forced", "puzzles", "forced", "training"),
   row("/training/eval-hold", "puzzles", "evalhold", "training"),
@@ -165,8 +166,6 @@ async function ready(name) {
 async function apply(route, query) {
   const turn = ++latest;
   highlight(route);
-  tabs.classList.remove("is-open");
-  more.setAttribute("aria-expanded", "false");
   const app = APPS[route.app];
   const locked = !signedIn && !app.open;
   window.ChessMax.setSignInShown(locked);
@@ -215,9 +214,16 @@ function highlight(route) {
   publishHeaderHeight();
 }
 
+function openMore(open) {
+  tabs.classList.toggle("is-open", open);
+  more.setAttribute("aria-expanded", String(open));
+}
+
 /** `path` may carry a query string, which the page gets as URLSearchParams. */
 function navigate(path, { push = true } = {}) {
   const url = new URL(path, window.location.origin);
+  // Not when the first page appears: "More" may have been tapped while it loaded.
+  if (push || shown) openMore(false);
   if (push && url.pathname + url.search !== window.location.pathname + window.location.search) {
     history.pushState({}, "", url.pathname + url.search);
   }
@@ -236,10 +242,7 @@ document.addEventListener("click", (event) => {
 window.addEventListener("popstate", () => {
   void navigate(window.location.pathname + window.location.search, { push: false });
 });
-more.addEventListener("click", () => {
-  const open = tabs.classList.toggle("is-open");
-  more.setAttribute("aria-expanded", String(open));
-});
+more.addEventListener("click", () => openMore(!tabs.classList.contains("is-open")));
 
 /** A section moved to another of its own views: keep address and tabs in step. */
 function follow(tab) {
@@ -267,13 +270,15 @@ window.ChessMax.reviewPgn = async (pgn, color) => {
 
 // ── Page furniture ───────────────────────────────────────────────────────
 
-/** Things that stick below the header read its real height from here. */
+/** Things that stick below the header read its real height from here. On a phone
+ * held sideways it scrolls away (touch.css), and then there is nothing to clear. */
 function publishHeaderHeight() {
   const header = document.querySelector(".shell-header");
-  const height = Math.round(header.getBoundingClientRect().height);
+  const sticks = getComputedStyle(header).position !== "static";
+  const height = sticks ? Math.round(header.getBoundingClientRect().height) : 0;
   document.documentElement.style.setProperty("--shell-header-h", `${height}px`);
   const nav = document.querySelector(".shell-subnav:not(.hidden)");
-  document.documentElement.style.setProperty("--shell-subnav-h", `${nav ? nav.offsetHeight : 0}px`);
+  document.documentElement.style.setProperty("--shell-subnav-h", `${nav && sticks ? nav.offsetHeight : 0}px`);
 }
 window.addEventListener("resize", publishHeaderHeight);
 if (document.fonts) document.fonts.ready.then(publishHeaderHeight);

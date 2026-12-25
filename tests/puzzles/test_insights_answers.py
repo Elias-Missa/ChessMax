@@ -83,7 +83,7 @@ def test_the_costly_certain_answers_come_first() -> None:
     ))["questions"]
     assert [q["id"] for q in answers[:4]] == ["why", "sharp", "tilt", "time"]
     assert answers[1]["verdict"] == "Quiet ones"
-    assert answers[1]["drill"]["route"] == "/training/eval-hold"
+    assert answers[1]["drill"]["route"] == "/training/plans"
 
 
 def test_an_answer_is_never_worth_more_than_everything_left_on_the_board() -> None:

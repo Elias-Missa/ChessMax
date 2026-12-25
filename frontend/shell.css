@@ -231,6 +231,7 @@ body {
   .shell-title { font-size: 1.05rem; letter-spacing: 0.06em; }
   /* A backdrop filter would make the header the box that `fixed` is relative to. */
   .shell-header { backdrop-filter: none; background: #0b0d10; padding-block: 0.55rem; }
+  .shell-subnav { background: #0b0d10; }
 
   .shell-tabs {
     align-items: stretch;

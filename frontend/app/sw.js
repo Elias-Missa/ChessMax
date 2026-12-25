@@ -6,6 +6,25 @@ const KEPT = "chessmax-v1";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
+self.addEventListener("push", (event) => {
+  const { title = "ChessMax", body = "", url = "/", tag } = event.data ? event.data.json() : {};
+  event.waitUntil(self.registration.showNotification(title, {
+    body, tag, data: { url }, icon: "/static/app/icon-192.png", badge: "/static/app/icon-192.png",
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.url || "/", self.location.origin);
+  event.waitUntil((async () => {
+    const [open] = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (!open) return self.clients.openWindow(target.href);
+    await open.focus();
+    // Older browsers cannot move a page that is already open.
+    return open.navigate ? open.navigate(target.href).catch(() => self.clients.openWindow(target.href)) : null;
+  })());
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);

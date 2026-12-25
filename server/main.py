@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,7 +15,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from server import db
+from server import db, reminders
 from server.db import VALID_OPENINGS
 from server.engine import analyze
 from server.maia import (
@@ -51,6 +52,8 @@ from server.training_api import build_training_router
 from server.profile_api import build_profile_router
 from server.study_api import build_study_router
 from server.debrief_api import build_debrief_router
+from server.plans_api import build_plans_router
+from server.reminders_api import build_reminders_router
 from server.safe_api import build_safe_router
 from server.sync_api import build_sync_router
 from server.daily_api import build_daily_router
@@ -106,7 +109,14 @@ class VolMaiaMoveRequest(BaseModel):
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     recover_database(app.state.db_path)
+    stop = threading.Event()
+    clock = threading.Thread(
+        target=reminders.run, args=(app.state.db_path, stop, app.state.sync_user), daemon=True
+    )
+    clock.start()
     yield
+    stop.set()
+    clock.join(timeout=5)
 
 
 def create_app(db_path: str | Path | None = None) -> FastAPI:
@@ -135,11 +145,15 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     # Two minutes on a game just played.
     app.include_router(build_debrief_router(app))
 
+    # Pawn structures, their plans, and master games to guess along with.
+    app.include_router(build_plans_router())
+
     # Shared spaced-repetition queue, and puzzles filtered by theme or rating.
     app.include_router(build_practice_router(app))
 
     # Linked Chess.com / Lichess accounts, synced in the background.
     app.include_router(build_sync_router(app))
+    app.include_router(build_reminders_router())
     app.include_router(build_profile_router())
     app.include_router(build_study_router())
 

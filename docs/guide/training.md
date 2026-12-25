@@ -2,7 +2,9 @@
 
 ## Frontend (`frontend/trainer/`)
 
-`core.js` owns the one board, promotion, typed moves and the calculate button. Each mode is a view with `position()` and `onMove(uci)`: `feed.js`, `practice.js`, `arena.js`, `hold.js`, `guess.js`, `forced.js`, `playout.js`, `stats.js`, `hub.js`. A new mode registers a view there, and adds an address to `shell.js` and `server/main.py`.
+`core.js` owns the one board, promotion, typed moves and the calculate button. Each mode is a view with `position()` and `onMove(uci)`: `feed.js`, `practice.js`, `arena.js`, `hold.js`, `guess.js`, `forced.js`, `playout.js`, `safe.js`, `debrief.js`, `plans.js`, `stats.js`, `hub.js`. A new mode registers a view there, and adds an address to `shell.js` and `server/main.py`.
+
+A mode with buttons passes them as `actions`: they stand directly under the board, in reach of a thumb. What it asks goes above the board (`#topbar-tagline`), because on a phone the panel is below the fold.
 
 ## Puzzles
 
@@ -27,6 +29,22 @@ Every mistake is in one set: `allowed` (the answer to it won material or mated),
 - `allows`: the player's own move made it possible, so that move is shown. This is the usual case: 118 of 175 in one real report, against 45 standing threats and 12 where the player was in check.
 
 A report keeps up to 40 positions of each set (`PRACTICE_SET`).
+
+**An even trade is not a tactic.** `core/coach.py` counts what the previous move took (`taken_by`), so taking back wins nothing. Before that, 18 of 173 "allowed tactics" in one real report were trades.
+
+## Is this safe? (`server/safe_moves.py`)
+
+A move really played in the player's games, by either side: is it safe? `unsafe` is a mistake whose best answer won material or mated, and has to be proved by playing that answer; `safe` cost at most a good move's worth. Moves in between are never asked. Safe ones are chosen where something looks wrong, or the kind of move would give the answer away. Without games, an engine makes questions from the puzzle bank.
+
+## Debrief (`server/debrief.py`)
+
+Up to three moments of a game from the last seven days: find the better move, then say why the other one was played. The reasons are the player's own words, so they are shown as "you said" and never as a finding. Each leads to one habit and one exercise (`ADVICE`).
+
+## Middlegame plans (`core/structures.py`, `server/plans.py`)
+
+- `core/constants/structures.json` has the pawn structures, written for the owner playing White; `{b5}` in a text is turned round when Black owns it. The first match counts, so the list goes from special to general. The plans are general teaching, not measured.
+- A game's structure is the one that stood longest in plies 16 to 64, kept in `game_structures`. Raise `plans.VERSION` when the file changes.
+- `structure_games.json` is generated (`python -m scripts.generate_structure_games --cache some/folder`): master games won by the side that is learned, with the cost of every legal move at each question. So a guess is judged without an engine.
 
 ## Hold modes, Guess, Forced Lines (`server/modes.py`)
 

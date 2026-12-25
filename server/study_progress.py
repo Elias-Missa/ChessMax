@@ -18,7 +18,8 @@ from server.study_plan import build_study_plan, clean_focus, program, target_val
 _PRACTICE = "card_id IN (SELECT id FROM practice_cards WHERE kind = '{}')"
 ACTIVITY: dict[str, tuple[tuple[str, str, str], ...]] = {
     "mistakes": (("practice_reviews", "answered_at", _PRACTICE.format("mistake")),),
-    "losses": (("practice_reviews", "answered_at", _PRACTICE.format("review")),),
+    "losses": (("practice_reviews", "answered_at", _PRACTICE.format("review")),
+               ("debrief_moments", "answered_at", "reason IS NOT NULL")),
     "openings": (("repertoire_attempts", "timestamp", "1"),),
     "tactics": (
         ("attempts", "timestamp", "1"),
@@ -30,7 +31,7 @@ ACTIVITY: dict[str, tuple[tuple[str, str, str], ...]] = {
     ),
     "endgames": (("endgame_results", "created_at", "clock_seconds IS NULL"),),
     "clock": (("endgame_results", "created_at", "clock_seconds IS NOT NULL"),),
-    "middlegame": (("hold_results", "timestamp", "mode = 'evalhold'"),),
+    "middlegame": (("hold_results", "timestamp", "mode = 'evalhold'"), ("plan_answers", "answered_at", "1")),
     "calculation": (("forced_attempts", "timestamp", "1"),),
 }
 
