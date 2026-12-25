@@ -1,6 +1,9 @@
 const { test, expect, move } = require("./helpers");
 
-test.setTimeout(90000); // each test waits for real analysis
+// Each test waits for real analysis. A full one of a short game takes 40 to 70 seconds
+// on GitHub's two cores with other tests beside it.
+const ANALYSIS = 150000;
+test.setTimeout(200000);
 
 const SCHOLAR = `[White "me"]
 [Black "you"]
@@ -23,7 +26,7 @@ const review = async (page, pgn) => {
   await page.locator("#pgnInput").fill(pgn);
   await page.getByRole("button", { name: "Review this game" }).click();
 };
-const done = (page) => expect(page.locator("#gameStatus")).toHaveText("", { timeout: 60000 });
+const done = (page) => expect(page.locator("#gameStatus")).toHaveText("", { timeout: ANALYSIS });
 
 test("a pasted game is reviewed, kept, and reopened from its address", async ({ page }) => {
   await page.goto("/game-review");
@@ -88,7 +91,7 @@ test("without an account the example and a pasted game both work", async ({ page
   await expect(page.locator("#reviewCoachText")).toContainText("Your most costly move was");
   await page.locator("#reviewAnother").click();
   await review(page, SCHOLAR);
-  await expect(page.locator("#gameStatus")).toContainText("not saved", { timeout: 60000 });
+  await expect(page.locator("#gameStatus")).toContainText("not saved", { timeout: ANALYSIS });
   await page.goto("/game-review/why");
   await expect(page.locator("#famousSanLabel")).toHaveText("18.Na5");
 });
@@ -100,7 +103,7 @@ test("the library imports several games at once and deletes them", async ({ page
     [SCHOLAR, RUY].map((g, i) => `[Event "${i}"]\n${g}`).join("\n\n"),
   );
   await page.getByRole("button", { name: "Import pasted games" }).click();
-  await expect(page.locator("#libraryProgress")).toHaveText("Imported 2 games.", { timeout: 60000 });
+  await expect(page.locator("#libraryProgress")).toHaveText("Imported 2 games.", { timeout: ANALYSIS });
   await expect(page.locator("#libraryTableBody tr")).toHaveCount(2);
   await page.locator("#librarySearch").fill("you");
   await expect(page.locator("#libraryTableBody tr")).toHaveCount(1);
@@ -125,7 +128,7 @@ for (const width of [390, 1100, 1440]) {
     await page.setViewportSize({ width, height: 860 });
     await page.goto("/game-review");
     await review(page, RUY);
-    await expect(page.locator("#gameStats")).toBeVisible({ timeout: 60000 });
+    await expect(page.locator("#gameStats")).toBeVisible({ timeout: ANALYSIS });
     const spill = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(spill).toBeLessThanOrEqual(0);
     const box = await page.locator("#volBoard cg-board").boundingBox();
@@ -143,7 +146,7 @@ test("the full analysis does not undo what was just done about sharing", async (
   await page.goto("/game-review");
   await review(page, SCHOLAR);
   await page.getByText("Display and export").click();
-  await expect(page.locator("#shareReview")).toBeVisible({ timeout: 60000 }); // the quick result is in
+  await expect(page.locator("#shareReview")).toBeVisible({ timeout: ANALYSIS }); // the quick result is in
   await page.locator("#shareReview").click();
   await expect(page.locator("#shareStatus")).toContainText("Anyone");
   await page.locator("#shareStop").click();
