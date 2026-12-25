@@ -31,6 +31,7 @@ _RESULTS = {
     "FROM practice_reviews r JOIN practice_cards c ON c.id = r.card_id "
     "JOIN mistake_puzzles m ON c.ref = CAST(m.id AS TEXT) "
     "WHERE c.kind = 'mistake' AND m.tactic = 'allowed' AND r.user_id = ?",
+    "safe": "SELECT COUNT(*), SUM(correct), MAX(answered_at) FROM safe_answers WHERE user_id = ?",
     "practice": "SELECT COUNT(*), SUM(remembered), MAX(answered_at) "
     "FROM practice_reviews WHERE user_id = ?",
     "playout": "SELECT COUNT(*), SUM(result = 'win'), MAX(timestamp) FROM playouts "
@@ -40,7 +41,7 @@ _RESULTS = {
 _ROUTE_MODE = {
     "/training/eval-hold": "evalhold", "/training/defense": "defense",
     "/training/endgame": "endgame", "/training/forced": "forced",
-    "/training/mistakes": "mistakes", "/training/practice": "practice",
+    "/training/safe": "safe", "/training/mistakes": "mistakes", "/training/practice": "practice",
 }
 
 

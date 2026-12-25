@@ -93,6 +93,7 @@
       <a data-tab="hub" href="/training">Overview</a>
       <a data-tab="practice" href="/training/practice">Practice</a>
       <a data-tab="mistakes" href="/training/mistakes">Your Mistakes</a>
+      <a data-tab="safe" href="/training/safe">Is This Safe?</a>
       <a data-tab="endgame" href="/training/endgame">Endgame Arena</a>
       <a data-tab="forced" href="/training/forced">Forced Lines</a>
       <a data-tab="evalhold" href="/training/eval-hold">Eval Hold</a>
@@ -863,6 +864,7 @@
         <section class="board-panel" aria-label="Board">
           <div id="board" class="board"></div>
           <p id="board-empty" class="board-empty"></p>
+          <div id="board-actions" class="board-actions"></div>
           <div class="board-tools">
             <button type="button" class="btn-ghost" id="board-flip">Flip board</button>
             <button type="button" class="btn-ghost" id="calc-toggle" aria-pressed="false"
@@ -932,6 +934,7 @@
           <section id="view-defense" class="view hidden"></section>
           <section id="view-practice" class="view hidden"></section>
           <section id="view-mistakes" class="view hidden"></section>
+          <section id="view-safe" class="view hidden"></section>
 
           <!-- ── Forced Lines ──────────────────────────────────────────── -->
           <section id="view-forced" class="view hidden">

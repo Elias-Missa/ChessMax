@@ -550,7 +550,7 @@ def _base_drills(block_id: str, metrics: dict[str, Any]) -> list[dict[str, Any]]
     if block_id == "tactics":
         tags = [str(t["tag"]) for t in (metrics.get("missed_tactics") or {}).get("tags") or [] if t.get("n")]
         own = own_tactic_drills(metrics)
-        return own[:1] + [_drill(
+        return [safe_drill()] + own[:1] + [_drill(
             "trainer", "Mixed puzzles",
             "Not knowing which tactic it is, or whether there is one, is the exercise.",
             minutes=15, route="/puzzles",
@@ -692,8 +692,18 @@ def own_tactic_drills(metrics: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def safe_drill() -> dict[str, Any]:
+    return _drill(
+        "trainer", "Is this safe?",
+        "A move from your games. Say whether it loses something, and show why. "
+        "It is the check to make before every move.",
+        minutes=10, route="/training/safe",
+    )
+
+
 def _tactic_drills(found: list[dict[str, Any]], metrics: dict[str, Any]) -> list[dict[str, Any]]:
-    out = own_tactic_drills(metrics)
+    own = own_tactic_drills(metrics)
+    out = [safe_drill(), *own]
     items = (metrics.get("practice_flags") or {}).get("items") or []
     for finding in found[:3]:
         if finding["id"] == "tactics":

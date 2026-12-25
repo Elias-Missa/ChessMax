@@ -26,6 +26,7 @@ ACTIVITY: dict[str, tuple[tuple[str, str, str], ...]] = {
          "card_id IN (SELECT c.id FROM practice_cards c JOIN mistake_puzzles m "
          "ON c.ref = CAST(m.id AS TEXT) WHERE c.kind = 'mistake' "
          "AND m.tactic IN ('allowed', 'missed'))"),
+        ("safe_answers", "answered_at", "1"),
     ),
     "endgames": (("endgame_results", "created_at", "clock_seconds IS NULL"),),
     "clock": (("endgame_results", "created_at", "clock_seconds IS NOT NULL"),),

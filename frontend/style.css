@@ -597,6 +597,17 @@
 
 .board-panel.is-empty .board { opacity: 0.55; }
 
+#puzzles-root:has(.board-panel.has-actions) {
+  --board-room: calc(100dvh - var(--shell-header-h, 3.7rem) - var(--shell-subnav-h, 0px)
+    - var(--shell-bottom-h, 0px) - 13.3rem);
+}
+#puzzles-root .board-actions:empty { display: none; }
+#puzzles-root .answer-row { display: flex; gap: 0.6rem; margin: 0.7rem auto 0; max-width: var(--board-size); }
+#puzzles-root .answer-row button { flex: 1; font-size: 1rem; margin: 0; min-height: 2.9rem; }
+#puzzles-root .answer-row button.hidden { display: none; }
+#puzzles-root .answer-yes { background: rgba(68, 214, 44, 0.16); border: 1px solid rgba(68, 214, 44, 0.6); color: var(--text); }
+#puzzles-root .answer-no { background: rgba(226, 88, 88, 0.16); border: 1px solid rgba(226, 88, 88, 0.6); color: var(--text); }
+
 .board-empty {
   background: rgba(13, 15, 17, 0.88);
   border-radius: 10px;

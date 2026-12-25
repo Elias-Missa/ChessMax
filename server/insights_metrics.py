@@ -32,7 +32,7 @@ from server.insights_pro import (
 
 #: Raise this whenever a stored report would come out differently. A run made by
 #: an older version is measured again, from its stored reviews, when it is opened.
-METRICS_VERSION = 7
+METRICS_VERSION = 8
 
 PRACTICE_DELTA_W = MISTAKE_MIN
 PRACTICE_FINDABILITY_MIN = 60

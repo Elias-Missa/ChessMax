@@ -777,6 +777,6 @@ def test_training_overview_covers_every_mode(tmp_path: Path) -> None:
     body = make_client(tmp_path).get("/api/training").json()
     assert set(body["modes"]) == {
         "evalhold", "defense", "endgame", "forced", "guess", "mistakes", "practice", "playout",
-        "threats",
+        "threats", "safe",
     }
     assert body["recommended"] == {}

@@ -187,3 +187,26 @@ test("a tactic that got through is found for the opponent, then stopped", async 
   await expect(status).toHaveText("No missed tactic from your games yet.");
   await expect(page).toHaveURL(/tactics=missed$/);
 });
+
+test("a move is judged safe or not, and an unsafe one has to be proved", async ({ page }) => {
+  await page.request.post("/test/safe");
+  await page.goto("/training/safe");
+  const ask = page.locator("#safe-status");
+  const button = (name) => page.locator("#board-actions").getByRole("button", { name, exact: true });
+  for (let i = 0; i < 2; i += 1) {
+    await expect(ask).toContainText("Is it safe?");
+    const queen = (await ask.textContent()).includes("Qxf6") || (await ask.textContent()).includes("Qf6");
+    await button(queen ? "Not safe" : "Safe").click();
+    if (queen) {
+      await expect(ask).toHaveText("Right, Qf6 is not safe. Play Black's answer.");
+      await move(page, "g8f6");
+      await expect(page.locator("#safe-feedback")).toContainText("Nxf6 wins a queen.");
+    } else {
+      await expect(ask).toContainText("Right, Bxc6 is safe. Nothing is lost in the end.");
+      await expect(page.locator("#safe-feedback")).toContainText("Nothing is lost in the end.");
+    }
+    if (!i) await button("Next").click();
+  }
+  await expect(page.locator("#safe-caught")).toHaveText("1 of 1");
+  await expect(page.locator("#safe-trusted")).toHaveText("1 of 1");
+});

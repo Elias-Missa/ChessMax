@@ -22,6 +22,7 @@ const emptyNote = document.getElementById("board-empty");
 const calcButton = document.getElementById("calc-toggle");
 const moveForm = document.getElementById("move-form");
 const moveInput = document.getElementById("move-input");
+const actions = document.getElementById("board-actions");
 const tagline = document.getElementById("topbar-tagline");
 
 const views = new Map();
@@ -60,7 +61,9 @@ export const board = Chessground(boardElement, {
 
 /** `view`: { tagline, position(), onMove(uci), enter(query), leave() }.
  *  `position()` returns null for an empty board, or
- *  { chess, orientation, movable: "white"|"black"|"both"|null, lastMove, shapes }. */
+ *  { chess, orientation, movable: "white"|"black"|"both"|null, lastMove, shapes }.
+ *  `actions` is an element of buttons shown right under the board, where a thumb
+ *  reaches them on a phone without scrolling. */
 export function registerView(name, view) {
   views.set(name, { ...view, element: el(`view-${name}`) });
 }
@@ -189,6 +192,8 @@ export function show(name, query = new URLSearchParams()) {
   publishHeroHeight();
   const view = views.get(name);
   tagline.textContent = view.tagline || "";
+  actions.replaceChildren(...(view.actions ? [view.actions] : []));
+  boardPanel.classList.toggle("has-actions", Boolean(view.actions));
   views.forEach((v, key) => v.element.classList.toggle("hidden", key !== name));
   refresh();
   Promise.resolve(view.enter ? view.enter(query) : null).then(refresh, (error) => {

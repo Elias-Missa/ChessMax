@@ -5,6 +5,7 @@ import { untilText } from "./practice.js";
 
 const MODES = [
   ["practice", "/training/practice", "Practice", "Everything you missed, back when it is due.", 10],
+  ["safe", "/training/safe", "Is This Safe?", "A move from your games. Does it lose something? Decide before you play it.", 10],
   ["mistakes", "/training/mistakes", "Your Mistakes", "Positions from your own games, as puzzles.", 10],
   ["threats", "/training/mistakes?tactics=allowed", "What Are They Threatening?", "Tactics that got through in your own games. Find them first, then stop them.", 10],
   ["endgame", "/training/endgame", "Endgame Arena", "Hold draws, convert wins and save losses.", 15],

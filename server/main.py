@@ -50,6 +50,7 @@ from server.puzzle_api import build_puzzle_router
 from server.training_api import build_training_router
 from server.profile_api import build_profile_router
 from server.study_api import build_study_router
+from server.safe_api import build_safe_router
 from server.sync_api import build_sync_router
 from server.daily_api import build_daily_router
 from server.openings_build_api import build_openings_router
@@ -126,6 +127,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     # Training modes (eval-hold, defense gym, guess, forced lines).
     app.include_router(build_modes_router(app))
+
+    # "Is this safe?": moves from the player's games, judged at a glance.
+    app.include_router(build_safe_router(app))
 
     # Shared spaced-repetition queue, and puzzles filtered by theme or rating.
     app.include_router(build_practice_router(app))

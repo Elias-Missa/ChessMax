@@ -42,13 +42,25 @@ class LineFacts:
     undefended: bool
 
 
-def read_line(board: chess.Board, sans: Sequence[str]) -> LineFacts | None:
-    """Play ``sans`` and count. ``None`` when the first move is not legal here."""
+def taken_by(board: chess.Board, move: chess.Move) -> int:
+    """Pawns' worth of material ``move`` wins on the spot, before any answer."""
+
+    after = board.copy(stack=False)
+    after.push(move)
+    return _balance(after, board.turn) - _balance(board, board.turn)
+
+
+def read_line(board: chess.Board, sans: Sequence[str], taken: int = 0) -> LineFacts | None:
+    """Play ``sans`` and count. ``None`` when the first move is not legal here.
+
+    ``taken`` is what the move just before the line took (``taken_by``). Without
+    it, taking back in an even trade reads as winning a piece.
+    """
 
     scratch = board.copy(stack=False)
     side = board.turn
     start = _balance(board, side)
-    gain, takes, undefended, played = 0, None, False, 0
+    gain, takes, undefended, played = -taken, None, False, 0
     for san in sans:
         try:
             move = scratch.parse_san(san)
@@ -66,7 +78,7 @@ def read_line(board: chess.Board, sans: Sequence[str]) -> LineFacts | None:
             return LineFacts(sans[0], mate, gain, takes, undefended)
         # Count only after the other side has had its chance to take back.
         if scratch.turn == side:
-            gain = _balance(scratch, side) - start
+            gain = _balance(scratch, side) - start - taken
     return LineFacts(sans[0], None, gain, takes, undefended) if played else None
 
 
@@ -89,10 +101,10 @@ def _amount(points: int) -> str:
     )
 
 
-def allowed(board_after: chess.Board, reply: Sequence[str]) -> str | None:
+def allowed(board_after: chess.Board, reply: Sequence[str], taken: int = 0) -> str | None:
     """What the opponent's best answer does. ``board_after`` has them to move."""
 
-    facts = read_line(board_after, reply)
+    facts = read_line(board_after, reply, taken)
     if facts is None:
         return None
     if facts.mate_in:
@@ -108,10 +120,10 @@ def allowed(board_after: chess.Board, reply: Sequence[str]) -> str | None:
     return f"It lets {facts.first} win {_amount(facts.gain)}."
 
 
-def does(board: chess.Board, line: Sequence[str]) -> str | None:
+def does(board: chess.Board, line: Sequence[str], taken: int = 0) -> str | None:
     """What a tactical line does, for whoever is to move: "Nxe5 wins a piece."."""
 
-    facts = read_line(board, line)
+    facts = read_line(board, line, taken)
     if not is_tactic(facts):
         return None
     if facts.mate_in:
@@ -163,10 +175,10 @@ def explain(
 
     board_after = board.copy(stack=False)
     board_after.push_uci(move_uci)
-    bad = allowed(board_after, reply_line)
+    bad = allowed(board_after, reply_line, taken_by(board, chess.Move.from_uci(move_uci)))
     good = missed(board, best_line, tags)
     parts = [bad, good or better, drop] if bad else [good or better, drop]
     return " ".join(p for p in parts if p)
 
 
-__all__ = ["LineFacts", "allowed", "does", "explain", "is_tactic", "missed", "read_line"]
+__all__ = ["LineFacts", "allowed", "does", "explain", "is_tactic", "missed", "read_line", "taken_by"]

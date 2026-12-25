@@ -7,6 +7,7 @@ import "./hold.js";
 import "./forced.js";
 import "./guess.js";
 import "./practice.js";
+import "./safe.js";
 import "./arena.js";
 import "./stats.js";
 import "./hub.js";

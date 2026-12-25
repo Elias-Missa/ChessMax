@@ -661,6 +661,39 @@ CREATE TABLE IF NOT EXISTS practice_reviews (
 );
 CREATE INDEX IF NOT EXISTS idx_practice_reviews ON practice_reviews(user_id, answered_at);
 
+-- "Is this safe?": questions made from the player's games, and the answers.
+-- ``ref`` is "game:ply", or "bank:position:move" for one made from a puzzle.
+CREATE TABLE IF NOT EXISTS safe_moves (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    ref        TEXT NOT NULL,
+    game_id    TEXT,
+    ply        INTEGER,
+    mine       INTEGER,
+    fen        TEXT NOT NULL,
+    move       TEXT NOT NULL,
+    reply      TEXT NOT NULL DEFAULT '',
+    safe       INTEGER NOT NULL,
+    UNIQUE (user_id, ref)
+);
+CREATE TABLE IF NOT EXISTS safe_games (
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    game_id    TEXT NOT NULL,
+    PRIMARY KEY (user_id, game_id)
+);
+CREATE TABLE IF NOT EXISTS safe_answers (
+    id           INTEGER PRIMARY KEY,
+    user_id      INTEGER NOT NULL REFERENCES users(id),
+    safe_move_id INTEGER NOT NULL REFERENCES safe_moves(id) ON DELETE CASCADE,
+    said_safe    INTEGER NOT NULL,
+    correct      INTEGER NOT NULL,
+    proved       INTEGER,
+    seconds      REAL,
+    answered_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_safe_answers ON safe_answers(user_id, id);
+CREATE INDEX IF NOT EXISTS idx_safe_answers_move ON safe_answers(safe_move_id);
+
 CREATE TABLE IF NOT EXISTS daily_phase_runs (
     id             INTEGER PRIMARY KEY,
     session_id     INTEGER NOT NULL,

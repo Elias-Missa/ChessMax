@@ -23,7 +23,7 @@ from typing import Any
 
 import chess
 
-from core.coach import does, is_tactic, read_line
+from core.coach import does, is_tactic, read_line, taken_by
 from server.findings import tactic_of
 
 logger = logging.getLogger("server.threats")
@@ -80,8 +80,12 @@ def _search(fen: str, analyzer: AnalysisFn) -> list[str]:
     return [str(m) for m in top[0].get("pv") or [top[0]["move"]]] if top else []
 
 
-def _wins(fen: str, line: Sequence[str]) -> bool:
-    return is_tactic(read_line(chess.Board(fen), line_san(fen, line)))
+def wins(fen: str, line: Sequence[str], taken: int = 0) -> bool:
+    return is_tactic(read_line(chess.Board(fen), line_san(fen, line), taken))
+
+
+def taken(fen: str, move: str) -> int:
+    return taken_by(chess.Board(fen), chess.Move.from_uci(move))
 
 
 def by_engine(
@@ -89,13 +93,13 @@ def by_engine(
 ) -> tuple[str, list[str]]:
     """The same reading for a mistake with no stored review."""
 
-    if _wins(fen, best_line):
+    if wins(fen, best_line):
         return MISSED, []
     after = _after(fen, move)
     if chess.Board(after).is_game_over():
         return OTHER, []
     reply = _search(after, analyzer)
-    return (ALLOWED, reply) if _wins(after, reply) else (OTHER, [])
+    return (ALLOWED, reply) if wins(after, reply, taken(fen, move)) else (OTHER, [])
 
 
 def _after(fen: str, move: str) -> str:
@@ -133,7 +137,7 @@ def sort_stored(connection: sqlite3.Connection, user_id: int) -> None:
         "WHERE user_id = ? AND tactic IS NULL", (int(user_id),),
     ).fetchall()
     for row in rows:
-        if _wins(row["fen"], str(row["solution_moves"] or row["best_move"]).split()):
+        if wins(row["fen"], str(row["solution_moves"] or row["best_move"]).split()):
             _save(connection, row["id"], tactic=MISSED)
             continue
         details = _review_details(connection, user_id, row)
@@ -205,14 +209,16 @@ def question(
         return None
     if row["standing"]:
         form, fen, line = "threat", _passed(row["fen"]), str(row["standing"]).split()
+        took = 0
     else:
         form, line = "allows", str(row["threat"]).split()
         fen = _after(row["fen"], row["user_actual_move"])
+        took = taken(row["fen"], row["user_actual_move"])
     sans = line_san(fen, line) if fen else []
     if not sans:
         return None
     return {
-        "form": form, "fen": fen, "line": line[:len(sans)], "says": does(chess.Board(fen), sans),
+        "form": form, "fen": fen, "line": line[:len(sans)], "says": does(chess.Board(fen), sans, took),
         "move_uci": row["user_actual_move"],
         "move_san": line_san(row["fen"], [row["user_actual_move"]])[0],
     }
@@ -229,7 +235,7 @@ def _work_out(connection: sqlite3.Connection, row: sqlite3.Row, analyzer: Analys
     if kind == ALLOWED and threat:
         passed = _passed(row["fen"])
         line = _search(passed, analyzer) if passed else []
-        standing = " ".join(line) if line[:1] == threat[:1] and _wins(passed, line) else ""
+        standing = " ".join(line) if line[:1] == threat[:1] and wins(passed, line) else ""
     _save(connection, row["id"], tactic=kind, threat=" ".join(threat) or None, standing=standing)
 
 
@@ -247,5 +253,5 @@ def ask_payload(asked: dict[str, Any] | None) -> dict[str, Any] | None:
 
 __all__ = [
     "ALLOWED", "MISSED", "OTHER", "SETS", "ask_payload", "by_engine", "line_san", "line_uci",
-    "of_details", "question", "sort_some", "sort_stored",
+    "of_details", "question", "sort_some", "sort_stored", "taken", "wins",
 ]

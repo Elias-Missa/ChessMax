@@ -30,7 +30,7 @@ from typing import Any
 
 import chess
 
-from core.coach import LineFacts, is_tactic, read_line
+from core.coach import LineFacts, is_tactic, read_line, taken_by
 from core.grading import MISTAKE_MIN, is_blunder
 from server.evidence import (
     CLEAR, EARLY, MAYBE, Estimate, compare_groups, compare_with_zero, jackknife, with_levels,
@@ -127,13 +127,13 @@ def is_rushed(game: Game, move: Move) -> bool:
     return usual is not None and move.spent is not None and move.spent < usual / 2
 
 
-def _line(detail: dict[str, Any]) -> LineFacts | None:
+def _line(detail: dict[str, Any], taken: int = 0) -> LineFacts | None:
     lines = detail.get("top_lines") or []
     fen, best = detail.get("fen_before"), (lines[0] or {}) if lines else {}
     if not fen or not best.get("pv_san"):
         return None
     try:
-        return read_line(chess.Board(fen), best["pv_san"])
+        return read_line(chess.Board(fen), best["pv_san"], taken)
     except ValueError:
         return None
 
@@ -144,7 +144,17 @@ def tactic_of(detail: dict[str, Any], after: dict[str, Any] | None) -> str | Non
 
     if is_tactic(_line(detail)):
         return "missed"
-    return "allowed" if after and is_tactic(_line(after)) else None
+    return "allowed" if after and is_tactic(_line(after, _taken(detail))) else None
+
+
+def _taken(detail: dict[str, Any]) -> int:
+    """What the move itself took, so that an even trade is not called a tactic."""
+
+    fen, uci = detail.get("fen_before"), detail.get("move_uci")
+    if not fen or not uci:
+        return 0
+    board, move = chess.Board(fen), chess.Move.from_uci(uci)
+    return taken_by(board, move) if move in board.legal_moves else 0
 
 
 def read_moves(rows: Sequence[Any], user_color: str) -> list[Move]:

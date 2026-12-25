@@ -235,6 +235,15 @@ def _own_tactics(connection: sqlite3.Connection) -> None:
     add_columns(connection, "users", (("study_focus", "TEXT"),))
 
 
+def _even_trades(connection: sqlite3.Connection) -> None:
+    """Taking back in an even trade was read as winning a piece. Sort those again."""
+
+    connection.execute(
+        "UPDATE mistake_puzzles SET tactic = NULL, threat = NULL, standing = NULL "
+        "WHERE tactic = 'allowed'"
+    )
+
+
 def _unusable_rows(connection: sqlite3.Connection) -> None:
     """Free the space of a cache and an index that nothing can use any more."""
 
@@ -300,6 +309,7 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (19, "reports on rated games only", _rated_reports),
     (20, "arena games on the clock", _arena_clock),
     (21, "own tactics and study focus", _own_tactics),
+    (22, "even trades are not tactics", _even_trades),
 )
 
 

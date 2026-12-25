@@ -117,6 +117,25 @@ def add_mistakes(
     return {"added": len(MISTAKES)}
 
 
+def add_safe_moves(
+    connection: sqlite3.Connection = Depends(get_connection),
+    user: sqlite3.Row = Depends(current_user),
+) -> dict[str, int]:
+    """One move that hangs the queen and one that is fine, newest first."""
+
+    connection.executemany(
+        "INSERT INTO safe_moves (user_id, ref, fen, move, reply, safe) VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            (user["id"], "t:1", "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 0 4",
+             "f3f6", "g8f6 b1c3", 0),
+            (user["id"], "t:2", "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4",
+             "b5c6", "d7c6 e1g1", 1),
+        ],
+    )
+    connection.commit()
+    return {"added": 2}
+
+
 def main() -> None:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
     with tempfile.TemporaryDirectory() as folder:
@@ -126,6 +145,7 @@ def main() -> None:
         seed_demo_positions(connection, POSITIONS)
         connection.close()
         app.router.routes.insert(0, APIRoute("/test/mistakes", add_mistakes, methods=["POST"]))
+        app.router.routes.insert(0, APIRoute("/test/safe", add_safe_moves, methods=["POST"]))
         opening_cache.FETCH_JSON = explorer
         app.state.fetch_json = chesscom
         app.state.fetch_text = lambda *_args, **_kwargs: ""  # a Lichess account without games
