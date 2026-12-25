@@ -8,6 +8,7 @@ root.innerHTML = `
   <main class="td-page">
     <h1 class="td-title" id="tdHello">Today</h1>
     <div class="td-grid">
+      <section class="td-card td-wide td-debrief" id="tdDebrief" aria-label="Look back on your last game" hidden></section>
       <section class="td-card td-main" id="tdDaily" aria-label="Daily check-in"></section>
       <section class="td-card" id="tdNext" aria-label="Next drill"></section>
       <section class="td-card" id="tdReport" aria-label="Latest report"></section>
@@ -28,6 +29,17 @@ const daily = async () => {
     <ol class="td-phases">${done}</ol>
     <p class="td-note">${day.streak.current ? `${day.streak.current} day${day.streak.current === 1 ? "" : "s"} in a row` : "No streak yet"}</p>
     <a class="td-button" href="/daily">${day.complete ? "See the calendar" : day.phases_done || day.active_phase ? "Carry on" : "Start"}</a>`;
+};
+
+const ENDED = { won: "You won", lost: "You lost", drew: "You drew" };
+const debrief = async () => {
+  const { waiting: [game] } = await api("/api/debrief");
+  el("tdDebrief").hidden = !game;
+  if (!game) return "";
+  return `<h2>Two minutes on your last game?</h2>
+    <p>${ENDED[game.outcome] || "You played"} against ${escapeHtml(game.opponent || "an opponent")}.
+      ${game.moments === 1 ? "One move" : `${game.moments} moves`} mattered most.</p>
+    <a class="td-button" href="/training/debrief?game=${encodeURIComponent(game.game_id)}">Look back</a>`;
 };
 
 const nextDrill = async () => {
@@ -89,7 +101,7 @@ el("tdGames").addEventListener("click", (event) => {
 window.__todayShow = () => {
   const hour = new Date().getHours();
   el("tdHello").textContent = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  for (const [id, fill] of [["tdDaily", daily], ["tdNext", nextDrill], ["tdReport", report], ["tdGames", games]]) {
+  for (const [id, fill] of [["tdDebrief", debrief], ["tdDaily", daily], ["tdNext", nextDrill], ["tdReport", report], ["tdGames", games]]) {
     fill().then(
       (html) => { el(id).innerHTML = html; },
       (error) => { el(id).innerHTML = `<p class="td-note">${escapeHtml(error.message)}</p>`; },

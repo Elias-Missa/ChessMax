@@ -605,6 +605,15 @@
 #puzzles-root .answer-row { display: flex; gap: 0.6rem; margin: 0.7rem auto 0; max-width: var(--board-size); }
 #puzzles-root .answer-row button { flex: 1; font-size: 1rem; margin: 0; min-height: 2.9rem; }
 #puzzles-root .answer-row button.hidden { display: none; }
+#puzzles-root .answer-row.hidden { display: none; }
+#puzzles-root .reasons { flex-wrap: wrap; gap: 0.5rem; }
+#puzzles-root .reasons button { flex: 1 1 9.5rem; font-size: 0.9rem; min-height: 2.75rem; padding: 0.4rem 0.6rem; }
+#puzzles-root .debrief-take p { margin: 0 0 0.6rem; }
+#puzzles-root .debrief-take .btn-primary { display: inline-block; text-decoration: none; }
+#puzzles-root .debrief-tally { display: grid; gap: 0.45rem; list-style: none; margin: 0.6rem 0; padding: 0; }
+#puzzles-root .debrief-tally li { align-items: center; display: grid; gap: 0.6rem; grid-template-columns: minmax(0, 1fr) 5rem 1.5rem; }
+#puzzles-root .debrief-tally i { background: linear-gradient(to right, var(--accent) calc(var(--share) * 100%), rgba(255, 255, 255, 0.1) 0); border-radius: 3px; height: 6px; }
+#puzzles-root .debrief-tally b { text-align: right; }
 #puzzles-root .answer-yes { background: rgba(68, 214, 44, 0.16); border: 1px solid rgba(68, 214, 44, 0.6); color: var(--text); }
 #puzzles-root .answer-no { background: rgba(226, 88, 88, 0.16); border: 1px solid rgba(226, 88, 88, 0.6); color: var(--text); }
 

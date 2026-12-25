@@ -694,6 +694,28 @@ CREATE TABLE IF NOT EXISTS safe_answers (
 CREATE INDEX IF NOT EXISTS idx_safe_answers ON safe_answers(user_id, id);
 CREATE INDEX IF NOT EXISTS idx_safe_answers_move ON safe_answers(safe_move_id);
 
+-- The look back after a game: which moments, whether the better move was found
+-- at the first try, and what the player says happened.
+CREATE TABLE IF NOT EXISTS debriefs (
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    game_id     TEXT NOT NULL,
+    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    finished_at TIMESTAMP,
+    PRIMARY KEY (user_id, game_id)
+);
+CREATE TABLE IF NOT EXISTS debrief_moments (
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    game_id     TEXT NOT NULL,
+    ply         INTEGER NOT NULL,
+    loss        REAL NOT NULL,
+    found       INTEGER,
+    shown       INTEGER NOT NULL DEFAULT 0,
+    reason      TEXT,
+    answered_at TIMESTAMP,
+    UNIQUE (user_id, game_id, ply)
+);
+
 CREATE TABLE IF NOT EXISTS daily_phase_runs (
     id             INTEGER PRIMARY KEY,
     session_id     INTEGER NOT NULL,

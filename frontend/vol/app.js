@@ -310,6 +310,8 @@ function paintGame() {
   byId("retryAll").textContent = count === 1 ? "Try your mistake again" : `Try your ${count} mistakes again`;
   const link = byId("exportPgn");
   show("exportPgn", Boolean(game.reviewId));
+  show("debriefGame", canKeep() && !game.sharedAs);
+  byId("debriefGame").href = `/training/debrief?game=${encodeURIComponent(game.gameId || "")}`;
   if (game.reviewId) link.href = `/api/review/${encodeURIComponent(game.reviewId)}/pgn`;
   paintShare();
 }

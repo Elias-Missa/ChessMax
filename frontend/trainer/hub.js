@@ -5,6 +5,7 @@ import { untilText } from "./practice.js";
 
 const MODES = [
   ["practice", "/training/practice", "Practice", "Everything you missed, back when it is due.", 10],
+  ["debrief", "/training/debrief", "Debrief", "The moves that decided your last game, and why you played them.", 2],
   ["safe", "/training/safe", "Is This Safe?", "A move from your games. Does it lose something? Decide before you play it.", 10],
   ["mistakes", "/training/mistakes", "Your Mistakes", "Positions from your own games, as puzzles.", 10],
   ["threats", "/training/mistakes?tactics=allowed", "What Are They Threatening?", "Tactics that got through in your own games. Find them first, then stop them.", 10],
@@ -15,7 +16,7 @@ const MODES = [
   ["guess", "/training/guess-eval", "Guess Eval", "Judge who is better, and how sharp it is.", 5],
   ["playout", "/training/playout", "Play Out", "Play any position against a human-like opponent.", 15],
 ];
-const DONE = { evalhold: "held", defense: "held", endgame: "passed", forced: "solved", guess: "within a pawn", playout: "won" };
+const DONE = { evalhold: "held", defense: "held", endgame: "passed", forced: "solved", guess: "within a pawn", playout: "won", debrief: "found at the first try" };
 
 registerView("hub", {
   tagline: "",

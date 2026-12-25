@@ -28,6 +28,7 @@ from fastapi.routing import APIRoute  # noqa: E402
 from core import openings  # noqa: E402
 from pipeline.seed_demo import DEMO_POSITIONS, DemoPosition, seed_demo_positions  # noqa: E402
 from server import db, opening_cache  # noqa: E402
+from server.reviews import GRADING_VERSION  # noqa: E402
 from server.deps import current_user, get_connection  # noqa: E402
 from server.main import create_app  # noqa: E402
 
@@ -136,6 +137,42 @@ def add_safe_moves(
     return {"added": 2}
 
 
+def add_game(
+    connection: sqlite3.Connection = Depends(get_connection),
+    user: sqlite3.Row = Depends(current_user),
+) -> dict[str, str]:
+    """A game lost just now, reviewed, with one move that mattered."""
+
+    game = f"test:{user['id']}"
+    connection.execute(
+        "INSERT INTO games (game_id, source, pgn, white_name, black_name, result, played_at) "
+        "VALUES (?, 'pgn', '1. e4 e5 2. Qh5 Nf6 0-1', 'me', 'a rival', '0-1', "
+        "strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour'))", (game,),
+    )
+    connection.execute(
+        "INSERT INTO reviews (review_id, user_id, game_id, user_color, status, depth_tier, grading_version) "
+        "VALUES (?, ?, ?, 'white', 'complete', 'shallow', ?)", (game, user["id"], game, GRADING_VERSION),
+    )
+    board = chess.Board()
+    for ply, (san, loss, best) in enumerate((
+        ("e4", 0, ["e4", "e5"]), ("e5", 0, ["e5", "Nf3"]),
+        ("Qh5", 14, ["Nf3", "Nc6"]), ("Nf6", 0, ["Nf6", "Qxe5+"]),
+    ), 1):
+        fen, move = board.fen(), board.parse_san(san)
+        board.push(move)
+        first = chess.Board(fen).parse_san(best[0]).uci()
+        connection.execute(
+            "INSERT INTO review_moves (review_id, ply, san, is_user_move, phase, classification, "
+            "win_prob, delta_w, time_spent, detail) VALUES (?, ?, ?, ?, 'opening', ?, 0.5, ?, 4, ?)",
+            (game, ply, san, ply % 2, "mistake" if loss else "best", loss, json.dumps({
+                "fen_before": fen, "fen_after": board.fen(), "move_uci": move.uci(), "eval_cp": 20,
+                "top_lines": [{"uci": first, "san": best[0], "eval_cp": 20, "pv_san": best}],
+            })),
+        )
+    connection.commit()
+    return {"game_id": game}
+
+
 def main() -> None:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
     with tempfile.TemporaryDirectory() as folder:
@@ -145,6 +182,7 @@ def main() -> None:
         seed_demo_positions(connection, POSITIONS)
         connection.close()
         app.router.routes.insert(0, APIRoute("/test/mistakes", add_mistakes, methods=["POST"]))
+        app.router.routes.insert(0, APIRoute("/test/game", add_game, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/test/safe", add_safe_moves, methods=["POST"]))
         opening_cache.FETCH_JSON = explorer
         app.state.fetch_json = chesscom

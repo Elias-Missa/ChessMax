@@ -32,6 +32,8 @@ _RESULTS = {
     "JOIN mistake_puzzles m ON c.ref = CAST(m.id AS TEXT) "
     "WHERE c.kind = 'mistake' AND m.tactic = 'allowed' AND r.user_id = ?",
     "safe": "SELECT COUNT(*), SUM(correct), MAX(answered_at) FROM safe_answers WHERE user_id = ?",
+    "debrief": "SELECT COUNT(*), SUM(found), MAX(answered_at) FROM debrief_moments "
+    "WHERE user_id = ? AND reason IS NOT NULL",
     "practice": "SELECT COUNT(*), SUM(remembered), MAX(answered_at) "
     "FROM practice_reviews WHERE user_id = ?",
     "playout": "SELECT COUNT(*), SUM(result = 'win'), MAX(timestamp) FROM playouts "

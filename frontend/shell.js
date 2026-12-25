@@ -84,6 +84,7 @@ const ROUTES = [
   row("/training", "puzzles", "hub", "training"),
   row("/training/practice", "puzzles", "practice", "training"),
   row("/training/mistakes", "puzzles", "mistakes", "training"),
+  row("/training/debrief", "puzzles", "debrief", "training"),
   row("/training/safe", "puzzles", "safe", "training"),
   row("/training/endgame", "puzzles", "endgame", "training"),
   row("/training/forced", "puzzles", "forced", "training"),
