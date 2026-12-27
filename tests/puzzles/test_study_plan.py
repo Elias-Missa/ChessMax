@@ -725,3 +725,20 @@ def test_a_loss_in_the_plan_opens_that_game(tmp_path) -> None:
     body = client.post("/api/daily/phase/review/start", json={}).json()
     review = next(p for p in body["phases"] if p["key"] == "review")
     assert review["payload"]["game_id"] and review["payload"]["ply"]
+
+
+def test_one_review_without_human_scores_does_not_hide_the_others(tmp_path) -> None:
+    connection = _connection(tmp_path)
+    ids = _seed(connection)
+    before = compute_tier1_metrics(connection, review_ids=ids)
+    lost = connection.execute(
+        "SELECT review_id, fixable_loss FROM reviews WHERE review_id = ?", (ids[0],)
+    ).fetchone()
+    connection.execute("UPDATE reviews SET fixable_loss = NULL WHERE review_id = ?", (ids[0],))
+    connection.execute("UPDATE review_moves SET findability = NULL WHERE review_id = ?", (ids[0],))
+    after = compute_tier1_metrics(connection, review_ids=ids)
+    assert after["fixable_loss"] == pytest.approx(before["fixable_loss"] - lost["fixable_loss"])
+    assert after["fixable_sample_size"] == before["fixable_sample_size"] - 1
+    assert after["pro"]["headline"]["elo_left_on_board"]["basis"] == "mixed"
+    connection.execute("UPDATE reviews SET fixable_loss = NULL")
+    assert compute_tier1_metrics(connection, review_ids=ids)["fixable_loss"] is None

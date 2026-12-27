@@ -20,7 +20,7 @@
 - `position_cache` is keyed by position, halfmove clock, available reversible moves, settings **and engine version** (`Engine.version`). An engine that does not say its version is not cached.
 - `/analyze/*` (used without an account, and by the browser extension) streams and stores nothing. `server/reviews.py:analyze_and_store` is the stored path. **Both must be fed** when a review gains a field.
 - A finished review is returned as it is. New stored fields do not appear on old rows until they are regraded or made again.
-- `server/recovery.py` closes jobs that a restart cut off. `server/game_sync.py` brings in new games of linked accounts (`/api/sync`), at most every 3 hours, quick tier.
+- `server/recovery.py` closes jobs that a restart cut off. `server/game_sync.py` brings in new games of linked accounts (`/api/sync`), at most every 3 hours, quick tier. The sync date moves on even when a game cannot be reviewed: that game waits in `sync_failures` and is tried in the next two syncs. A sync cut off by a restart is `interrupted`, so that the next one also makes the missing practice cards.
 
 `opening_name` and `eco_code` (`server/reviews.py`) read what each site sends: Lichess has `[Opening]`; Chess.com has `[ECOUrl]`, and puts the opening's *address* in its API `eco` field, so the code must come from the PGN. `python -m scripts.backfill_openings` repairs old rows.
 

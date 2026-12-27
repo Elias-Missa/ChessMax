@@ -135,10 +135,7 @@ def build_practice_router(app: FastAPI) -> APIRouter:
     ) -> dict[str, bool]:
         card = _card(connection, user, card_id)
         with connection:
-            connection.execute(
-                "UPDATE practice_cards SET muted = 0, retired = 0 WHERE id = ? AND muted = 1",
-                (card["id"],),
-            )
+            practice.restore(connection, int(user["id"]), int(card["id"]))
         _sync(connection, int(user["id"]))
         return {"ok": True}
 
@@ -164,11 +161,10 @@ def build_practice_router(app: FastAPI) -> APIRouter:
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        if not body.missed:
-            # Explicitly saving a position again reverses an earlier removal.
-            connection.execute("UPDATE practice_cards SET muted = 0, retired = 0 WHERE id = ?", (card_id,))
+        # Saved again, or missed again: either way the page says it comes back.
+        practice.restore(connection, int(user["id"]), card_id)
         if body.missed:
-            practice.record(connection, int(user["id"]), card_id, remembered=False)
+            practice.record(connection, int(user["id"]), card_id, remembered=False, source="review")
         connection.commit()
         return {"card_id": card_id}
 

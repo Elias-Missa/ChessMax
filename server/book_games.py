@@ -148,7 +148,8 @@ def count_as_practice(connection: sqlite3.Connection, user_id: int) -> int:
                     continue
                 known = uci in str(card["accepted"]).split()
                 practice.record(
-                    connection, user_id, card["id"], remembered=known, move=uci, now=played_at
+                    connection, user_id, card["id"], remembered=known, move=uci, now=played_at,
+                    source="game",
                 )
                 card["last_at"] = played_at.isoformat()
                 moved += 1

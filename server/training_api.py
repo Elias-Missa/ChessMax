@@ -78,14 +78,17 @@ def recommended(connection: sqlite3.Connection, user_id: int) -> dict[str, dict[
 
 
 def learning(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
-    """First tries on game decisions and recall after a week apart are distinct."""
+    """First tries on game decisions and recall after a week apart are distinct.
+
+    Recall counts only cards the player was asked, not feed misses or moves of games.
+    """
     decisions = connection.execute(
         "SELECT COUNT(found), SUM(found) FROM debrief_moments WHERE user_id = ? "
         "AND answered_at >= datetime('now', '-30 days')", (user_id,),
     ).fetchone()
     recall = connection.execute(
         "SELECT COUNT(*), SUM(remembered) FROM practice_reviews WHERE user_id = ? "
-        "AND elapsed_days >= 7 AND datetime(answered_at) >= datetime('now', '-30 days')",
+        "AND source = 'practice' AND elapsed_days >= 7 AND datetime(answered_at) >= datetime('now', '-30 days')",
         (user_id,),
     ).fetchone()
     last = connection.execute(
