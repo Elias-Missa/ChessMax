@@ -21,7 +21,7 @@ import chess
 
 from core.evaluation import win_prob_cp
 from core.grading import GOOD_MAX, MISTAKE_MIN
-from server import findings, practice, threats
+from server import findings, ideas, practice, threats
 from server.insights_metrics import load_run_rows
 from server.reviews import move_notes
 
@@ -43,11 +43,13 @@ REASONS = {
     "unsure": "I’m not sure",
 }
 
-#: What to do next, by reason: a habit for the next game, and an exercise.
+#: What to do next, by reason: a habit for the next game, and an exercise. No two
+#: reasons share an exercise, or giving a reason would change nothing.
 ADVICE = {
+    # Better with the player's own mistakes of the kind missed: see ``_unseen``.
     "unseen": (
-        "Before you play a move, look at every check, capture and threat the other side would have after it.",
-        "/training/safe", "Is this safe?",
+        "Before you play a move, look at every check, capture and threat, yours and theirs.",
+        "/puzzles", "Puzzles",
     ),
     "misjudged": (
         "When a line looks good or bad, go one move further before you decide.",
@@ -260,12 +262,12 @@ def try_move(
             (int(right), int(shown), row["id"]),
         )
         if shown:
-            _keep(connection, user_id, row, played, next(iter(moves.good(index).values()))[0])
+            _keep(connection, user_id, row, played, next(iter(moves.good(index).values())))
     return {"right": right, "answer": _answer(moves, index) if shown else None}
 
 
 def _keep(
-    connection: sqlite3.Connection, user_id: int, row: sqlite3.Row, played: findings.Move, best: str
+    connection: sqlite3.Connection, user_id: int, row: sqlite3.Row, played: findings.Move, best: list[str]
 ) -> None:
     """Put the position in the practice queue, unless the game's sync already did."""
 
@@ -275,7 +277,7 @@ def _keep(
         return
     practice.add_card(
         connection, user_id, kind=practice.REVIEW, ref=f"debrief:{row['game_id']}:{row['ply']}",
-        fen=str(played.fen), line=[best], title="From a game you looked back on",
+        fen=str(played.fen), line=ideas.lesson_line(str(played.fen), best), title="From a game you looked back on",
         note=f"You played {played.san}.",
     )
 
@@ -314,12 +316,45 @@ def ending(connection: sqlite3.Connection, user_id: int, game_id: str) -> dict[s
     top = said.most_common(1)[0][0] if said else None
     advice = None
     if top:
-        habit, route, drill = ADVICE[top]
+        habit, route, drill = _unseen(connection, user_id, game_id) if top == "unseen" else ADVICE[top]
         advice = {"reason": top, "habit": habit, "route": route, "drill": drill}
     return {
         "advice": advice, "tally": tally(connection, user_id),
         "next": next(iter(waiting(connection, user_id, 1)), None),
     }
+
+
+#: Not seeing one's own chance and not seeing the opponent's are trained apart.
+_UNSEEN = {
+    threats.ALLOWED: (
+        "Before you play a move, look at every check, capture and threat the other side would have after it.",
+        "/training/mistakes?tactics=allowed", "What are they threatening?",
+    ),
+    threats.MISSED: (
+        "Before you settle on a move, look at every check, capture and threat you have yourself.",
+        "/training/mistakes?tactics=missed", "Tactics you missed",
+    ),
+}
+
+
+def _unseen(connection: sqlite3.Connection, user_id: int, game_id: str) -> tuple[str, str, str]:
+    """The exercise for what was not seen in this game: the costliest moment decides.
+
+    The player's own positions of that kind, once there are any to practise.
+    """
+
+    review = _review(connection, user_id, game_id)
+    moves = _Moves(connection, review) if review is not None else None
+    sets = practice.summary(connection, user_id)["mistake_sets"]
+    for row in connection.execute(
+        "SELECT ply FROM debrief_moments WHERE user_id = ? AND game_id = ? AND reason = 'unseen' "
+        "ORDER BY loss DESC", (user_id, game_id),
+    ):
+        index = moves.at.get(int(row["ply"])) if moves is not None else None
+        kind = moves.moves[index].tactic if moves is not None and index is not None else None
+        if kind in _UNSEEN and sets[kind]["total"]:
+            return _UNSEEN[kind]
+    return ADVICE["unseen"]
 
 
 def tally(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:

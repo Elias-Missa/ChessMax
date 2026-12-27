@@ -626,6 +626,19 @@ function finishRetry(text) {
   byId("retryText").textContent = `${text} Line: ${(ply.lines[0].pv_san || []).join(" ")}${retry.missed && canKeep() ? ". It will come back in Practice." : ""}`;
 }
 
+/** The engine's line as coordinates, as far as it can be replayed. */
+function lineUci(fen, line) {
+  const chess = new window.Chess(fen);
+  const out = [];
+  for (const san of (line.pv_san || []).slice(0, 12)) {
+    let move = null;
+    try { move = chess.move(san); } catch { /* the line ends here */ }
+    if (!move) break;
+    out.push(move.from + move.to + (move.promotion || ""));
+  }
+  return out[0] === line.uci ? out : [line.uci];
+}
+
 /** Put the position in the practice queue. */
 function keep(ply, missed) {
   if (!canKeep()) return Promise.resolve();
@@ -633,7 +646,7 @@ function keep(ply, missed) {
   return api("/api/practice", {
     method: "POST",
     body: {
-      fen: ply.fenBefore, line: [ply.lines[0].uci], missed,
+      fen: ply.fenBefore, line: lineUci(ply.fenBefore, ply.lines[0]), missed,
       ref: `${game.gameId}:${game.plies.indexOf(ply) + 1}`,
       title: `${white} – ${black}, move ${parseInt(moveLabel(ply.fenBefore), 10)}`.slice(0, 120),
       note: `You played ${ply.san}. ${ply.review?.coach || ""}`.trim().slice(0, 500),

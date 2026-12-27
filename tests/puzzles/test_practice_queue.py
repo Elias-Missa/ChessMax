@@ -83,7 +83,10 @@ def test_a_nearly_equal_move_counts_and_a_missing_engine_does_not_break(tmp_path
 def test_a_longer_line_is_walked_move_by_move(tmp_path: Path) -> None:
     client = make_client(tmp_path)
     client.app.state.analyze_fn = engine({})
-    card_id = flag(client, line=["e2e4", "e7e5", "g1f3", "b8c6"])
+    with db.connect(tmp_path / "trainer.db") as connection:
+        card_id = practice.add_card(
+            connection, 1, kind="review", ref="a", fen=START, line=["e2e4", "e7e5", "g1f3", "b8c6"]
+        )
     first = client.post(f"/api/practice/{card_id}/attempt", json={"move": "e2e4"}).json()
     assert first["status"] == "continue" and first["reply_san"] == "e5"
     last = client.post(f"/api/practice/{card_id}/attempt", json={"move": "g1f3"}).json()

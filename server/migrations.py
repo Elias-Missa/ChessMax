@@ -308,6 +308,28 @@ def _answer_sources(connection: sqlite3.Connection) -> None:
     connection.execute("UPDATE practice_cards SET retired = 0 WHERE muted = 1")
 
 
+def _ideas(connection: sqlite3.Connection) -> None:
+    """Name mistakes by idea, and let their cards ask for the whole line that wins."""
+
+    from server.ideas import lesson_line
+
+    add_columns(connection, "mistake_puzzles", (("idea", "TEXT"),))
+    for card_id, fen, line, solution in connection.execute(
+        "SELECT c.id, c.fen, c.line, m.solution_moves FROM practice_cards c "
+        "JOIN mistake_puzzles m ON c.ref = CAST(m.id AS TEXT) AND c.user_id = m.user_id "
+        "WHERE c.kind = 'mistake' AND m.solution_moves IS NOT NULL"
+    ).fetchall():
+        try:
+            asked = lesson_line(fen, solution.split())
+        except ValueError:
+            continue
+        # Only ever longer: the first move stays what the player already learned.
+        if len(asked) > 1 and asked[0] == line:
+            connection.execute(
+                "UPDATE practice_cards SET line = ?, step = 0 WHERE id = ?", (" ".join(asked), card_id)
+            )
+
+
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "accounts and insight stages", _accounts_and_insight_stage),
     (2, "stable puzzle ids", _puzzle_identity),
@@ -333,6 +355,7 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (22, "even trades are not tactics", _even_trades),
     (23, "saved puzzle decisions and practice removals", _training_results),
     (24, "where practice answers come from", _answer_sources),
+    (25, "ideas behind mistakes, and cards that ask for the whole line", _ideas),
 )
 
 

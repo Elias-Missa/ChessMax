@@ -197,6 +197,69 @@ test("a tactic that got through is found for the opponent, then stopped", async 
   await expect(page).toHaveURL(/tactics=missed$/);
 });
 
+const IDEAS = require("../../core/constants/idea_positions.json");
+
+/** Answer the card on the board, then open the new position with the same idea. */
+async function followUp(page, moves) {
+  const view = page.locator("#view-mistakes");
+  const status = view.locator("[data-el=status]");
+  let answered;
+  for (const [i, uci] of moves.entries()) {
+    if (i) await expect(status).toHaveText(/^Right\./);
+    answered = page.waitForResponse(/\/attempt$/);
+    await move(page, uci);
+    await answered;
+  }
+  const { idea, follow_up: position } = await (await answered).json();
+  await expect(status).toHaveText("Correct.");
+  await expect(view.locator("[data-el=feedback]")).toContainText(`The idea: ${idea}.`);
+  await view.getByRole("button", { name: "Same idea, new position" }).click();
+  await expect(view.locator("[data-el=kind]")).toHaveText("Same idea, new position");
+  await expect(view.locator("[data-el=remove]")).toBeHidden();
+  const line = Object.values(IDEAS).filter(Array.isArray).flat().find((e) => e.fen === position.fen).line.split(" ");
+  return { view, status, position, line };
+}
+
+test("a remembered tactic is asked to its end, then again on a new board", async ({ page }) => {
+  await page.request.post("/test/remembered");
+  await page.goto("/training/mistakes?tactics=missed");
+  await expect(page.locator("#view-mistakes [data-el=status]")).toHaveText("Black to move. Find 2 moves.");
+  const { view, status, position, line } = await followUp(page, ["e4d2", "d2b3"]);
+  await expect(status).toContainText("A new position with the same idea.");
+  const black = position.side_to_move === "b";
+  await expect(page.locator("#board")).toHaveClass(black ? /orientation-black/ : /orientation-white/);
+  for (let i = 0; i < line.length; i += 2) {
+    if (i) await expect(status).toHaveText("Right. Find the next move.");
+    const answered = page.waitForResponse(/\/attempt$/);
+    await move(page, line[i]);
+    await answered;
+  }
+  await expect(status).toHaveText("Correct.");
+  await expect(view.locator("[data-el=feedback]")).toContainText("The idea: a fork.");
+  await view.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(status).toHaveText("All caught up here. They come back when they are due.");
+});
+
+test("an allowed tactic comes back on a new board, seen from the side it happens to", async ({ page }) => {
+  await page.request.post("/test/remembered");
+  await page.goto("/training/mistakes?tactics=allowed");
+  await expect(page.locator("#view-mistakes [data-el=status]")).toContainText("What does it allow?");
+  const { view, status, position, line } = await followUp(page, ["d8h4", "e2e4"]);
+  const [them, you] = position.side_to_move === "w" ? ["White", "Black"] : ["Black", "White"];
+  await expect(status).toHaveText(`You are ${you} and have just moved. What does it allow? Play ${them}'s move.`);
+  await expect(page.locator("#board")).toHaveClass(new RegExp(`orientation-${you.toLowerCase()}`));
+  const other = await page.evaluate(([fen, best]) => (
+    new window.Chess(fen).moves({ verbose: true }).map((m) => m.from + m.to)
+      .find((uci, _i, all) => uci.slice(0, 2) !== best.slice(0, 2) && all.filter((u) => u === uci).length === 1)
+  ), [position.fen, line[0]]);
+  await move(page, other);
+  await expect(status).toHaveText("Missed.");
+  await expect(view.locator("[data-el=feedback]")).toContainText("It is in Practice now.");
+  await expect(view.locator("[data-el=next]")).toHaveText("Next");
+  const { summary } = await (await page.request.get("/api/practice/next")).json();
+  expect(summary.by_kind.puzzle.total).toBe(1);
+});
+
 test("a move is judged safe or not, and an unsafe one has to be proved", async ({ page }) => {
   await page.request.post("/test/safe");
   await page.goto("/training/safe");

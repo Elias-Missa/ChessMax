@@ -247,6 +247,7 @@ CREATE TABLE IF NOT EXISTS mistake_puzzles (
     tactic TEXT,                             -- allowed|missed|other; null until sorted
     threat TEXT,                             -- the opponent's answer, UCI, when allowed
     standing TEXT,                           -- the same threat before the move; '' for none
+    idea TEXT,                               -- key of ideas.IDEAS; '' for none, null until named
     solved INTEGER NOT NULL DEFAULT 0,
     attempts INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -676,6 +677,28 @@ CREATE TABLE IF NOT EXISTS practice_reviews (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_practice_reviews ON practice_reviews(user_id, answered_at);
+
+-- A new position with the idea of a mistake the player remembered
+-- (server/followups.py). Kept unanswered ones too: they have been seen.
+CREATE TABLE IF NOT EXISTS idea_followups (
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    card_id     INTEGER NOT NULL,            -- the card that was remembered
+    idea        TEXT NOT NULL,
+    against     INTEGER NOT NULL,            -- 1: seen from the side it happens to
+    source      TEXT NOT NULL,               -- bank|bundled
+    ref         TEXT NOT NULL,               -- positions.id, or "lichess:" and the puzzle
+    fen         TEXT NOT NULL,
+    line        TEXT NOT NULL,
+    last_move   TEXT,
+    rating      INTEGER,
+    step        INTEGER NOT NULL DEFAULT 0,
+    solved      INTEGER,                     -- null until answered
+    move        TEXT,
+    created_at  TEXT NOT NULL,
+    answered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_idea_followups ON idea_followups(user_id, idea, created_at);
 
 -- "Is this safe?": questions made from the player's games, and the answers.
 -- ``ref`` is "game:ply", or "bank:position:move" for one made from a puzzle.

@@ -23,7 +23,7 @@ import chess
 
 from core.grading import GOOD_MAX
 from core.schedule import RELEARN_AFTER, Memory, next_due, review
-from server import threats
+from server import ideas, threats
 from server.evalcheck import check_eval_drop
 
 logger = logging.getLogger("server.practice")
@@ -352,57 +352,73 @@ def answer(
             return _answer_threat(connection, user_id, card, asked, move_uci, analyzer)
         step = 0
     line = str(card["line"]).split()
-    board = chess.Board(card["fen"])
+    game = _game_of(connection, card)
+    played = play_line(
+        str(card["fen"]), line, step, move_uci, analyzer,
+        accepted=str(card["accepted"] or "").split(), barred=game.get("game_move_uci"),
+        # A repertoire card asks what *you* chose, so another good move is not it.
+        exact=card["kind"] == REPERTOIRE,
+    )
+    if played["status"] == "continue":
+        with connection:
+            connection.execute(
+                "UPDATE practice_cards SET step = ? WHERE id = ?", (played["step"], card["id"])
+            )
+        return {"card_id": int(card["id"]), **played}
+    due = record(
+        connection, user_id, int(card["id"]), remembered=played["status"] == "solved", move=move_uci
+    )
+    return {
+        **played, "card_id": int(card["id"]), "note": card["note"], "due_at": due, **game,
+        # The game went wrong at the first move, whichever move ended the card.
+        "first_san": _line_san(str(card["fen"]), line[:1])[0] if step else None,
+    }
+
+
+def play_line(
+    fen: str,
+    line: Sequence[str],
+    step: int,
+    move_uci: str,
+    analyzer: AnalysisFn | None,
+    *,
+    accepted: Sequence[str] = (),
+    barred: str | None = None,
+    exact: bool = False,
+) -> dict[str, Any]:
+    """Judge the player's move at ``step`` of a line. Stores nothing.
+
+    ``continue`` comes with the reply; ``solved`` and ``failed`` end the line. A
+    move as good as the listed one solves it, unless ``exact``. ``accepted`` and
+    ``barred`` are about the first move. ``ValueError`` for an illegal move.
+    """
+
+    board = chess.Board(fen)
     for uci in line[:step]:
         board.push_uci(uci)
     move = chess.Move.from_uci(move_uci)
     if move not in board.legal_moves:
         raise ValueError(f"Illegal move for position: {move_uci}")
-
-    expected = line[step]
-    asked = board.fen()
-    best_san = board.san(chess.Move.from_uci(expected))
-    played_san = board.san(move)
-    listed = move_uci == expected or (
-        step == 0 and move_uci in str(card["accepted"] or "").split()
-    )
+    expected, asked = line[step], board.fen()
+    best_san, played_san = board.san(chess.Move.from_uci(expected)), board.san(move)
     board.push(move)
-    alternative = False
-    game = _game_of(connection, card)
-    if not listed and move_uci != game.get("game_move_uci"):
-        # A repertoire card asks what *you* chose, so another good move is not it.
-        alternative = card["kind"] != REPERTOIRE and (
-            board.is_checkmate() or bool(near_best(asked, move_uci, analyzer))
-        )
-
     if move_uci == expected and step + 2 < len(line):
         reply = chess.Move.from_uci(line[step + 1])
         reply_san = board.san(reply)
         board.push(reply)
-        with connection:
-            connection.execute(
-                "UPDATE practice_cards SET step = ? WHERE id = ?", (step + 2, card["id"])
-            )
         return {
-            "status": "continue", "card_id": int(card["id"]), "step": step + 2,
+            "status": "continue", "step": step + 2,
             "reply_uci": reply.uci(), "reply_san": reply_san, "fen": board.fen(),
         }
-
-    solved = listed or alternative
-    due = record(connection, user_id, int(card["id"]), remembered=solved, move=move_uci)
+    listed = move_uci == expected or (step == 0 and move_uci in accepted)
+    alternative = not listed and not exact and not (step == 0 and move_uci == barred) and (
+        board.is_checkmate() or bool(near_best(asked, move_uci, analyzer))
+    )
     return {
-        "status": "solved" if solved else "failed",
-        "card_id": int(card["id"]),
-        "alternative": alternative,
-        "played_san": played_san,
-        "best_uci": expected,
-        "best_san": best_san,
-        "position": asked,
-        "line_uci": line[step:],
-        "line_san": _line_san(asked, line[step:]),
-        "note": card["note"],
-        "due_at": due,
-        **game,
+        "status": "solved" if listed or alternative else "failed",
+        "alternative": alternative, "played_san": played_san,
+        "best_uci": expected, "best_san": best_san, "position": asked,
+        "line_uci": list(line[step:]), "line_san": _line_san(asked, line[step:]),
     }
 
 
@@ -552,10 +568,15 @@ def card_payload(card: sqlite3.Row) -> dict[str, Any]:
 
 
 def card_for_mistake(connection: sqlite3.Connection, row: sqlite3.Row) -> int:
+    """Asks for the whole line when the best move was a tactic, else for one move."""
+
+    line = str(row["solution_moves"] or "").split()
+    if line[:1] != [row["best_move"]]:
+        line = [row["best_move"]]
     opponent = row["opponent"] or "an opponent"
     return add_card(
         connection, int(row["user_id"]), kind=MISTAKE, ref=str(row["id"]),
-        fen=row["fen"], line=[row["best_move"]],
+        fen=row["fen"], line=ideas.lesson_line(row["fen"], line),
         title=f"From your game against {opponent}", note=row["caption"] or "",
     )
 
@@ -579,6 +600,7 @@ def sync_mistakes(connection: sqlite3.Connection, user_id: int) -> None:
             except ValueError:
                 logger.warning("mistake %s has an unplayable solution", row["id"])
     threats.sort_stored(connection, user_id)
+    ideas.name_stored(connection, user_id)
 
 
 def sync_repertoire(connection: sqlite3.Connection, user_id: int) -> None:
@@ -640,15 +662,19 @@ def add_failed_puzzle(
     """A puzzle missed in the feed comes back in the queue, removed before or not."""
 
     line = str(position["solution_moves"] or "").split() or ([best_uci] if best_uci else [])
-    if not line:
-        return
+    if line:
+        add_missed(connection, user_id, str(position["id"]), position["fen"], line, "A puzzle you missed")
+
+
+def add_missed(
+    connection: sqlite3.Connection, user_id: int, ref: str, fen: str, line: Sequence[str], title: str
+) -> None:
+    """Queue a puzzle as missed just now. Commits."""
+
     try:
-        card_id = add_card(
-            connection, user_id, kind=PUZZLE, ref=str(position["id"]),
-            fen=position["fen"], line=line, title="A puzzle you missed",
-        )
+        card_id = add_card(connection, user_id, kind=PUZZLE, ref=ref, fen=fen, line=line, title=title)
     except ValueError:
-        logger.warning("puzzle %s has an unplayable solution", position["id"])
+        logger.warning("puzzle %s has an unplayable solution", ref)
         return
     restore(connection, user_id, card_id)
     record(connection, user_id, card_id, remembered=False, source="feed")
@@ -656,7 +682,7 @@ def add_failed_puzzle(
 
 __all__ = [
     "KINDS", "MISTAKE", "NEAR_BEST_WIN_LOSS", "PUZZLE", "REPERTOIRE", "REVIEW",
-    "add_card", "add_failed_puzzle", "answer", "begin", "card_for_mistake", "card_payload",
-    "get_card", "near_best", "next_card", "now_text", "record", "restore", "retire", "skip", "summary",
-    "sync_mistakes", "sync_repertoire",
+    "add_card", "add_failed_puzzle", "add_missed", "answer", "begin", "card_for_mistake", "card_payload",
+    "get_card", "near_best", "next_card", "now_text", "play_line", "record", "restore", "retire", "skip",
+    "summary", "sync_mistakes", "sync_repertoire",
 ]

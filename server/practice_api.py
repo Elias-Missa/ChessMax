@@ -8,7 +8,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from server import practice, threats
+from server import followups, ideas, practice, threats
 from server.deps import current_user, get_connection
 from server.position_bank import random_positions
 
@@ -24,6 +24,7 @@ class FlagRequest(BaseModel):
     """A position worth coming back to, usually from Game Review."""
 
     fen: str = Field(min_length=8, max_length=120)
+    #: The engine's line. The card asks for the part of it that wins something.
     line: list[str] = Field(min_length=1, max_length=12)
     title: str = Field(default="", max_length=120)
     note: str = Field(default="", max_length=500)
@@ -49,6 +50,12 @@ def build_practice_router(app: FastAPI) -> APIRouter:
         if card is None:
             raise HTTPException(status_code=404, detail="Card not found")
         return card
+
+    def _followup(connection: sqlite3.Connection, user: sqlite3.Row, followup_id: int) -> sqlite3.Row:
+        row = followups.get(connection, int(user["id"]), followup_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Position not found")
+        return row
 
     @router.get("/practice/summary")
     def get_summary(
@@ -115,7 +122,36 @@ def build_practice_router(app: FastAPI) -> APIRouter:
                     "solved = MAX(solved, ?) WHERE id = ? AND user_id = ?",
                     (int(result["status"] == "solved"), int(card["ref"]), int(user["id"])),
                 )
+        if result["status"] != "continue":
+            idea = followups.idea_of_card(connection, card)[0]
+            result["idea"] = ideas.IDEAS[idea].name if idea else None
+            result["follow_up"] = (
+                followups.offer(connection, user, card) if result["status"] == "solved" else None
+            )
         return result
+
+    @router.get("/practice/followup/{followup_id}")
+    def get_followup(
+        followup_id: int,
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> dict[str, Any]:
+        return followups.begin(connection, _followup(connection, user, followup_id))
+
+    @router.post("/practice/followup/{followup_id}/attempt")
+    def post_followup(
+        followup_id: int,
+        body: MoveRequest,
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> dict[str, Any]:
+        row = _followup(connection, user, followup_id)
+        try:
+            return followups.answer(
+                connection, int(user["id"]), row, body.move, app.state.analyze_fn
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.post("/practice/{card_id}/skip")
     def post_skip(
@@ -157,7 +193,7 @@ def build_practice_router(app: FastAPI) -> APIRouter:
         try:
             card_id = practice.add_card(
                 connection, int(user["id"]), kind=practice.REVIEW, ref=body.ref,
-                fen=body.fen, line=body.line, title=body.title, note=body.note,
+                fen=body.fen, line=ideas.lesson_line(body.fen, body.line), title=body.title, note=body.note,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
