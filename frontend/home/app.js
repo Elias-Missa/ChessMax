@@ -11,13 +11,7 @@
 const root = document.getElementById("home-root");
 
 if (root) {
-  // Chromium on Windows reports `prefers-reduced-motion: reduce` whenever
-  // window animations are off (`MinAnimate=0` — a common performance tweak,
-  // not a vestibular request). Honouring that froze every CSS animation and
-  // paused the Opera replay in Chrome/Edge, while Cursor's preview (which
-  // does not inherit the flag) looked alive. Motion is the point of this
-  // page; the replay toggle still pauses the board if you want it still.
-  const reduceMotion = false;
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const $ = (id) => document.getElementById(id);
 
   // Opting the page into its entry animations. Nothing in the stylesheet hides

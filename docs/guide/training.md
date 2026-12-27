@@ -9,11 +9,11 @@ A mode with buttons passes them as `actions`: they stand directly under the boar
 ## Puzzles
 
 - `GET /api/puzzle/next` and `/hint` have the same shape for tactical and quiet positions: **never tell the player which kind it is before the move**. `test_next_puzzle_hides_classification` guards it.
-- Tactical: the move is checked against `solution_moves` on the server, step by step. A correct move never calls Stockfish. A different move is checked before it fails: any mate counts, and so does a move that wins just as clearly. Quiet: one Stockfish search, graded by loss.
+- Tactical: the move is checked against `solution_moves` on the server, step by step. A correct move never calls Stockfish. A different move is checked before it fails: any mate counts, and so does a move that wins just as clearly. Quiet moves use Stockfish and the review cutoffs in winning-chance points. The saved decision drives stats. Only legacy attempts use the previous centipawn threshold.
 - `/attempt` answers `continue`, `solved`, `failed` or `graded`. Only the first try is rated.
 - Ratings are Glicko-2 (`core/rating.py`), apart for tactics and quiet moves (`server/puzzle_rating.py`). `users.rating` is their certainty-weighted mean and is what the rest of the app reads.
-- Mix (`server/selection.py`): half tactical, half quiet; with openings chosen 40/20/40. The last 50 attempts are left out.
-- `server/position_bank.py` picks random rows without `ORDER BY RANDOM()` and without reading the table: keep it that way, the bank has millions of rows.
+- Mix (`server/selection.py`): half tactical, half quiet; with openings chosen 40/20/40. Each bucket uses its own rating. Prefer positions outside the last 50 attempts. An exhausted bank can offer the least recent eligible one again. The existing 90-day rating window still applies.
+- `server/position_bank.py` probes exact row IDs for dense selections. Rare filters can use a single reservoir sampling pass. Small banks sample eligible IDs directly. Avoid sorting the whole table.
 
 ## Practice queue (`server/practice.py`, `core/schedule.py`)
 
@@ -38,7 +38,9 @@ A move really played in the player's games, by either side: is it safe? `unsafe`
 
 ## Debrief (`server/debrief.py`)
 
-Up to three moments of a game from the last seven days: find the better move, then say why the other one was played. The reasons are the player's own words, so they are shown as "you said" and never as a finding. Each leads to one habit and one exercise (`ADVICE`).
+Up to three moments of a game from the last seven days: find the better move, then say why the other one was played. The reasons are the player's own words, so they are shown as "you said" and never as a finding. Each named reason leads to one habit and one exercise (`ADVICE`). Before an answer, hide the original move and arrows. Afterwards, `punish_uci` shows the game move followed by a legal engine reply where available.
+
+The king safety exercise is in `server/king_safety.py` and `frontend/today/lesson.js`. Keep example IDs stable because first answers are keyed to them. See [the personal training roadmap](../personal-training.md) for the measurement rules.
 
 ## Middlegame plans (`core/structures.py`, `server/plans.py`)
 

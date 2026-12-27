@@ -8,13 +8,17 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from server import debrief
+from server import debrief, king_safety
 from server.deps import current_user, get_connection
 
 
 class MoveRequest(BaseModel):
     #: Left out by a player who wants to be shown.
     move: str | None = Field(default=None, min_length=4, max_length=5)
+
+
+class SafetyRequest(BaseModel):
+    allows: bool
 
 
 class ReasonRequest(BaseModel):
@@ -41,6 +45,30 @@ def build_debrief_router(app: FastAPI) -> APIRouter:
             "tally": debrief.tally(connection, user_id),
             "reasons": debrief.REASONS,
         }
+
+    @router.get("/safety")
+    def safety(
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> dict[str, Any]:
+        return king_safety.lesson(connection, int(user["id"]))
+
+    @router.post("/safety/{example}")
+    def answer_safety(
+        example: str, body: SafetyRequest,
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> dict[str, Any]:
+        if example not in king_safety.EXAMPLES:
+            raise HTTPException(status_code=404, detail="Unknown example.")
+        return king_safety.answer(connection, int(user["id"]), example, body.allows)
+
+    @router.get("/safety/games")
+    def safety_in_games(
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> dict[str, Any]:
+        return king_safety.check_games(connection, int(user["id"]))
 
     @router.get("/game")
     def one_game(

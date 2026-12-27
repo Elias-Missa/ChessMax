@@ -57,8 +57,12 @@ test("a miss names the answer, is saved, and comes back in practice", async ({ p
 });
 
 test("skipping gives another position and is not counted", async ({ page }) => {
+  const first = page.waitForResponse(/\/api\/puzzle\/next/);
   await open(page, "/puzzles");
+  const id = (await (await first).json()).position_id;
+  const second = page.waitForResponse(/\/api\/puzzle\/next/);
   await page.locator("#skip-button").click();
+  expect((await (await second).json()).position_id).not.toBe(id);
   await expect(page.locator("#status")).toContainText("Find the best move");
   await expect(page.locator("#session-seen")).toHaveText("0");
 });
@@ -216,11 +220,14 @@ test("a lost game is looked back on in two minutes", async ({ page }) => {
   await page.goto("/");
   await page.locator("#tdDebrief").getByRole("link", { name: "Look back" }).click();
   const status = page.locator("#debrief-status");
-  await expect(status).toHaveText("Move 2: you played Qh5 after 4 seconds. What was better?");
+  await expect(status).toHaveText("Move 2 · White to play. What would you choose?");
   await move(page, "h2h4");
   await expect(status).toHaveText("Not h4. Try once more, or ask to be shown.");
   await move(page, "g1f3");
   await expect(status).toHaveText("Yes, Nf3. Why did you play Qh5?");
+  await expect(page.locator("#debrief-feedback")).toContainText("Qh5");
+  await page.getByRole("button", { name: "Play the reply" }).click();
+  await page.getByRole("button", { name: "Play the better line" }).click();
   await page.locator("#board-actions").getByRole("button", { name: "I moved too fast" }).click();
   await expect(status).toContainText("For your next game: Once you have chosen a move");
   await expect(page.locator("#debrief-end")).toContainText("Because you said: I moved too fast.");

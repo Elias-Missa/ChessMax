@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from server import practice, study_progress
+from server import debrief, king_safety, practice, study_progress
 from server.deps import current_user, get_connection
 from server.insights_metrics import current_metrics
 
@@ -77,6 +77,32 @@ def recommended(connection: sqlite3.Connection, user_id: int) -> dict[str, dict[
     return out
 
 
+def learning(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
+    """First tries on game decisions and recall after a week apart are distinct."""
+    decisions = connection.execute(
+        "SELECT COUNT(found), SUM(found) FROM debrief_moments WHERE user_id = ? "
+        "AND answered_at >= datetime('now', '-30 days')", (user_id,),
+    ).fetchone()
+    recall = connection.execute(
+        "SELECT COUNT(*), SUM(remembered) FROM practice_reviews WHERE user_id = ? "
+        "AND elapsed_days >= 7 AND datetime(answered_at) >= datetime('now', '-30 days')",
+        (user_id,),
+    ).fetchone()
+    last = connection.execute(
+        "SELECT reason FROM debrief_moments WHERE user_id = ? AND reason IS NOT NULL "
+        "AND answered_at >= datetime('now', '-30 days') ORDER BY answered_at DESC, id DESC LIMIT 1",
+        (user_id,),
+    ).fetchone()
+    reason = last[0] if last else None
+    return {
+        "decisions": {"total": decisions[0], "correct": decisions[1]},
+        "recall": {"total": recall[0], "correct": recall[1]},
+        "cue": None if reason not in debrief.ADVICE else {
+            "reason": debrief.REASONS[reason], "habit": debrief.ADVICE[reason][0],
+        },
+    }
+
+
 def build_training_router() -> APIRouter:
     router = APIRouter(prefix="/api/training")
 
@@ -94,6 +120,8 @@ def build_training_router() -> APIRouter:
             modes[mode] = {"total": int(total), "passed": int(passed or 0), "last_at": last}
         return {
             "modes": modes,
+            "learning": learning(connection, user_id),
+            "sample_fen": king_safety.EXAMPLES["bishop"][0],
             "recommended": recommended(connection, user_id),
             "queue": practice.summary(connection, user_id),
         }
