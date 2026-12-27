@@ -231,3 +231,31 @@ def test_sparse_bank_always_returns_matching_distinct_positions(tmp_path):
         group = random_positions(conn, "classification = ?", ("quiet",), limit=6, rng=random.Random(1))
         assert len(group) == 4 and {row["id"] for row in group} == wanted
         assert not random_positions(conn, "rating = 9999", rng=random.Random(2))
+
+
+def test_a_rare_theme_in_a_large_bank_does_not_read_all_of_it(tmp_path):
+    import random
+    from collections import Counter
+    from server.position_bank import random_positions
+
+    rare = "themes LIKE '%rare%'"
+    with db.connect(tmp_path / "large.db") as conn:
+        conn.executemany(
+            "INSERT INTO positions (id, fen, side_to_move, source, classification, best_move, "
+            "best_eval, themes, rating) VALUES (?, 'x', 'w', 's', 'tactical', '', 0, ?, 1500)",
+            ((i, "fork,rare" if i % 2_000 == 0 else "fork") for i in range(1, 400_001)),
+        )
+        steps = [0]
+        conn.set_progress_handler(lambda: steps.__setitem__(0, steps[0] + 1), 1_000)
+        rng = random.Random(3)
+        picks = Counter(random_positions(conn, rare, rng=rng)[0]["id"] for _ in range(60))
+        each = steps[0] / 60
+        steps[0] = 0
+        conn.execute(f"SELECT COUNT(*) FROM positions NOT INDEXED WHERE {rare}").fetchone()
+        assert each < steps[0] / 10
+        assert len(picks) > 40 and all(i % 2_000 == 0 for i in picks)
+        many = random_positions(conn, rare, limit=30, rng=rng)
+        assert len({row["id"] for row in many}) == 30
+        # Too rare for any stretch: still found.
+        conn.execute("UPDATE positions SET themes = 'single' WHERE id = 399999")
+        assert random_positions(conn, "themes = 'single'", rng=rng)[0]["id"] == 399_999

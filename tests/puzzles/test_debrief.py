@@ -182,8 +182,11 @@ def test_first_tries_and_recall_are_different_measures(client, connection):
     card = connection.execute("SELECT id FROM practice_cards").fetchone()[0]
     with connection:
         connection.executemany(
-            "INSERT INTO practice_reviews (card_id,user_id,remembered,elapsed_days,answered_at) "
-            "VALUES (?,1,?,?,datetime('now'))", [(card, 0, 1), (card, 1, 7)],
+            "INSERT INTO practice_reviews (card_id,user_id,remembered,elapsed_days,source,answered_at) "
+            "VALUES (?,1,?,?,?,datetime('now'))",
+            # Only a card asked in Practice after a week says what was remembered.
+            [(card, 0, 1, "practice"), (card, 1, 7, "practice"), (card, 0, 9, "feed"),
+             (card, 0, 9, "review"), (card, 1, 9, "game"), (card, 1, 9, None)],
         )
     stats = client.get("/api/training").json()["learning"]
     assert stats["decisions"] == {"total": 1, "correct": 0}

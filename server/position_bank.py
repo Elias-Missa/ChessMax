@@ -21,6 +21,11 @@ from server.evalcheck import position_eval_cp
 logger = logging.getLogger(__name__)
 
 EVAL_DEPTH = 14
+#: Below this many ids, reading every match is quick (about 20 ms) and exactly even.
+READ_ALL = 200_000
+#: Above it, stretches of the bank are read, each twice as long as the last.
+FIRST_STRETCH = 1_000
+LAST_STRETCH = 256_000
 AnalysisFn = Callable[..., dict[str, list[dict[str, Any]]]]
 
 
@@ -70,9 +75,10 @@ def random_positions(
 ) -> list[sqlite3.Row]:
     """Sample without replacement, independent of gaps between matching IDs.
 
-    Try exact random rowids first for dense banks. If a filter is sparse, draw
-    a fresh sample from its results. The fallback scans matching index
-    entries but never sorts millions of rows or loads the whole bank.
+    Try exact random rowids first for dense banks. A sparse filter reads every
+    match of a small bank. In a large one it reads stretches from random places,
+    longer each time, and the whole bank only when those hold too few matches:
+    a full pass over millions of puzzles is felt on every click.
     """
     if limit < 1:
         return []
@@ -102,6 +108,18 @@ def random_positions(
             ids.update(dict.fromkeys(i for i in probes if i in matches))
             if len(ids) >= limit:
                 break
+    if len(ids) < limit and size > READ_ALL:
+        stretch = FIRST_STRETCH
+        while len(ids) < limit and stretch <= LAST_STRETCH:
+            # Starting before the first id gives the ends the same chance.
+            start = low - stretch + 1 + int(draw() * (size + stretch - 1))
+            found = [r[0] for r in connection.execute(
+                f"SELECT id FROM positions NOT INDEXED WHERE id BETWEEN ? AND ? AND ({where})",
+                (start, start + stretch - 1, *values),
+            )]
+            while found and len(ids) < limit:
+                ids[found.pop(int(draw() * len(found)))] = None
+            stretch *= 2
     if len(ids) >= limit:
         picked = list(ids)[:limit]
     elif size <= 2048:
@@ -111,8 +129,8 @@ def random_positions(
         while matches and len(picked) < limit:
             picked.append(matches.pop(int(draw() * len(matches))))
     else:
-        # Sparse filters can leave only a handful of matches in the entire
-        # bank. Reservoir sampling needs a single pass and O(limit) memory.
+        # Only a handful of matches in the entire bank, or a bank small enough.
+        # Reservoir sampling needs a single pass and O(limit) memory.
         picked = []
         for count, row in enumerate(connection.execute(query, values), start=1):
             if count <= limit:

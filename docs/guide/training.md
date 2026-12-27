@@ -13,11 +13,11 @@ A mode with buttons passes them as `actions`: they stand directly under the boar
 - `/attempt` answers `continue`, `solved`, `failed` or `graded`. Only the first try is rated.
 - Ratings are Glicko-2 (`core/rating.py`), apart for tactics and quiet moves (`server/puzzle_rating.py`). `users.rating` is their certainty-weighted mean and is what the rest of the app reads.
 - Mix (`server/selection.py`): half tactical, half quiet; with openings chosen 40/20/40. Each bucket uses its own rating. Prefer positions outside the last 50 attempts. An exhausted bank can offer the least recent eligible one again. The existing 90-day rating window still applies.
-- `server/position_bank.py` probes exact row IDs for dense selections. Rare filters can use a single reservoir sampling pass. Small banks sample eligible IDs directly. Avoid sorting the whole table.
+- `server/position_bank.py` probes exact row IDs for dense selections. Rare filters read stretches of a large bank from random places, and all of it only when those hold too few matches. Small banks sample eligible IDs directly. Never sort the whole table, or read it on every click.
 
 ## Practice queue (`server/practice.py`, `core/schedule.py`)
 
-One spaced-repetition queue for missed puzzles, mistakes from games, repertoire moves and flagged positions. A mode adds a card and reports the answer; it does not keep a schedule of its own. The schedule is FSRS-5 with its published weights, not fitted to chess; `practice_reviews` keeps every answer for a refit. Cards export as text for Anki. "Your Mistakes" is the same queue limited to games.
+One spaced-repetition queue for missed puzzles, mistakes from games, repertoire moves and flagged positions. A mode adds a card and reports the answer; it does not keep a schedule of its own. The schedule is FSRS-5 with its published weights, not fitted to chess; `practice_reviews` keeps every answer for a refit, and its `source` says where it was given: only `practice` counts as remembering. `muted` is a card the player removed from Practice, until a new miss or a new save; `retired` is a move no longer in the repertoire, and the Openings drill reads that alone. Cards export as text for Anki. "Your Mistakes" is the same queue limited to games.
 
 ## Your own tactics (`server/threats.py`)
 
