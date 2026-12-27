@@ -14,7 +14,10 @@ const APPS = {
     scripts: [...BOARD, "/static/home/opera.js", "/static/home/app.js"], modules: ["/static/home/try.js"],
     show: () => window.__homeSetActive(true), hide: () => window.__homeSetActive(false),
   },
-  today: { root: "today-root", modules: ["/static/today/app.js"], show: () => window.__todayShow() },
+  today: {
+    root: "today-root", scripts: BOARD, modules: ["/static/today/app.js"],
+    show: (_, query) => window.__todayShow(query), hide: () => window.__todayHide(),
+  },
   profile: { root: "profile-root", modules: ["/static/profile/app.js"], show: () => window.__profileShow() },
   puzzles: {
     root: "puzzles-root", scripts: [CHART], modules: ["/static/trainer/main.js"],
@@ -148,6 +151,24 @@ function loadScript(src) {
   return loadedScripts.get(src);
 }
 
+// Activate styles in their original cascade order, before any board measures
+// its host. A failed request can be retried by reopening that section.
+const styles = new Map();
+function loadStyle(node) {
+  if (!styles.has(node)) {
+    styles.set(node, new Promise((resolve, reject) => {
+      node.onload = resolve;
+      node.onerror = () => {
+        styles.delete(node);
+        node.removeAttribute("href");
+        reject(new Error("Styles could not load. Check your connection and try again."));
+      };
+      node.href = node.dataset.href;
+    }));
+  }
+  return styles.get(node);
+}
+
 /** Loads a section's code once. Scripts run in order; downloads start together. */
 async function ready(name) {
   const { scripts = [], modules = [] } = APPS[name];
@@ -157,6 +178,8 @@ async function ready(name) {
     Object.assign(hint, { rel: "preload", as: "script", href: src });
     document.head.append(hint);
   }
+  const sheets = document.querySelectorAll(`link[data-section~="${name}"]`);
+  await Promise.all(Array.from(sheets, loadStyle));
   for (const src of scripts) await loadScript(src);
   for (const src of modules) await import(src);
 }

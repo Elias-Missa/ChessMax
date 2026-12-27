@@ -780,3 +780,27 @@ def test_training_overview_covers_every_mode(tmp_path: Path) -> None:
         "threats", "safe", "debrief", "plans",
     }
     assert body["recommended"] == {}
+
+
+def test_quiet_results_agree_with_practice_stats_and_replays(tmp_path):
+    from server import practice
+
+    path = tmp_path / "trainer.db"
+    client = make_client(tmp_path, path)
+    for before, after, solved in ((0, -90, False), (800, 650, True)):
+        pid = insert_position(path)
+
+        def analyze(fen, *, depth, multipv=1):
+            return {"top_moves": [{"move": "e2e4", "eval": before}
+                                  if chess.Board(fen).turn else {"move": "e7e5", "eval": -after}]}
+
+        client.app.state.analyze_fn = analyze
+        result = client.post(f"/api/puzzle/{pid}/attempt", json={"move": "d2d4"}).json()
+        assert result["solved"] is solved
+        assert (result["win_loss"] <= 5) is solved
+        assert practice.near_best(START_FEN, "d2d4", analyze) is solved
+        assert client.get("/api/stats").json()["quiet"]["solved"] == int(solved)
+    replay = client.get("/api/puzzle/next").json()
+    assert replay["replay"] and replay["position_id"] != pid
+    assert client.get(f"/api/puzzle/next?exclude={replay['position_id']}").json()["position_id"] == pid
+    assert not client.post(f"/api/puzzle/{pid}/attempt", json={"move": "e2e4"}).json()["rated"]

@@ -127,6 +127,18 @@ def build_practice_router(app: FastAPI) -> APIRouter:
         practice.skip(connection, int(user["id"]), card_id)
         return {"ok": True}
 
+    @router.post("/practice/{card_id}/restore")
+    def restore_card(
+        card_id: int,
+        connection: sqlite3.Connection = Depends(get_connection),
+        user: sqlite3.Row = Depends(current_user),
+    ) -> dict[str, bool]:
+        card = _card(connection, user, card_id)
+        with connection:
+            practice.restore(connection, int(user["id"]), int(card["id"]))
+        _sync(connection, int(user["id"]))
+        return {"ok": True}
+
     @router.delete("/practice/{card_id}")
     def delete_card(
         card_id: int,
@@ -149,8 +161,10 @@ def build_practice_router(app: FastAPI) -> APIRouter:
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # Saved again, or missed again: either way the page says it comes back.
+        practice.restore(connection, int(user["id"]), card_id)
         if body.missed:
-            practice.record(connection, int(user["id"]), card_id, remembered=False)
+            practice.record(connection, int(user["id"]), card_id, remembered=False, source="review")
         connection.commit()
         return {"card_id": card_id}
 
@@ -208,6 +222,7 @@ def build_practice_router(app: FastAPI) -> APIRouter:
 
     @router.get("/puzzle/practice/next")
     def get_practice_puzzle(
+        exclude: int | None = None,
         theme: str | None = Query(default=None, max_length=40),
         opening: str | None = Query(default=None, max_length=80),
         min_rating: int = Query(default=0, ge=0, le=4000),
@@ -231,12 +246,19 @@ def build_practice_router(app: FastAPI) -> APIRouter:
         if opening:
             where.append("opening_tag = ?")
             params.append(opening)
+        if exclude is not None:
+            where.append("id != ?")
+            params.append(exclude)
         where.append(
             "id NOT IN (SELECT position_id FROM attempts WHERE user_id = ? "
             "AND timestamp > datetime('now', '-30 days'))"
         )
         params.append(int(user["id"]))
-        rows = random_positions(connection, " AND ".join(where), params)
+        rows = random_positions(connection, " AND ".join(where), params, classification="tactical")
+        if not rows:
+            rows = random_positions(
+                connection, " AND ".join(where[:-1]), params[:-1], classification="tactical"
+            )
         if not rows:
             raise HTTPException(status_code=404, detail="No puzzles match these filters.")
         row = rows[0]

@@ -103,17 +103,31 @@ el("practice-stop").addEventListener("click", () => window.__shellNavigate("/puz
 
 // ── One puzzle ───────────────────────────────────────────────────────────
 
-async function next() {
+async function next(skip = false) {
   if (s.loading) return;
   s.loading = true;
+  const locked = s.locked;
+  s.locked = true;
+  buttons();
+  refresh();
   try {
-    const path = s.filter
-      ? `/api/puzzle/practice/next?${new URLSearchParams(s.filter)}` : "/api/puzzle/next";
-    s.puzzle = await api(path);
+    const path = s.filter ? "/api/puzzle/practice/next" : "/api/puzzle/next";
+    const query = new URLSearchParams(s.filter || {});
+    if (skip && s.puzzle) query.set("exclude", s.puzzle.position_id);
+    s.puzzle = await api(query.size ? `${path}?${query}` : path);
     restart();
   } catch (error) {
+    if (skip && s.puzzle) {
+      s.locked = locked;
+      status.textContent = error.message;
+      buttons();
+      return;
+    }
     s.puzzle = null;
+    s.result = null;
     s.chess = null;
+    feedback.className = "feedback";
+    feedback.innerHTML = '<a href="/training/practice">Open practice</a> · <a href="/?lesson=sample">Try a sample lesson</a>';
     status.textContent = error.message;
     buttons();
   } finally {
@@ -129,7 +143,8 @@ function restart() {
   feedback.replaceChildren();
   el("side-to-move").textContent = s.puzzle.side_to_move === "w" ? "White" : "Black";
   el("turn-chip").dataset.side = s.puzzle.side_to_move;
-  status.textContent = "Find the best move, or play something solid.";
+  status.textContent = s.puzzle.replay ? "Unrated replay. Find the best move, or play something solid."
+    : "Find the best move, or play something solid.";
   renderRating(0);
   buttons();
   refresh();
@@ -218,7 +233,7 @@ function renderRating(delta) {
 }
 
 const GRADE_TEXT = {
-  best: "Best move.", good: "Good move.", acceptable: "Solid enough.",
+  best: "Best move.", excellent: "Excellent move.", good: "Good move.", acceptable: "Solid enough.",
   inaccuracy: "Inaccuracy.", mistake: "Mistake.", blunder: "Blunder.", revealed: "Answer shown.",
 };
 
@@ -229,8 +244,8 @@ function renderFeedback(result) {
   status.textContent = result.solved ? "Correct." : result.grade === "revealed" ? "Answer shown." : "Missed.";
   if (result.alternative) rows.push("Not the listed move, but just as good.");
   if (!tactical && result.grade !== "revealed") {
-    rows.push(`${GRADE_TEXT[result.grade] || ""} ${result.eval_loss >= 10
-      ? `It gave up ${(Math.min(result.eval_loss, 2000) / 100).toFixed(1)} pawns.` : ""}`);
+    rows.push(`${GRADE_TEXT[result.grade] || ""} ${result.win_loss >= 0.1
+      ? `Winning chances fell by ${result.win_loss.toFixed(1)} percentage points.` : ""}`);
   }
   rows.push(kind);
   if (tactical && !result.solved) {
@@ -258,8 +273,8 @@ function renderFeedback(result) {
 
 // ── Buttons ──────────────────────────────────────────────────────────────
 
-el("next-button").addEventListener("click", next);
-el("skip-button").addEventListener("click", next);
+el("next-button").addEventListener("click", () => next());
+el("skip-button").addEventListener("click", () => next(true));
 el("retry-button").addEventListener("click", () => {
   restart();
   status.textContent = "Try it again. This one no longer counts for rating.";

@@ -223,10 +223,16 @@ def set_plan(
     _resync(connection, session_id)
 
 
+def study_snapshot(study: dict[str, Any]) -> dict[str, Any]:
+    items = {PHASE_OF_BLOCK[i["block"]]: i for i in study["items"] if i["block"] in PHASE_OF_BLOCK}
+    return {**study, "items": items}
+
+
 def set_study(connection: sqlite3.Connection, session_id: int, study: dict[str, Any]) -> None:
     """Make a day this study-plan session (``study_progress.next_session``)."""
 
-    items = {PHASE_OF_BLOCK[i["block"]]: i for i in study["items"] if i["block"] in PHASE_OF_BLOCK}
+    snapshot = study_snapshot(study)
+    items = snapshot["items"]
     set_plan(connection, session_id, [k for k in PHASE_KEYS if k in items], DEFAULT_LENGTH)
     for key, item in items.items():
         connection.execute(
@@ -235,7 +241,7 @@ def set_study(connection: sqlite3.Connection, session_id: int, study: dict[str, 
         )
     connection.execute(
         "UPDATE daily_sessions SET study = ? WHERE id = ?",
-        (json.dumps({**study, "items": items}), int(session_id)),
+        (json.dumps(snapshot), int(session_id)),
     )
     connection.commit()
 
@@ -243,8 +249,10 @@ def set_study(connection: sqlite3.Connection, session_id: int, study: dict[str, 
 def leave_study(
     connection: sqlite3.Connection, session_id: int, keys: Sequence[str], minutes: int
 ) -> None:
-    """Back to the player's own phases."""
+    """Back to the player's own phases without rewriting an earned day."""
 
+    if not untouched(connection, session_id):
+        return
     connection.execute("UPDATE daily_sessions SET study = NULL WHERE id = ?", (int(session_id),))
     set_plan(connection, session_id, keys, minutes)
 

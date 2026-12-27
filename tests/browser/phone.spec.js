@@ -4,7 +4,7 @@ const { test, expect } = require("./helpers");
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
 const PAGES = [
-  "/", "/puzzles", "/profile", "/daily", "/openings", "/openings/build", "/openings/practice", "/openings/games", "/openings/import",
+  "/", "/?lesson=sample", "/?lesson=paste", "/puzzles", "/profile", "/daily", "/openings", "/openings/build", "/openings/practice", "/openings/games", "/openings/import",
   "/openings/opponent", "/training", "/training/practice", "/training/debrief", "/training/safe", "/training/plans", "/training/endgame",
   "/training/guess-eval", "/training/playout", "/training/stats", "/game-review", "/game-review/editor", "/game-review/library",
   "/insights", "/duels/elo", "/duels/eval",

@@ -132,3 +132,63 @@ def test_another_players_game_is_not_found(client, connection):
     client.post("/api/auth/register", json={"email": "b@example.com", "password": "secret-123"})
     assert client.get("/api/debrief/game?game=g1").status_code == 404
     assert client.post(f"/api/debrief/{moment}/move", json={}).status_code == 404
+
+
+def test_king_safety_pairs_first_answers_and_later_games(client, connection):
+    from server import king_safety
+
+    route = "/api/debrief/safety"
+    assert client.get(route + "/games").json() == {"ready": False}
+    items = client.get(route).json()["positions"]
+    assert len(items) == 4
+    for example in items:
+        board = chess.Board(example["fen"])
+        assert board.is_valid()
+        key = example["id"]
+        expected = key in {"bishop", "back-rank"}
+        answer = client.post(f"{route}/{key}", json={"allows": expected}).json()
+        assert answer["correct"] and bool(answer["mate"]) == expected
+        if expected:
+            safe = board.parse_san(answer["defense"]).uci()
+            assert king_safety._threat(example["fen"], safe)["reply"] is None
+            board.push_san(example["candidate"])
+            board.push_san(answer["mate"])
+            assert board.is_checkmate()
+    result = client.post(route + "/bishop", json={"allows": False}).json()
+    assert not result["correct"] and result["first"]["bishop"]
+    assert client.get(route + "/games").json()["ready"]
+    with connection:
+        connection.execute("UPDATE safety_checks SET answered_at = datetime('now','-2 days')")
+        for game, days, move in (("then", 5, "g8f6"), ("later", 0, "g7g6")):
+            _game(connection, {}, game=game, days=days)
+            connection.execute("DELETE FROM review_moves WHERE review_id = ?", (game,))
+            connection.execute(
+                "INSERT INTO review_moves (review_id,ply,is_user_move,detail,san,phase,classification) "
+                "VALUES (?,6,1,?,'test','opening','good')",
+                (game, json.dumps({"move_uci": move, "fen_before": items[0]["fen"]})),
+            )
+    report = client.get(route + "/games").json()
+    assert report["before"]["examples"][0]["reply"] == "Qxf7#"
+    assert report["after"]["examples"][0]["reply"] is None
+    assert report["after"]["games"] == report["before"]["games"] == 1
+
+
+def test_first_tries_and_recall_are_different_measures(client, connection):
+    _game(connection, {3: 30})
+    moment = client.get("/api/debrief/game?game=g1").json()["moments"][0]["id"]
+    client.post(f"/api/debrief/{moment}/move", json={"move": "h2h4"})
+    client.post(f"/api/debrief/{moment}/move", json={"move": "a2a4"})
+    client.post(f"/api/debrief/{moment}/reason", json={"reason": "unseen"})
+    card = connection.execute("SELECT id FROM practice_cards").fetchone()[0]
+    with connection:
+        connection.executemany(
+            "INSERT INTO practice_reviews (card_id,user_id,remembered,elapsed_days,source,answered_at) "
+            "VALUES (?,1,?,?,?,datetime('now'))",
+            # Only a card asked in Practice after a week says what was remembered.
+            [(card, 0, 1, "practice"), (card, 1, 7, "practice"), (card, 0, 9, "feed"),
+             (card, 0, 9, "review"), (card, 1, 9, "game"), (card, 1, 9, None)],
+        )
+    stats = client.get("/api/training").json()["learning"]
+    assert stats["decisions"] == {"total": 1, "correct": 0}
+    assert stats["recall"] == {"total": 1, "correct": 1}
+    assert stats["cue"]["reason"] == debrief.REASONS["unseen"]

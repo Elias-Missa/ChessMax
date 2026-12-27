@@ -15,19 +15,19 @@
     <link rel="stylesheet" href="/static/board/theme.css?v=merida" />
     <link rel="stylesheet" href="/static/shared/core.css" />
     <link rel="stylesheet" href="/static/style.css" />
-    <link rel="stylesheet" href="/static/vol/styles.css" />
+    <link rel="stylesheet" data-section="vol" data-href="/static/vol/styles.css" />
     <link rel="stylesheet" href="/static/shell.css" />
-    <link rel="stylesheet" href="/static/home/styles.css?v=8" />
-    <link rel="stylesheet" href="/static/duels/styles.css" />
-    <link rel="stylesheet" href="/static/insights/styles.css" />
-    <link rel="stylesheet" href="/static/insights/postmortem.css?v=story-3" />
-    <link rel="stylesheet" href="/static/insights/cinema.css?v=film-1" />
-    <link rel="stylesheet" href="/static/insights/studyplan.css?v=plan-1" />
-    <link rel="stylesheet" href="/static/insights/answers.css" />
+    <link rel="stylesheet" data-section="home" data-href="/static/home/styles.css?v=8" />
+    <link rel="stylesheet" data-section="elo eval" data-href="/static/duels/styles.css" />
+    <link rel="stylesheet" data-section="insights" data-href="/static/insights/styles.css" />
+    <link rel="stylesheet" data-section="insights" data-href="/static/insights/postmortem.css?v=story-3" />
+    <link rel="stylesheet" data-section="insights" data-href="/static/insights/cinema.css?v=film-1" />
+    <link rel="stylesheet" data-section="insights" data-href="/static/insights/studyplan.css?v=plan-1" />
+    <link rel="stylesheet" data-section="insights" data-href="/static/insights/answers.css" />
     <link rel="stylesheet" href="/static/daily/styles.css?v=1" />
     <link rel="stylesheet" href="/static/today/styles.css" />
-    <link rel="stylesheet" href="/static/openings/styles.css" />
-    <link rel="stylesheet" href="/static/dev/styles.css" />
+    <link rel="stylesheet" data-section="openings" data-href="/static/openings/styles.css" />
+    <link rel="stylesheet" data-section="dev" data-href="/static/dev/styles.css" />
     <link rel="stylesheet" href="/static/shared/touch.css" />
   </head>
   <body>
@@ -1725,7 +1725,7 @@
 
         <div class="about-prose">
           <p>Traditional engine reviews scold you for missing a +3.5 top move that relies on a 7-ply quiet computer sacrifice. But no human below master strength would ever spot that line! Reviewing human play against 3500-rated Stockfish depth produces frustration rather than actionable feedback.</p>
-          <p><strong>Findability Score</strong> measures human possibility. Driven by rating-conditioned human policy models (Maia-3 / Maia-2) and search-visibility factors (depth d*, forcing checks/captures, and line narrowness), it computes the monotone human probability curve C_A(r) across ratings from 600 Elo to 2600 Elo.</p>
+          <p><strong>Findability Score</strong> measures human possibility. Driven by rating-conditioned human policy models (Maia-3 / Maia-2) and search-visibility factors (depth d*, forcing checks/captures, and line narrowness), it averages estimated chances of finding a sound move across seven ratings from 1100 to 2000. The rating slider can show estimates beyond that scoring range.</p>
         </div>
 
         <div class="why-grid-2">
@@ -2575,7 +2575,7 @@
                 <label><input type="radio" name="minutes" value="45" /> 45 minutes</label>
               </div>
             </fieldset>
-            <p>Applies to today and every day after it. <span id="dyPlanNote" role="status"></span></p>
+            <p>Changes start tomorrow if you’ve already begun today. <span id="dyPlanNote" role="status"></span></p>
           </form>
         </details>
 

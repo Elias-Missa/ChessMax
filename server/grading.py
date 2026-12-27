@@ -29,7 +29,8 @@ from typing import Any, Literal
 import chess
 
 from core.evaluation import delta_w, win_prob_cp
-from server.engine import MATE_SCORE_CP, analyze, grade_from_eval_loss
+from core.grading import GOOD_MAX, label_for_loss
+from server.engine import MATE_SCORE_CP, analyze
 
 
 logger = logging.getLogger(__name__)
@@ -37,7 +38,6 @@ logger = logging.getLogger(__name__)
 TACTICAL_MISS_EVAL_LOSS = 999.0
 QUIET_MULTIPV = 3
 REFUTATION_DEPTH = 12
-QUIET_NOT_SOLVED_THRESHOLD = 100
 # An unlisted tactical move is "just as good" when the position is winning and
 # stays within this much of the engine's best, in win-probability points.
 EQUAL_WIN_MIN_CP = 200
@@ -69,6 +69,7 @@ class AttemptOutcome:
     top_lines: list[dict[str, Any]] | None  # quiet (graded) only
     refutation_uci: str | None         # engine's best response to a bad user move
     refutation_san: str | None
+    win_loss: float | None = None
     alternative: bool = False          # solved with a move the puzzle does not list
 
     @property
@@ -235,8 +236,8 @@ def grade_quiet(
     resulting_moves: list[dict[str, Any]] = []
     if board.is_checkmate():
         user_eval_after = float(MATE_SCORE_CP)
-    elif board.is_game_over():
-        user_eval_after = 0.0  # stalemate or dead draw: nothing left to search
+    elif board.is_game_over(claim_draw=True):
+        user_eval_after = 0.0  # same draw policy as Practice
     else:
         resulting_moves = analyzer(board.fen(), depth=18, multipv=1)["top_moves"]
         if not resulting_moves:
@@ -246,8 +247,10 @@ def grade_quiet(
     if user_move.uci() == best_move_uci:
         # Two searches of one line differ a little; that is not the player's loss.
         eval_loss = 0.0
-    grade = grade_from_eval_loss(eval_loss)
-    solved = eval_loss <= QUIET_NOT_SOLVED_THRESHOLD
+    best_played = user_move.uci() == best_move_uci or board.is_checkmate()
+    loss = 0.0 if best_played else delta_w(win_prob_cp(best_eval), win_prob_cp(user_eval_after))
+    grade = label_for_loss(loss, played_best=best_played)
+    solved = loss <= GOOD_MAX
 
     solution_san = None
     if position.get("solution_moves"):
@@ -262,6 +265,7 @@ def grade_quiet(
 
     return AttemptOutcome(
         status="graded",
+        win_loss=loss,
         eval_loss=eval_loss,
         grade=grade,
         best_move=best_move_san,
@@ -269,7 +273,7 @@ def grade_quiet(
         best_eval=best_eval,
         solution_line=solution_san,
         actual_score=1 if solved else 0,
-        can_play_out=not board.is_game_over(),
+        can_play_out=not board.is_game_over(claim_draw=True),
         solved=solved,
         opponent_move_uci=None,
         opponent_move_san=None,

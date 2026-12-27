@@ -2,7 +2,7 @@
  * better move, see what the game move cost, and say why it was played. */
 
 import {
-  api, arrow, chessAt, el, escapeHtml, goTo, isShowing, lastOf, play, playLine, refresh, registerView, sound, uciOf,
+  api, arrow, chessAt, sanLine, sanText, el, escapeHtml, goTo, isShowing, lastOf, play, playLine, refresh, registerView, sound, uciOf,
 } from "./core.js";
 
 const s = { game: null, moments: [], at: 0, chess: null, stage: "wait", lastMove: undefined, shapes: [], reasons: {}, visit: 0 };
@@ -70,7 +70,7 @@ async function open(id) {
   const game = id || waiting[0]?.game_id;
   if (!game) {
     say("Nothing to look back on. Games from the last week show up here once they are reviewed.");
-    end.innerHTML = tallyHtml(tally);
+    end.innerHTML = '<a class="btn-primary" href="/?lesson=sample">Try a sample lesson</a>' + tallyHtml(tally);
     return;
   }
   const data = await api(`/api/debrief/game?game=${encodeURIComponent(game)}`);
@@ -87,9 +87,9 @@ function ask() {
   feedback.className = "feedback hidden";
   el("debrief-count").textContent = `${s.at + 1} of ${s.moments.length}`;
   el("debrief-count").classList.remove("hidden");
-  Object.assign(s, { chess: chessAt(m.fen), lastMove: lastOf(m.before_uci), shapes: [arrow(m.played_uci, "red")] });
+  reset(m);
   if (m.answer) { explain(m, m.answer); return; }
-  say(`Move ${m.number}: you played ${m.played_san}${pace(m)}. What was better?`);
+  say(`Move ${m.number} · ${s.game.user_color === "white" ? "White" : "Black"} to play. What would you choose?`);
   stage("find");
 }
 
@@ -124,20 +124,37 @@ async function tryMove(uci) {
 }
 
 const reset = (m) => Object.assign(s, {
-  chess: chessAt(m.fen), lastMove: lastOf(m.before_uci), shapes: [arrow(m.played_uci, "red")],
+  chess: chessAt(m.fen), lastMove: lastOf(m.before_uci), shapes: [],
 });
 
 async function explain(m, answer, praise = "") {
-  const { visit } = s;
+  const line = (moves) => escapeHtml(sanText(sanLine(chessAt(m.fen), moves.slice(0, 4))));
   feedback.className = "feedback";
   feedback.innerHTML = `<p>${escapeHtml([praise, answer.says].filter(Boolean).join(" "))}</p>
-    <p class="hint">Red is your move, green the better one.${m.usual_seconds == null ? ""
-    : ` You took ${m.seconds} s here. Your usual move in this game took ${m.usual_seconds} s.`}</p>`;
+    <p class="hint">You played ${escapeHtml(m.played_san)}${pace(m)}.${m.usual_seconds == null ? ""
+    : ` Your usual move took ${m.usual_seconds} s.`}</p>
+    ${answer.punish_uci.length ? `<p>Possible reply · ${line(answer.punish_uci)}</p>
+      <button class="btn-secondary" data-line="punish_uci">Play the reply</button>` : ""}
+    <p>Better line · ${line(answer.line_uci)}</p>
+    <button class="btn-secondary" data-line="line_uci">Play the better line</button>`;
   s.shapes = [arrow(m.played_uci, "red"), arrow(answer.best_uci, "green")];
   say(`${praise || `${answer.best_san} was better.`} Why did you play ${m.played_san}?`);
   stage("why");
-  await playLine(s.chess, answer.line_uci, {
-    still: () => visit === s.visit && moment() === m && s.stage === "why" && isShowing("debrief"),
+  await replay(answer.line_uci);
+}
+
+feedback.addEventListener("click", (event) => {
+  if (s.stage === "why" && event.target.dataset.line) {
+    reset(moment());
+    refresh();
+    void replay(moment().answer[event.target.dataset.line]);
+  }
+});
+
+async function replay(line) {
+  const { visit, chess } = s;
+  await playLine(chess, line.slice(0, 4), {
+    still: () => visit === s.visit && chess === s.chess && s.stage === "why" && isShowing("debrief"),
     onStep: (move) => { s.lastMove = lastOf(uciOf(move)); s.shapes = []; },
   });
 }
@@ -162,8 +179,9 @@ async function giveReason(reason) {
 function finish({ advice, tally, next }) {
   feedback.className = "feedback hidden";
   el("debrief-count").classList.add("hidden");
+  s.shapes = [];
   stage("done");
-  say(!s.moments.length ? "A clean game: no mistake that changed the result. Nothing to go over."
+  say(!s.moments.length ? "This review found no clear turning point to retry. Open the full game or try an exercise below."
     : advice ? `For your next game: ${advice.habit}` : "Done. These positions come back in Practice.");
   end.innerHTML = `
     ${advice ? `<div class="card debrief-take">
@@ -171,6 +189,9 @@ function finish({ advice, tally, next }) {
       <a class="btn-primary" href="${escapeHtml(advice.route)}">${escapeHtml(advice.drill)}</a></div>` : ""}
     ${next ? `<div class="card"><p>${escapeHtml(about(next))}.</p>
       <button type="button" class="btn-secondary" data-next="${escapeHtml(next.game_id)}">Look back on this one too</button></div>` : ""}
+    <div class="card"><h4>Next exercise</h4>
+      <a class="btn-secondary" href="/?lesson=sample">Check for mate in one</a>
+      <a class="btn-secondary" href="/training/practice">Review saved positions</a></div>
     ${tallyHtml(tally)}`;
 }
 

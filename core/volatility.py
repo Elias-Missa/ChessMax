@@ -16,8 +16,8 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import chess
-import chess.polyglot
 
+from core.cache import search_key
 from chess_vol.config import (
     DECIDED_ALT_CP,
     DECIDED_BEST_CP,
@@ -482,7 +482,7 @@ class _MemoEngine:
 
     def __init__(self, inner: EngineLike) -> None:
         self._inner = inner
-        self._seen: dict[tuple[int, int, int], list[dict[str, Any]]] = {}
+        self._seen: dict[tuple[str, int, int], list[dict[str, Any]]] = {}
 
     def analyse(
         self,
@@ -490,7 +490,7 @@ class _MemoEngine:
         depth: int = DEFAULT_DEPTH,
         multipv: int = DEFAULT_MULTIPV,
     ) -> list[dict[str, Any]]:
-        key = (chess.polyglot.zobrist_hash(board), depth, multipv)
+        key = (search_key(board), depth, multipv)
         hit = self._seen.get(key)
         if hit is not None:
             return hit

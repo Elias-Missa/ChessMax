@@ -57,8 +57,12 @@ test("a miss names the answer, is saved, and comes back in practice", async ({ p
 });
 
 test("skipping gives another position and is not counted", async ({ page }) => {
+  const first = page.waitForResponse(/\/api\/puzzle\/next/);
   await open(page, "/puzzles");
+  const id = (await (await first).json()).position_id;
+  const second = page.waitForResponse(/\/api\/puzzle\/next/);
   await page.locator("#skip-button").click();
+  expect((await (await second).json()).position_id).not.toBe(id);
   await expect(page.locator("#status")).toContainText("Find the best move");
   await expect(page.locator("#session-seen")).toHaveText("0");
 });
@@ -119,27 +123,32 @@ test("a forced line is checked as a whole", async ({ page }) => {
   await page.goto("/training/forced");
   const entered = page.locator("#forced-entered");
   const next = page.locator("#forced-next");
-  await expect(entered).toHaveText(/^0 \/ [1-9]/);
-  for (let tries = 0; tries < 30 && (await entered.textContent()) !== "0 / 3"; tries += 1) {
-    await next.click();
-    await expect(next).toBeEnabled();
-  }
+  // The demo bank has one multi-move puzzle, a mate in two.
+  await expect(entered).toHaveText("0 / 3");
   // While another one loads, the old board takes no moves that would be lost.
+  let resume;
+  const loading = new Promise((resolve) => { resume = resolve; });
   await page.route("**/api/forced/next", async (route) => {
-    await new Promise((done) => { setTimeout(done, 600); });
+    await loading;
     await route.continue();
   }, { times: 1 });
   await next.click();
-  await expect(next).toBeDisabled();
-  await move(page, "d5d8");
-  await expect(entered).toHaveText(/^0 /);
-  await expect(next).toBeEnabled();
-  for (let tries = 0; tries < 30 && (await entered.textContent()) !== "0 / 3"; tries += 1) {
-    await next.click();
-    await expect(next).toBeEnabled();
+  try {
+    await expect(next).toBeDisabled();
+    await move(page, "d5d8");
+    await expect(entered).toHaveText("0 / 3");
+  } finally {
+    resume();
   }
-  for (const uci of ["d5d8", "e7d8", "e1e8"]) await move(page, uci);
-  await expect(page.locator("#forced-line")).toContainText("Qd8+");
+  await expect(next).toBeEnabled();
+  // Chessground reports moves asynchronously. Wait for each side's move
+  // to appear before clicking on the new position.
+  const line = [["d5d8", "Qd8+"], ["e7d8", "Bxd8"], ["e1e8", "Re8#"]];
+  for (const [i, [uci, san]] of line.entries()) {
+    await move(page, uci);
+    await expect(page.locator("#forced-line li").nth(i)).toContainText(san);
+  }
+  await expect(entered).toHaveText("3 / 3");
   await page.locator("#forced-submit").click();
   await expect(page.locator("#forced-feedback")).toContainText("You saw it all.");
 });
@@ -216,11 +225,14 @@ test("a lost game is looked back on in two minutes", async ({ page }) => {
   await page.goto("/");
   await page.locator("#tdDebrief").getByRole("link", { name: "Look back" }).click();
   const status = page.locator("#debrief-status");
-  await expect(status).toHaveText("Move 2: you played Qh5 after 4 seconds. What was better?");
+  await expect(status).toHaveText("Move 2 · White to play. What would you choose?");
   await move(page, "h2h4");
   await expect(status).toHaveText("Not h4. Try once more, or ask to be shown.");
   await move(page, "g1f3");
   await expect(status).toHaveText("Yes, Nf3. Why did you play Qh5?");
+  await expect(page.locator("#debrief-feedback")).toContainText("Qh5");
+  await page.getByRole("button", { name: "Play the reply" }).click();
+  await page.getByRole("button", { name: "Play the better line" }).click();
   await page.locator("#board-actions").getByRole("button", { name: "I moved too fast" }).click();
   await expect(status).toContainText("For your next game: Once you have chosen a move");
   await expect(page.locator("#debrief-end")).toContainText("Because you said: I moved too fast.");

@@ -280,3 +280,182 @@ def test_cards_export_for_anki(tmp_path: Path) -> None:
     key, front, back = card[0].split("\t")
     assert key.startswith("chessmax-review-") and front.count("<td") == 64
     assert "&lt;b&gt;title" in front and "because" in back and "<b>" in back
+
+
+def test_repertoire_note_update_remove_and_restore(tmp_path):
+    client = make_client(tmp_path)
+    body = {"color": "white", "fen": START, "uci": "e2e4", "path": []}
+    client.post("/api/opening-book/edges", json=body)
+    path = "/api/practice/next?kind=repertoire"
+    card = client.get(path).json()["card"]
+    with db.connect(tmp_path / "trainer.db") as conn:
+        conn.execute("UPDATE opening_edges SET note = 'Claim the centre'")
+    assert client.get(path).json()["card"]["card_id"] == card["card_id"]
+    with db.connect(tmp_path / "trainer.db") as conn:
+        assert conn.execute("SELECT note FROM practice_cards").fetchone()[0] == "Claim the centre"
+    url = f"/api/practice/{card['card_id']}"
+    assert client.delete(url).json()["ok"]
+    assert client.get(path).json()["card"] is None
+    assert client.post(url + "/restore").json()["ok"]
+    assert client.get(path).json()["card"]["card_id"] == card["card_id"]
+
+
+def test_sync_recovers_a_capped_window_and_practice_failure(connection, monkeypatch):
+    from server import insights_metrics
+    requests, cards = [], []
+
+    def collect(*args, max_games, **kwargs):
+        requests.append(max_games)
+        return _games(min(max_games, 75)), max_games < 75
+
+    def review(*args, games, **kwargs):
+        ids = [str(i) for i in range(len(games))]
+        return game_sync.Reviewed(review_ids=ids, new_ids=[] if cards else ids)
+
+    def add(*args, review_ids, **kwargs):
+        cards.extend(review_ids)
+        if len(cards) == 50:
+            raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(game_sync.ingest, "collect", collect)
+    monkeypatch.setattr(game_sync, "review_games", review)
+    monkeypatch.setattr(insights_metrics, "practice_from_reviews", add)
+    params = dict(source="chesscom", handle="alice", engine=None, user_id=1)
+    with pytest.raises(RuntimeError):
+        game_sync.sync_account(connection, **params)
+    assert connection.execute("SELECT last_synced_at FROM sync_state").fetchone()[0] is None
+    game_sync.sync_account(connection, **params)
+    assert requests == [50, 100, 50, 100] and len(set(cards)) == 75
+    assert connection.execute("SELECT last_synced_at FROM sync_state").fetchone()[0]
+
+
+def test_explicitly_saving_a_removed_position_restores_it(tmp_path):
+    client = make_client(tmp_path)
+    card = flag(client)
+    assert client.delete(f"/api/practice/{card}").json()["ok"]
+    assert client.get("/api/practice/summary").json()["total"] == 0
+    assert flag(client) == card
+    assert client.get("/api/practice/summary").json()["total"] == 1
+
+
+def test_a_new_miss_brings_a_removed_card_back(tmp_path):
+    client = make_client(tmp_path)
+    card = flag(client)
+    client.delete(f"/api/practice/{card}")
+    assert flag(client, missed=True) == card
+    assert client.get("/api/practice/summary").json()["total"] == 1
+
+    with db.connect(tmp_path / "trainer.db") as conn:
+        puzzle = {"id": 7, "fen": START, "solution_moves": "e2e4"}
+        user = conn.execute("SELECT user_id FROM practice_cards").fetchone()[0]
+        practice.add_failed_puzzle(conn, user, puzzle, None)
+        row = conn.execute("SELECT id FROM practice_cards WHERE kind = 'puzzle'").fetchone()
+        assert practice.retire(conn, user, row["id"])
+        assert practice.summary(conn, user)["by_kind"]["puzzle"]["total"] == 0
+        practice.add_failed_puzzle(conn, user, puzzle, None)
+        assert practice.summary(conn, user)["by_kind"]["puzzle"]["total"] == 1
+        sources = [r[0] for r in conn.execute("SELECT source FROM practice_reviews ORDER BY id")]
+        assert sources == ["review", "feed", "feed"]
+
+
+def test_a_move_removed_from_practice_stays_in_the_openings_drill(tmp_path):
+    from server import book_report, repertoire
+
+    client = make_client(tmp_path)
+    body = {"color": "white", "fen": START, "uci": "e2e4", "path": []}
+    client.post("/api/opening-book/edges", json=body)
+    path = "/api/practice/next?kind=repertoire"
+    card = client.get(path).json()["card"]["card_id"]
+    client.delete(f"/api/practice/{card}")
+    assert client.get(path).json()["card"] is None
+    with db.connect(tmp_path / "trainer.db") as conn:
+        user = conn.execute("SELECT user_id FROM practice_cards").fetchone()[0]
+        assert len(repertoire.load_book_cards(conn, user)) == 1
+        assert len(book_report.load_cards(conn, user, "white")) == 1
+        # Deleted from the repertoire and chosen again: a fresh start everywhere.
+        conn.execute("DELETE FROM opening_edges")
+        conn.commit()
+        assert repertoire.load_book_cards(conn, user) == []
+    client.post("/api/opening-book/edges", json=body)
+    assert client.get(path).json()["card"]["card_id"] == card
+
+
+def _sync_with(connection, monkeypatch, games, bad=()):
+    """Sync ``games`` with a review step that fails on the ones named in ``bad``."""
+
+    from server import insights_metrics
+    cards: list[str] = []
+    since: list[datetime] = []
+
+    def collect(_source, _handle, start, **_kwargs):
+        since.append(start)
+        return list(games), False
+
+    def analyze(conn, *, review_id, pgn, **_kwargs):
+        if any(name in pgn for name in bad):
+            raise ValueError("odd game")
+        conn.execute("UPDATE reviews SET status = 'complete' WHERE review_id = ?", (review_id,))
+        conn.commit()
+
+    monkeypatch.setattr(game_sync.ingest, "collect", collect)
+    monkeypatch.setattr(game_sync, "analyze_and_store", analyze)
+    monkeypatch.setattr(insights_metrics, "practice_from_reviews",
+                        lambda *_a, review_ids, **_k: cards.extend(review_ids))
+    out = game_sync.sync_account(
+        connection, user_id=1, source="chesscom", handle="alice", engine=None
+    )
+    return out, cards, since[0], connection.execute("SELECT * FROM sync_state").fetchone()
+
+
+def test_a_bad_game_is_retried_without_holding_the_sync_back(connection, monkeypatch):
+    games = _games(5)
+    bad = ("bob0", "bob1", "bob2")
+    out, _, _, row = _sync_with(connection, monkeypatch, [*games[3:], *games[:3]], bad)
+    assert len(out.review_ids) == 2 and len(out.failed) == 3
+    assert row["status"] == "idle" and row["last_synced_at"]
+    assert row["detail"] == "3 games could not be reviewed yet."
+
+    # Nothing new, and only bad games left: not mistaken for a missing engine.
+    out, _, since, row = _sync_with(connection, monkeypatch, [], ("bob1", "bob2"))
+    assert datetime.now(timezone.utc) - since < timedelta(days=1)
+    assert len(out.new_ids) == 1 and row["detail"] == "2 games could not be reviewed yet."
+
+    # The site still lists them; after the third try they are left out.
+    out, _, _, row = _sync_with(connection, monkeypatch, games, ("bob1", "bob2"))
+    assert len(out.failed) == 2 and "2 games left out" in row["detail"]
+    out, _, _, row = _sync_with(connection, monkeypatch, games, ("bob1", "bob2"))
+    assert out.failed == [] and row["detail"] is None and row["status"] == "idle"
+
+
+def test_cards_missing_after_a_restart_are_made_by_the_next_sync(connection, monkeypatch):
+    out, first, _, _ = _sync_with(connection, monkeypatch, _games(2))
+    assert first == out.review_ids
+    # The server stopped after the reviews and before their cards.
+    connection.execute("UPDATE sync_state SET status = 'running', last_synced_at = NULL")
+    connection.commit()
+    recovery.recover_interrupted(connection)
+    out, cards, _, row = _sync_with(connection, monkeypatch, _games(2))
+    assert out.new_ids == [] and cards == first and row["status"] == "idle"
+    assert _sync_with(connection, monkeypatch, _games(2))[1] == []
+
+
+def test_old_practice_answers_are_labelled_only_where_it_is_certain(connection):
+    from server.migrations import migrate
+
+    cards = {
+        kind: practice.add_card(connection, 1, kind=kind, ref="1", fen=START, line=["e2e4"])
+        for kind in ("puzzle", "repertoire")
+    }
+    connection.executemany(
+        "INSERT INTO practice_reviews (card_id, user_id, remembered, move, elapsed_days, "
+        "answered_at) VALUES (?, 1, 1, ?, 9, '2026-12-01T00:00:00Z')",
+        [(cards["puzzle"], "e2e4"), (cards["puzzle"], None), (cards["repertoire"], "e2e4")],
+    )
+    connection.execute("UPDATE practice_cards SET muted = 1, retired = 1")
+    connection.execute("DELETE FROM schema_version WHERE version = 24")
+    connection.commit()
+    migrate(connection)
+    sources = [r[0] for r in connection.execute("SELECT source FROM practice_reviews ORDER BY id")]
+    assert sources == ["practice", None, None]
+    assert practice.summary(connection, 1)["total"] == 0
+    assert {r[0] for r in connection.execute("SELECT retired FROM practice_cards")} == {0}

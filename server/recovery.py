@@ -23,7 +23,9 @@ def recover_interrupted(connection: sqlite3.Connection) -> int:
     with connection:
         for statement in (
             "UPDATE reviews SET status = 'error' WHERE status IN ('pending', 'running')",
-            "UPDATE sync_state SET status = 'idle', detail = NULL WHERE status = 'running'",
+            # Not "idle": the next sync then also makes the practice cards of games
+            # that were reviewed before the restart (server/game_sync.py).
+            "UPDATE sync_state SET status = 'interrupted', detail = NULL WHERE status = 'running'",
         ):
             closed += connection.execute(statement).rowcount
         closed += connection.execute(

@@ -68,7 +68,7 @@ Pure over the blob (`server/study_plan.py`); saving and ticking off live in `stu
 Habits cost no study time. The clock is a study block when the finding is about running short, with endgames played on a clock of about a fifth of the usual starting time (`drill_clock`); moving too fast stays a habit.
 - **The gain is a range.** The low end counts only clear findings at their smallest likely cost. Every block names the number it should move, so the next report can check it.
 - How much an hour of study returns is an assumption, and the payload says so.
-- A followed plan is stored as it was shown. Drills are counted from what the training modes record.
+- The active plan keeps its source report through retention. Drills are counted from the records of the training modes. Target checks rebuild metrics from at least five newly played games in a later matching report, excluding games in the original window.
 - **The projection is capped twice, and the second cap is the important one.**
   `pro.headline.elo_left_on_board` is the measured pool, converted through
   `insights_pro.rating_difference` (the one FIDE curve in the codebase). But on a

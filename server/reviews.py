@@ -131,13 +131,15 @@ def known_game(
     """
 
     url = game_identity.game_url(pgn)
-    if game_id is None and url is None:
-        return None
+    # A PGN Site can be a tournament page shared by many games. Only use
+    # links to individual games for matching, or match an exact legacy PGN.
+    if url and not game_identity.is_game_link(url):
+        url = None
     return connection.execute(
         "SELECT g.game_id, g.pgn FROM reviews r JOIN games g ON g.game_id = r.game_id "
-        "WHERE r.user_id = ? AND (g.game_id = ? OR instr(g.pgn, ?) > 0) "
+        "WHERE r.user_id = ? AND (g.game_id = ? OR instr(g.pgn, ?) > 0 OR g.pgn = ?) "
         "ORDER BY g.game_id = ? DESC LIMIT 1",
-        (user_id, game_id, f'"{url}"' if url else "\0", game_id),
+        (user_id, game_id, f'"{url}"' if url else "\0", pgn, game_id),
     ).fetchone()
 
 
@@ -373,6 +375,11 @@ def analyze_and_store(
 
     connection.execute("DELETE FROM review_moves WHERE review_id = ?", (review_id,))
     book = grade_plies(plies, user_color)
+    # Match the engine cache's draw history when attaching findability.
+    feature_board = (
+        chess.Board(plies[0].fen_before)
+        if plies and policy_fn is not None and findability_constants is not None else None
+    )
     for ply, graded in zip(plies, book, strict=True):
         top_lines = [
             {"uci": t.uci, "san": t.san, "eval_cp": t.eval_cp, "mate": t.mate,
@@ -401,11 +408,13 @@ def analyze_and_store(
             except Exception:  # noqa: BLE001 — features are best-effort
                 logger.exception("findability features failed at ply %s", ply.ply)
                 feat = None
-            if feat:
+            if feat and feature_board is not None:
                 detail["findability_features"] = feat
-                _share_features(connection, ply.fen_before, feat, depth, multipv,
+                _share_features(connection, feature_board, feat, depth, multipv,
                                 cached_engine.engine_version)
 
+        if feature_board is not None:
+            feature_board.push_uci(ply.move_uci)
         found = ply.findability
         connection.execute(
             """
@@ -452,11 +461,11 @@ def analyze_and_store(
 
 
 def _share_features(
-    connection: Any, fen: str, feat: dict[str, Any], depth: int, multipv: int, engine_version: str
+    connection: Any, board: chess.Board, feat: dict[str, Any], depth: int, multipv: int,
+    engine_version: str,
 ) -> None:
     """Share a feature vector across users through ``position_cache``."""
 
-    board = chess.Board(fen)
     existing = get_features(
         connection, board, depth=depth, multipv=multipv, engine_version=engine_version
     )
@@ -754,7 +763,8 @@ def summarize_review(connection: Any, review_id: str) -> dict[str, Any]:
     color = review["user_color"] or "white"
     totals = connection.execute(
         "SELECT COALESCE(SUM(delta_w), 0) AS total, "
-        "COALESCE(SUM(CASE WHEN findability > ? THEN delta_w END), 0) AS fixable "
+        "CASE WHEN COUNT(findability) > 0 THEN "
+        "SUM(CASE WHEN findability > ? THEN delta_w ELSE 0 END) END AS fixable "
         "FROM review_moves WHERE review_id = ? AND is_user_move = 1",
         (FIXABLE_MIN_FINDABILITY, review_id),
     ).fetchone()
@@ -766,7 +776,8 @@ def summarize_review(connection: Any, review_id: str) -> dict[str, Any]:
         "review_id": review_id,
         "accuracy": (summary.get("accuracy") or {}).get(color),
         "total_loss": float(totals["total"]),
-        "fixable_loss": float(totals["fixable"]) if review["depth_tier"] == "full" else None,
+        "fixable_loss": float(totals["fixable"])
+        if review["depth_tier"] == "full" and totals["fixable"] is not None else None,
         "loss_type": classify_loss_type(connection, review_id, color),
     }
     connection.execute(

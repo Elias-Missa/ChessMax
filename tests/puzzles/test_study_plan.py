@@ -517,7 +517,26 @@ def test_a_saved_plan_counts_sessions_drills_and_the_next_report(tmp_path) -> No
     after = client.get("/api/study-plan").json()["active"]
     mistakes = next(b for b in after["blocks"] if b["id"] == "mistakes")
     assert mistakes["drills_done"] == 1  # the one from before the plan does not count
-    assert mistakes["target"]["status"] == "reached"
+    # Changing headline numbers on the same games supplies no new evidence.
+    assert mistakes["target"]["status"] == "waiting"
+    assert after["new_games"] == 0 and after["compared_with"] is None
+    with db.connect(path) as connection:
+        for i in range(7):
+            date = "2098-01-01" if i < 5 else ("2001-01-01" if i == 5 else None)
+            connection.execute(
+                "INSERT INTO games (game_id, source, pgn, played_at) VALUES (?, 'chesscom', ?, ?)",
+                (f"new{i}", LINE, date),
+            )
+            connection.execute(
+                "INSERT INTO reviews (review_id,user_id,game_id,user_color,depth_tier,status) "
+                "VALUES (?,?,?,'white','shallow','complete')", (f"nr{i}", user_id, f"new{i}"),
+            )
+            metrics["game_explorer"].append({"game_id": f"new{i}"})
+        connection.execute("UPDATE insight_runs SET metrics = ? WHERE run_id = 'run-2'",
+                           (json.dumps(metrics),))
+        connection.commit()
+    after = client.get("/api/study-plan").json()["active"]
+    assert after["new_games"] == 5
     assert after["compared_with"]["run_id"] == "run-2"
 
     assert client.delete("/api/study-plan").json() == {"active": None}
@@ -706,3 +725,20 @@ def test_a_loss_in_the_plan_opens_that_game(tmp_path) -> None:
     body = client.post("/api/daily/phase/review/start", json={}).json()
     review = next(p for p in body["phases"] if p["key"] == "review")
     assert review["payload"]["game_id"] and review["payload"]["ply"]
+
+
+def test_one_review_without_human_scores_does_not_hide_the_others(tmp_path) -> None:
+    connection = _connection(tmp_path)
+    ids = _seed(connection)
+    before = compute_tier1_metrics(connection, review_ids=ids)
+    lost = connection.execute(
+        "SELECT review_id, fixable_loss FROM reviews WHERE review_id = ?", (ids[0],)
+    ).fetchone()
+    connection.execute("UPDATE reviews SET fixable_loss = NULL WHERE review_id = ?", (ids[0],))
+    connection.execute("UPDATE review_moves SET findability = NULL WHERE review_id = ?", (ids[0],))
+    after = compute_tier1_metrics(connection, review_ids=ids)
+    assert after["fixable_loss"] == pytest.approx(before["fixable_loss"] - lost["fixable_loss"])
+    assert after["fixable_sample_size"] == before["fixable_sample_size"] - 1
+    assert after["pro"]["headline"]["elo_left_on_board"]["basis"] == "mixed"
+    connection.execute("UPDATE reviews SET fixable_loss = NULL")
+    assert compute_tier1_metrics(connection, review_ids=ids)["fixable_loss"] is None

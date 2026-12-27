@@ -76,6 +76,10 @@ export function makeBoard(host, onMove) {
   /** `movable`: may the side to move play here. */
   function draw({ fen, orientation = shown.orientation, movable = true, last, shapes = [] }) {
     shown = { fen, orientation, movable, last, shapes };
+    // A reply can already be on the board while practice is still waiting.
+    // Preserve keyboard focus and accept text only when the move can count.
+    box.querySelector("input").readOnly = !movable;
+    box.querySelector("button").disabled = !movable;
     const chess = chessAt(fen);
     const turn = chess.turn() === "w" ? "white" : "black";
     ground.set({

@@ -11,6 +11,12 @@ server, as one website.
 - **Openings**: the lines you really play, a builder for the ones you want to play, and what your next opponent usually plays.
 - **Duels**: guess the rating or the evaluation, alone or against somebody.
 
+## Start with one decision
+
+From Today, paste a game and choose your side. Try a turning point before seeing your original move. Compare the reply to the recommended line, then record why you chose your move. Today also offers a four-position king safety lesson that works without Stockfish or a puzzle import.
+
+See the [personal training roadmap](docs/personal-training.md) for the practice routine, how progress is measured and the next milestones.
+
 ## Training modes
 
 | Mode | Goal |

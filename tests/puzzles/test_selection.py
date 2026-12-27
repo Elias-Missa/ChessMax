@@ -199,3 +199,63 @@ def record_attempt(conn: sqlite3.Connection, user_id: int, position_id: int) -> 
         (user_id, position_id, "e2e4", 0.0, "best", 1500, 1500),
     )
     conn.commit()
+
+
+def test_append_only_bank_samples_matches_evenly_and_uses_skill_ratings(tmp_path):
+    from collections import Counter
+    from server.position_bank import random_positions
+
+    with db.connect(tmp_path / "test.db") as conn:
+        user = db.get_singleton_user(conn)
+        for _ in range(90):
+            insert_tactical(conn, rating=1500, opening_tag=None)
+        for _ in range(10):
+            insert_quiet(conn)
+        rng = SequenceRng([(i + 0.5) / 100 for i in range(100)])
+        picks = Counter(random_positions(conn, "classification = 'quiet'", rng=rng)[0]["id"]
+                        for _ in range(100))
+        assert len(picks) == 10 and set(picks.values()) == {10}
+        hard = insert_tactical(conn, rating=2100, opening_tag=None)
+        assert select_next_position(conn, user["id"], 1500, ratings={"tactical": 2100},
+                                    rng=AlwaysFirstBucketRng(0.0))["id"] == hard
+
+
+def test_sparse_bank_always_returns_matching_distinct_positions(tmp_path):
+    import random
+    from server.position_bank import random_positions
+
+    with db.connect(tmp_path / "sparse.db") as conn:
+        wanted = {insert_quiet(conn) for _ in range(4)}
+        last = insert_tactical(conn, rating=1250, opening_tag=None)
+        conn.execute("UPDATE positions SET id=500000 WHERE id=?", (last,))
+        group = random_positions(conn, "classification = ?", ("quiet",), limit=6, rng=random.Random(1))
+        assert len(group) == 4 and {row["id"] for row in group} == wanted
+        assert not random_positions(conn, "rating = 9999", rng=random.Random(2))
+
+
+def test_a_rare_theme_in_a_large_bank_does_not_read_all_of_it(tmp_path):
+    import random
+    from collections import Counter
+    from server.position_bank import random_positions
+
+    rare = "themes LIKE '%rare%'"
+    with db.connect(tmp_path / "large.db") as conn:
+        conn.executemany(
+            "INSERT INTO positions (id, fen, side_to_move, source, classification, best_move, "
+            "best_eval, themes, rating) VALUES (?, 'x', 'w', 's', 'tactical', '', 0, ?, 1500)",
+            ((i, "fork,rare" if i % 2_000 == 0 else "fork") for i in range(1, 400_001)),
+        )
+        steps = [0]
+        conn.set_progress_handler(lambda: steps.__setitem__(0, steps[0] + 1), 1_000)
+        rng = random.Random(3)
+        picks = Counter(random_positions(conn, rare, rng=rng)[0]["id"] for _ in range(60))
+        each = steps[0] / 60
+        steps[0] = 0
+        conn.execute(f"SELECT COUNT(*) FROM positions NOT INDEXED WHERE {rare}").fetchone()
+        assert each < steps[0] / 10
+        assert len(picks) > 40 and all(i % 2_000 == 0 for i in picks)
+        many = random_positions(conn, rare, limit=30, rng=rng)
+        assert len({row["id"] for row in many}) == 30
+        # Too rare for any stretch: still found.
+        conn.execute("UPDATE positions SET themes = 'single' WHERE id = 399999")
+        assert random_positions(conn, "themes = 'single'", rng=rng)[0]["id"] == 399_999

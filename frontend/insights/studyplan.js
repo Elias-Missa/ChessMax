@@ -347,7 +347,8 @@
     return `<section class="sp-hero">
       <div>
         <p class="eyebrow">${plan.weeks} weeks · ${hrs(plan.hours_per_week)} a week</p>
-        <h1>${gain ? `Worth <b class="sp-worth">${gain}</b> rating points` : "Here is what to work on"}</h1>
+        <h1>Here is what to work on</h1>
+        ${gain ? `<details><summary>Estimated rating gain</summary><p>${gain} points if the model’s assumptions hold. Check the targets in your next games.</p></details>` : ""}
         <p>Built from your own games. ${escapeHtml(p.note || "")}</p>
         <div class="sp-meta">${chips}</div>
       </div>
@@ -361,7 +362,7 @@
   }
 
   const STATUS = {
-    waiting: ["Waiting for your next report", ""], reached: ["Target reached", "is-good"],
+    waiting: ["Waiting for more examples", ""], reached: ["Target reached", "is-good"],
     closer: ["Getting closer", "is-warm"], not_yet: ["Not yet", ""],
   };
 
@@ -380,8 +381,8 @@
       <div class="sp-start">
         ${active.over ? "" : `<button type="button" class="sp-follow" data-sp="today">Do today's session</button>`}
         <p>${active.compared_with
-          ? "The targets below are checked against your newest report."
-          : "Make a new report with the same settings in a week or two, and the targets below are checked against it."}</p>
+          ? `Targets use only the ${active.new_games} new games played since this plan began. Small samples can fluctuate.`
+          : `${active.new_games} of ${active.minimum_games} new games needed. Play more games, then run a report with the same settings.`}</p>
         <button type="button" class="sp-link" data-sp="report">See what the open report suggests</button>
         <button type="button" class="sp-link" data-sp="stop">Stop this plan</button>
       </div>

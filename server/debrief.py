@@ -154,7 +154,7 @@ class _Moves:
     def good(self, index: int) -> dict[str, list[str]]:
         """First moves as good as the best one, from the stored lines, with each line."""
 
-        lines = (json.loads(self.rows[index]["detail"]) or {}).get("top_lines") or []
+        lines = (json.loads(self.rows[index]["detail"] or "{}") or {}).get("top_lines") or []
         fen = self.moves[index].fen
         out = {}
         best = None
@@ -191,7 +191,16 @@ def _moment(row: sqlite3.Row, moves: _Moves) -> dict[str, Any] | None:
 
 def _answer(moves: _Moves, index: int) -> dict[str, Any]:
     best = next(iter(moves.good(index).values()))
+    move = moves.moves[index]
+    # Compare what the opponent could do, even if they missed it in the game.
+    punish = []
+    if index + 1 < len(moves.rows) and moves.moves[index + 1].ply == move.ply + 1:
+        reply = next(iter(moves.good(index + 1).values()), [])
+        candidate = [move.uci, *reply[:3]]
+        if reply and len(threats.line_san(move.fen, candidate)) == len(candidate):
+            punish = candidate
     return {
+        "punish_uci": punish,
         "best_uci": best[0], "best_san": moves.moves[index].best_san,
         "line_uci": best[:len(threats.line_san(str(moves.moves[index].fen), best))],
         "says": moves.says(index),

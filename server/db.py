@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS attempts (
     position_id INTEGER NOT NULL,
     user_move TEXT NOT NULL,
     eval_loss REAL NOT NULL,
+    solved INTEGER,
+    win_loss REAL,
     grade TEXT NOT NULL,
     user_rating_before INTEGER NOT NULL,
     user_rating_after INTEGER NOT NULL,
@@ -608,6 +610,18 @@ CREATE TABLE IF NOT EXISTS sync_state (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
+-- Games a sync could not review. They are tried again a few times on their own,
+-- so that one bad game does not hold the sync date back.
+CREATE TABLE IF NOT EXISTS sync_failures (
+    user_id   INTEGER NOT NULL REFERENCES users(id),
+    source    TEXT NOT NULL,
+    game_id   TEXT NOT NULL,
+    pgn       TEXT NOT NULL,
+    meta      TEXT NOT NULL,
+    tries     INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (user_id, source, game_id)
+);
+
 -- The shared practice queue (server/practice.py). `ref` names the thing the card
 -- came from within its kind, so the same mistake or position is one card.
 CREATE TABLE IF NOT EXISTS practice_cards (
@@ -620,6 +634,7 @@ CREATE TABLE IF NOT EXISTS practice_cards (
     accepted      TEXT NOT NULL DEFAULT '',    -- other first moves that count
     title         TEXT NOT NULL DEFAULT '',
     note          TEXT NOT NULL DEFAULT '',
+    muted         INTEGER NOT NULL DEFAULT 0,  -- removed from Practice by the player
     from_book     INTEGER NOT NULL DEFAULT 0,  -- chosen in the Build tab
     step          INTEGER NOT NULL DEFAULT 0,
     stability     REAL,
@@ -630,7 +645,7 @@ CREATE TABLE IF NOT EXISTS practice_cards (
     last_correct  INTEGER,
     due_at        TEXT NOT NULL,
     skipped       INTEGER NOT NULL DEFAULT 0,
-    retired       INTEGER NOT NULL DEFAULT 0,
+    retired       INTEGER NOT NULL DEFAULT 0,  -- no longer in the repertoire
     created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (user_id, kind, ref),
     FOREIGN KEY (user_id) REFERENCES users(id)
@@ -656,6 +671,7 @@ CREATE TABLE IF NOT EXISTS practice_reviews (
     move          TEXT,
     elapsed_days  REAL NOT NULL,
     answered_at   TEXT NOT NULL,
+    source        TEXT,                        -- practice|feed|review|game; null: not known
     FOREIGN KEY (card_id) REFERENCES practice_cards(id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
@@ -693,6 +709,15 @@ CREATE TABLE IF NOT EXISTS safe_answers (
 );
 CREATE INDEX IF NOT EXISTS idx_safe_answers ON safe_answers(user_id, id);
 CREATE INDEX IF NOT EXISTS idx_safe_answers_move ON safe_answers(safe_move_id);
+
+-- Preserve the first answer and the date used to group later games.
+CREATE TABLE IF NOT EXISTS safety_checks (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    example TEXT NOT NULL,
+    correct INTEGER NOT NULL,
+    answered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, example)
+);
 
 -- The look back after a game: which moments, whether the better move was found
 -- at the first try, and what the player says happened.

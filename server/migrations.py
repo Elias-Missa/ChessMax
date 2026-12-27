@@ -287,6 +287,27 @@ def _repertoire_links(connection: sqlite3.Connection) -> None:
         )
 
 
+def _training_results(connection: sqlite3.Connection) -> None:
+    add_columns(connection, "attempts", (("solved", "INTEGER"), ("win_loss", "REAL")))
+    add_columns(connection, "practice_cards", (("muted", "INTEGER NOT NULL DEFAULT 0"),))
+
+
+def _answer_sources(connection: sqlite3.Connection) -> None:
+    """Say where each practice answer came from, for old ones only where it is certain."""
+
+    add_columns(connection, "practice_reviews", (("source", "TEXT"),))
+    # Misses saved by the feed and by a review have no move. A repertoire move may
+    # have been played in a synced game, so those stay unknown.
+    connection.execute(
+        "UPDATE practice_reviews SET source = 'practice' WHERE source IS NULL "
+        "AND move IS NOT NULL AND card_id IN "
+        "(SELECT id FROM practice_cards WHERE kind != 'repertoire')"
+    )
+    # Removing a card from Practice used to retire it as well, which also took a
+    # repertoire move out of the Openings drill.
+    connection.execute("UPDATE practice_cards SET retired = 0 WHERE muted = 1")
+
+
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "accounts and insight stages", _accounts_and_insight_stage),
     (2, "stable puzzle ids", _puzzle_identity),
@@ -310,6 +331,8 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (20, "arena games on the clock", _arena_clock),
     (21, "own tactics and study focus", _own_tactics),
     (22, "even trades are not tactics", _even_trades),
+    (23, "saved puzzle decisions and practice removals", _training_results),
+    (24, "where practice answers come from", _answer_sources),
 )
 
 

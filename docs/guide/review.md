@@ -14,13 +14,13 @@
 
 `games`, `reviews`, `review_moves`, `position_cache`. A review is quick (`shallow`: depth 10, 3 lines) or `full` (depth 18, 6 lines, findability, Human Eval).
 
-- Unique per user, game and tier. The `best_reviews` view keeps one per game, full before quick: **count games through that view**, or games with both are counted twice.
+- Provider IDs identify linked games. Without one, use the owner and full PGN with normalized line endings. Exact earlier imports and recognized individual game links can reuse a stored review. Unique per user, game and tier. The `best_reviews` view keeps one per game, full before quick: **count games through that view**, or games with both are counted twice.
 - `review_moves.win_prob` is mover-relative (0-1); `detail` holds the lines, evaluations and tags. Per-ply values that nothing adds up live in `detail`, not in columns.
 - Findability stores the score and the feature vector. Band, curve and alternate move are rebuilt on read (`reviews_api._findability_detail`), so the JSON stays the one source of the thresholds. A refit recomputes scores without an engine.
-- `position_cache` is keyed by position, settings **and engine version** (`Engine.version`). An engine that does not say its version is not cached.
+- `position_cache` is keyed by position, halfmove clock, available reversible moves, settings **and engine version** (`Engine.version`). An engine that does not say its version is not cached.
 - `/analyze/*` (used without an account, and by the browser extension) streams and stores nothing. `server/reviews.py:analyze_and_store` is the stored path. **Both must be fed** when a review gains a field.
 - A finished review is returned as it is. New stored fields do not appear on old rows until they are regraded or made again.
-- `server/recovery.py` closes jobs that a restart cut off. `server/game_sync.py` brings in new games of linked accounts (`/api/sync`), at most every 3 hours, quick tier.
+- `server/recovery.py` closes jobs that a restart cut off. `server/game_sync.py` brings in new games of linked accounts (`/api/sync`), at most every 3 hours, quick tier. The sync date moves on even when a game cannot be reviewed: that game waits in `sync_failures` and is tried in the next two syncs. A sync cut off by a restart is `interrupted`, so that the next one also makes the missing practice cards.
 
 `opening_name` and `eco_code` (`server/reviews.py`) read what each site sends: Lichess has `[Opening]`; Chess.com has `[ECOUrl]`, and puts the opening's *address* in its API `eco` field, so the code must come from the PGN. `python -m scripts.backfill_openings` repairs old rows.
 

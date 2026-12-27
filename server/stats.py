@@ -12,7 +12,7 @@ def load_stats(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         """
         SELECT
             a.id,
-            a.eval_loss,
+            COALESCE(a.solved, a.eval_loss <= 100) AS solved,
             a.timestamp,
             a.user_rating_before,
             a.user_rating_after,
@@ -73,7 +73,7 @@ def load_stats(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
 
 def summarize_accuracy(rows: list[sqlite3.Row]) -> dict[str, float | int]:
     total = len(rows)
-    solved = sum(1 for row in rows if float(row["eval_loss"]) <= 100.0)
+    solved = sum(1 for row in rows if bool(row["solved"]))
     accuracy = 0.0 if total == 0 else round((solved / total) * 100.0, 1)
     return {"attempts": total, "solved": solved, "accuracy_pct": accuracy}
 
@@ -84,7 +84,7 @@ def summarize_theme_accuracy(rows: list[sqlite3.Row]) -> list[dict[str, float | 
         if row["classification"] != "tactical" or not row["themes"]:
             continue
         themes = [token.strip() for token in str(row["themes"]).split(",") if token.strip()]
-        solved = float(row["eval_loss"]) <= 100.0
+        solved = bool(row["solved"])
         for theme in themes:
             by_theme[theme].append(solved)
     return [
@@ -104,7 +104,7 @@ def summarize_opening_accuracy(rows: list[sqlite3.Row]) -> list[dict[str, float 
         opening = row["opening_tag"]
         if not opening:
             continue
-        by_opening[str(opening)].append(float(row["eval_loss"]) <= 100.0)
+        by_opening[str(opening)].append(bool(row["solved"]))
     return [
         {
             "opening": opening,

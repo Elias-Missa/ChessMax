@@ -64,7 +64,7 @@ function syncText({ accounts: linked, running }) {
     }
     if (a.status === "error") return `${a.name}: ${a.detail || "the last check failed"}`;
     return `${a.name}: ${a.last_synced_at
-      ? `${a.new_games} new, checked ${new Date(a.last_synced_at).toLocaleString()}` : "not checked yet"}`;
+      ? `${a.new_games} new, checked ${new Date(a.last_synced_at).toLocaleString()}${a.detail ? `. ${a.detail.replace(/\.$/, "")}` : ""}` : "not checked yet"}`;
   }).join(". ");
 }
 

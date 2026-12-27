@@ -31,6 +31,9 @@ def select_next_position(
     user_rating: int,
     selected_openings: Sequence[str] | None = None,
     rng: random.Random | None = None,
+    *,
+    ratings: dict[str, int] | None = None,
+    exclude: int | None = None,
 ) -> sqlite3.Row | None:
     """Pick one position, falling back to other buckets if the preferred one is empty."""
 
@@ -44,12 +47,25 @@ def select_next_position(
     # because an off-level puzzle beats "no positions available".
     for any_rating in (False, True):
         for bucket in order:
+            kind = "quiet" if bucket == "quiet" else "tactical"
+            level = (ratings or {}).get(kind, user_rating)
             row = select_from_bucket(
-                connection, user_id, user_rating, bucket, openings, rng, any_rating=any_rating
+                connection, user_id, level, bucket, openings, rng,
+                any_rating=any_rating, exclude=exclude,
             )
             if row is not None:
                 return row
-    return None
+    # The bank may be smaller than the exclusion window. Fall back to
+    # the least recently attempted eligible puzzle, preserving opening choices.
+    recent = connection.execute(
+        "SELECT p.*, MAX(a.id) AS last_attempt FROM "
+        "(SELECT id, position_id FROM attempts WHERE user_id = ? "
+        " ORDER BY timestamp DESC, id DESC LIMIT 50) a JOIN positions p ON p.id = a.position_id "
+        "GROUP BY p.id ORDER BY last_attempt", (user_id,),
+    )
+    return next((p for p in recent if p["id"] != exclude and
+                 (p["classification"] == "quiet" or p["opening_tag"] is None
+                  or p["opening_tag"] in openings)), None)
 
 
 def roll_bucket(rng: random.Random, has_openings: bool) -> Bucket:
@@ -72,6 +88,7 @@ def select_from_bucket(
     rng: random.Random | None = None,
     *,
     any_rating: bool = False,
+    exclude: int | None = None,
 ) -> sqlite3.Row | None:
     if bucket == "tactical_opening" and not selected_openings:
         return None
@@ -103,6 +120,8 @@ def select_from_bucket(
             (user_id,),
         ).fetchall()
     ]
+    if exclude is not None:
+        recent_ids.append(exclude)
     if recent_ids:
         placeholders = ",".join("?" for _ in recent_ids)
         where.append(f"id NOT IN ({placeholders})")
@@ -112,5 +131,8 @@ def select_from_bucket(
         band = QUIET_BAND if bucket == "quiet" else RATING_BAND
         where.append("rating BETWEEN ? AND ?")
         params.extend([user_rating - band, user_rating + band])
-    rows = random_positions(connection, " AND ".join(where), params, rng=rng)
+    rows = random_positions(
+        connection, " AND ".join(where), params, rng=rng,
+        classification="quiet" if bucket == "quiet" else "tactical",
+    )
     return rows[0] if rows else None

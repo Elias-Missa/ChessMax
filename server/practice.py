@@ -17,7 +17,7 @@ import re
 import sqlite3
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 import chess
 
@@ -30,6 +30,9 @@ logger = logging.getLogger("server.practice")
 
 PUZZLE, MISTAKE, REPERTOIRE, REVIEW = "puzzle", "mistake", "repertoire", "review"
 KINDS = (PUZZLE, MISTAKE, REPERTOIRE, REVIEW)
+#: Where an answer was given: asked in a drill, missed in the feed or in a review,
+#: or played in one of the player's own games.
+Source = Literal["practice", "feed", "review", "game"]
 
 #: A move this close to the best one, in win-probability points, is an answer.
 #: The same line the review draws under "good".
@@ -77,7 +80,8 @@ def add_card(
     """Create the card, or refresh what it says and keep its schedule.
 
     ``line`` alternates the player's moves with the replies, starting with the
-    player. ``accepted`` lists other first moves that also count. Does not commit.
+    player. ``accepted`` lists other first moves that also count. A card the
+    player removed stays removed until :func:`restore`. Does not commit.
     """
 
     if kind not in KINDS:
@@ -126,8 +130,13 @@ def record(
     remembered: bool,
     move: str | None = None,
     now: datetime | None = None,
+    source: Source = "practice",
 ) -> str:
-    """Log one answer and move the card. Returns when it is due. Commits."""
+    """Log one answer and move the card. Returns when it is due. Commits.
+
+    ``source`` says where the answer was given: only ``practice`` means that the
+    player was asked to remember it.
+    """
 
     now = now or _now()
     card = get_card(connection, user_id, card_id)
@@ -158,9 +167,9 @@ def record(
         )
         connection.execute(
             "INSERT INTO practice_reviews "
-            "(card_id, user_id, remembered, move, elapsed_days, answered_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (int(card_id), int(user_id), int(remembered), move, elapsed, _iso(now)),
+            "(card_id, user_id, remembered, move, elapsed_days, answered_at, source) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (int(card_id), int(user_id), int(remembered), move, elapsed, _iso(now), source),
         )
     return due
 
@@ -177,12 +186,23 @@ def skip(connection: sqlite3.Connection, user_id: int, card_id: int) -> None:
 
 
 def retire(connection: sqlite3.Connection, user_id: int, card_id: int) -> bool:
+    """Take a card out of Practice. A repertoire move stays in the Openings drill."""
+
     with connection:
         done = connection.execute(
-            "UPDATE practice_cards SET retired = 1 WHERE id = ? AND user_id = ?",
+            "UPDATE practice_cards SET muted = 1 WHERE id = ? AND user_id = ?",
             (int(card_id), int(user_id)),
         ).rowcount
     return bool(done)
+
+
+def restore(connection: sqlite3.Connection, user_id: int, card_id: int) -> None:
+    """Undo :func:`retire`: asked for by the player, or by a new miss. Does not commit."""
+
+    connection.execute(
+        "UPDATE practice_cards SET muted = 0 WHERE id = ? AND user_id = ?",
+        (int(card_id), int(user_id)),
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -194,6 +214,9 @@ def _kind_clause(kinds: Sequence[str]) -> tuple[str, list[str]]:
     chosen = [k for k in kinds if k in KINDS] or list(KINDS)
     return f"kind IN ({','.join('?' for _ in chosen)})", chosen
 
+
+#: Cards that Practice asks. The Openings drill reads ``retired`` alone.
+_IN_QUEUE = "retired = 0 AND muted = 0"
 
 #: In ``step``: the threat is being asked, and the card's own line comes after it.
 ASKING = -1
@@ -221,7 +244,7 @@ def next_card(
     """
 
     clause, chosen = _kind_clause(kinds)
-    base = f"SELECT * FROM practice_cards WHERE user_id = ? AND retired = 0 AND {clause} "
+    base = f"SELECT * FROM practice_cards WHERE user_id = ? AND {_IN_QUEUE} AND {clause} "
     params: list[Any] = [int(user_id), *chosen]
     if tactics is not None:
         base += _IN_SET + " "
@@ -251,7 +274,7 @@ def summary(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         SELECT kind, COUNT(*) AS total,
                SUM(last_at IS NOT NULL AND due_at <= ?) AS due,
                SUM(last_at IS NULL) AS new
-        FROM practice_cards WHERE user_id = ? AND retired = 0 GROUP BY kind
+        FROM practice_cards WHERE user_id = ? AND retired = 0 AND muted = 0 GROUP BY kind
         """,
         (now, int(user_id)),
     ):
@@ -265,14 +288,14 @@ def summary(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
                SUM(c.last_at IS NOT NULL AND c.due_at <= ?) AS due,
                SUM(c.last_at IS NULL) AS new
         FROM practice_cards c JOIN mistake_puzzles m ON c.ref = CAST(m.id AS TEXT)
-        WHERE c.user_id = ? AND c.kind = 'mistake' AND c.retired = 0 GROUP BY name
+        WHERE c.user_id = ? AND c.kind = 'mistake' AND c.retired = 0 AND c.muted = 0 GROUP BY name
         """,
         (now, int(user_id)),
     ):
         sets[row["name"]] = {k: int(row[k]) for k in ("due", "new", "total")}
     upcoming = connection.execute(
         "SELECT MIN(due_at) FROM practice_cards "
-        "WHERE user_id = ? AND retired = 0 AND due_at > ?",
+        f"WHERE user_id = ? AND {_IN_QUEUE} AND due_at > ?",
         (int(user_id), now),
     ).fetchone()[0]
     since = _iso(_now() - timedelta(days=30))
@@ -310,7 +333,7 @@ def near_best(
     except (RuntimeError, OSError):
         logger.warning("could not check a practice answer", exc_info=True)
         return None
-    return check.mate_delivered or check.win_loss <= NEAR_BEST_WIN_LOSS
+    return check.mate_delivered or move_uci == check.best_move_uci or check.win_loss <= NEAR_BEST_WIN_LOSS
 
 
 def answer(
@@ -466,7 +489,7 @@ def anki_text(connection: sqlite3.Connection, user_id: int) -> str:
 
     out = ["#separator:tab", "#html:true", "#guid column:1", "#deck:ChessMax"]
     for card in connection.execute(
-        "SELECT * FROM practice_cards WHERE user_id = ? AND retired = 0 ORDER BY id", (user_id,)
+        f"SELECT * FROM practice_cards WHERE user_id = ? AND {_IN_QUEUE} ORDER BY id", (user_id,)
     ):
         board = chess.Board(card["fen"])
         side = "White" if board.turn == chess.WHITE else "Black"
@@ -573,9 +596,9 @@ def sync_repertoire(connection: sqlite3.Connection, user_id: int) -> None:
         (int(user_id),),
     ).fetchall()
     known = {
-        row["ref"]: (row["accepted"], row["retired"], row["from_book"], row["id"])
+        row["ref"]: row
         for row in connection.execute(
-            "SELECT id, ref, accepted, retired, from_book FROM practice_cards "
+            "SELECT id, ref, accepted, retired, from_book, title, note FROM practice_cards "
             "WHERE user_id = ? AND kind = 'repertoire'",
             (int(user_id),),
         )
@@ -587,30 +610,34 @@ def sync_repertoire(connection: sqlite3.Connection, user_id: int) -> None:
             wanted.add(ref)
             moves = str(row["moves"]).split()
             state = known.get(ref)
-            if state is not None and state[0] == " ".join(moves) and not state[1] and state[2]:
+            title = row["opening_name"] or f"Your {row['color']} repertoire"
+            note = row["notes"] or "You chose this move in your repertoire."
+            if (state and state["from_book"] and not state["retired"]
+                    and state["accepted"] == " ".join(moves)
+                    and state["title"] == title and state["note"] == note):
                 continue
             card_id = add_card(
                 connection, user_id, kind=REPERTOIRE, ref=ref, fen=row["fen"],
                 line=moves[:1], accepted=moves,
-                title=row["opening_name"] or f"Your {row['color']} repertoire",
-                note=row["notes"] or "You chose this move in your repertoire.",
+                title=title, note=note,
             )
             connection.execute(
                 "UPDATE practice_cards SET from_book = 1 WHERE id = ?", (card_id,)
             )
         gone = [
-            state[3] for ref, state in known.items()
-            if state[2] and not state[1] and ref not in wanted
+            state["id"] for ref, state in known.items()
+            if state["from_book"] and not state["retired"] and ref not in wanted
         ]
+        # Choosing the move again later is a fresh start, so forget a removal too.
         connection.executemany(
-            "UPDATE practice_cards SET retired = 1 WHERE id = ?", [(i,) for i in gone]
+            "UPDATE practice_cards SET retired = 1, muted = 0 WHERE id = ?", [(i,) for i in gone]
         )
 
 
 def add_failed_puzzle(
     connection: sqlite3.Connection, user_id: int, position: sqlite3.Row, best_uci: str | None
 ) -> None:
-    """A puzzle missed in the feed comes back in the queue."""
+    """A puzzle missed in the feed comes back in the queue, removed before or not."""
 
     line = str(position["solution_moves"] or "").split() or ([best_uci] if best_uci else [])
     if not line:
@@ -623,12 +650,13 @@ def add_failed_puzzle(
     except ValueError:
         logger.warning("puzzle %s has an unplayable solution", position["id"])
         return
-    record(connection, user_id, card_id, remembered=False)
+    restore(connection, user_id, card_id)
+    record(connection, user_id, card_id, remembered=False, source="feed")
 
 
 __all__ = [
     "KINDS", "MISTAKE", "NEAR_BEST_WIN_LOSS", "PUZZLE", "REPERTOIRE", "REVIEW",
     "add_card", "add_failed_puzzle", "answer", "begin", "card_for_mistake", "card_payload",
-    "get_card", "near_best", "next_card", "now_text", "record", "retire", "skip", "summary",
+    "get_card", "near_best", "next_card", "now_text", "record", "restore", "retire", "skip", "summary",
     "sync_mistakes", "sync_repertoire",
 ]

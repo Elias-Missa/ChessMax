@@ -76,11 +76,12 @@ def resolve_game_id(
     pgn: str,
     meta: dict[str, Any] | None = None,
     url: str | None = None,
+    user_id: int | None = None,
 ) -> str:
     """Pick a stable game_id from source + available identifiers.
 
-    The site's own id wins. Without one the game is identified by its moves,
-    because a bare ``chesscom:`` made every such game the same game.
+    The site's own id wins. Otherwise keep distinct PGNs, including clocks
+    and headers. A move hash alone aliases different games.
     """
 
     meta = meta or {}
@@ -89,7 +90,19 @@ def resolve_game_id(
         found = chesscom_game_id(meta) or chesscom_game_id(url or "")
     elif source == "lichess":
         found = lichess_game_id(url or meta.get("url") or meta.get("game_id") or "")
-    return found or pgn_san_hash(pgn)
+    if found:
+        return found
+    text = "\n".join(line.rstrip() for line in pgn.strip().splitlines())
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return f"pgn:{user_id}:{digest}" if user_id is not None else f"pgn:{digest}"
+
+
+def is_game_link(url: str) -> bool:
+    return bool(re.fullmatch(
+        r"https://(?:www\.)?(?:chess\.com/(?:game|live/game)/(?:live/|daily/)?\d+"
+        r"|lichess\.org/[a-zA-Z0-9]{8}(?:[a-zA-Z0-9]{4})?(?:/black|/white)?)/?(?:[?#].*)?",
+        url, re.IGNORECASE,
+    ))
 
 
 def game_url(pgn: str | None) -> str | None:
