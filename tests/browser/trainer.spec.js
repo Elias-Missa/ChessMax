@@ -123,27 +123,32 @@ test("a forced line is checked as a whole", async ({ page }) => {
   await page.goto("/training/forced");
   const entered = page.locator("#forced-entered");
   const next = page.locator("#forced-next");
-  await expect(entered).toHaveText(/^0 \/ [1-9]/);
-  for (let tries = 0; tries < 30 && (await entered.textContent()) !== "0 / 3"; tries += 1) {
-    await next.click();
-    await expect(next).toBeEnabled();
-  }
+  // The demo bank has one multi-move puzzle, a mate in two.
+  await expect(entered).toHaveText("0 / 3");
   // While another one loads, the old board takes no moves that would be lost.
+  let resume;
+  const loading = new Promise((resolve) => { resume = resolve; });
   await page.route("**/api/forced/next", async (route) => {
-    await new Promise((done) => { setTimeout(done, 600); });
+    await loading;
     await route.continue();
   }, { times: 1 });
   await next.click();
-  await expect(next).toBeDisabled();
-  await move(page, "d5d8");
-  await expect(entered).toHaveText(/^0 /);
-  await expect(next).toBeEnabled();
-  for (let tries = 0; tries < 30 && (await entered.textContent()) !== "0 / 3"; tries += 1) {
-    await next.click();
-    await expect(next).toBeEnabled();
+  try {
+    await expect(next).toBeDisabled();
+    await move(page, "d5d8");
+    await expect(entered).toHaveText("0 / 3");
+  } finally {
+    resume();
   }
-  for (const uci of ["d5d8", "e7d8", "e1e8"]) await move(page, uci);
-  await expect(page.locator("#forced-line")).toContainText("Qd8+");
+  await expect(next).toBeEnabled();
+  // Chessground reports moves asynchronously. Wait for each side's move
+  // to appear before clicking on the new position.
+  const line = [["d5d8", "Qd8+"], ["e7d8", "Bxd8"], ["e1e8", "Re8#"]];
+  for (const [i, [uci, san]] of line.entries()) {
+    await move(page, uci);
+    await expect(page.locator("#forced-line li").nth(i)).toContainText(san);
+  }
+  await expect(entered).toHaveText("3 / 3");
   await page.locator("#forced-submit").click();
   await expect(page.locator("#forced-feedback")).toContainText("You saw it all.");
 });
