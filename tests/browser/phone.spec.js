@@ -14,6 +14,7 @@ for (const [name, width, height] of [["upright", 360, 640], ["on its side", 844,
   test(`every page suits a phone ${name}`, async ({ page }) => {
     test.setTimeout(90000);
     await page.setViewportSize({ width, height });
+    await page.request.post("/test/skills"); // Stats is a long page once there is something to compare.
     for (const path of PAGES) {
       await page.goto(path, { waitUntil: "networkidle" });
       const found = await page.evaluate(() => {

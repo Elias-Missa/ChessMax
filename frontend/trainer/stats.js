@@ -3,12 +3,15 @@
 import { api, el, escapeHtml, opponentName, registerView, show } from "./core.js";
 import { themeName } from "./feed.js";
 import { reviewPlayout } from "./playout.js";
+import { showSkills } from "./skills.js";
 
 let playouts = [];
 
 registerView("stats", {
   tagline: "Your progress at a glance.",
   async enter() {
+    // Reading new games can take a while, and the rest of the page need not wait.
+    void showSkills();
     const [stats, recent] = await Promise.all([api("/api/stats"), api("/api/playout/recent")]);
     playouts = recent.playouts;
     render(stats);

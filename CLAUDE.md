@@ -50,7 +50,7 @@ ruff check --select F .                   # what CI checks
 - **A constant nobody measured is a PLACEHOLDER** and says so in the `_comment` beside it in `core/constants/*.json`. A measured one records the number that justifies it.
 - **Generated data is regenerated, not edited**: `opera.js`, `sample.json`, `famous.json`, `eval_positions.json`, `structure_games.json`, `idea_positions.json`.
 - `core/` has no FastAPI and no route imports. `core/volatility.py` is the implementation; `chess_vol/volatility.py` only re-exports it.
-- **Whatever the page says about the player comes from `pro.findings`**, with its level of certainty.
+- **Whatever the page says about the player comes from `pro.findings`**, with its level of certainty. Whether a skill changed comes from `server/skills.py`, judged the same way.
 - Broad `except` blocks must log. A swallowed error once made the arena play the first legal move every time.
 
 ## Engines

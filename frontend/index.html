@@ -1082,6 +1082,16 @@
           <!-- ── Stats ─────────────────────────────────────────────────── -->
           <section id="view-stats" class="view hidden">
             <p class="mode-status" data-status></p>
+            <section class="card stats-wide" id="skills" aria-labelledby="skills-title">
+              <div class="skills-head">
+                <h3 class="card-title" id="skills-title">Does it show in your games?</h3>
+                <label class="skills-speed hidden">Games <select id="skills-speed"></select></label>
+              </div>
+              <p class="hint" id="skills-status" role="status"></p>
+              <ul id="skills-list" class="skills-list"></ul>
+              <details id="skills-rest" class="hidden"><summary></summary><ul class="skills-list"></ul></details>
+              <p class="hint hidden" id="skills-note"></p>
+            </section>
             <div class="card stats-grid" id="stats-ratings"></div>
             <div class="card stats-grid">
               <div><span class="label">All puzzles</span><strong id="stats-overall">—</strong></div>

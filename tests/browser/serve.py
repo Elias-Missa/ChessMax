@@ -202,6 +202,53 @@ def add_game(
     return {"game_id": game}
 
 
+def add_skills(
+    connection: sqlite3.Connection = Depends(get_connection),
+    user: sqlite3.Row = Depends(current_user),
+) -> dict[str, int]:
+    """Twelve games missing a fork, a puzzle, then twelve games finding it but for the last."""
+
+    fen, played, line = MISSED_FORK
+    sans = _sans(fen, line)
+    position = connection.execute("SELECT id FROM positions LIMIT 1").fetchone()[0]
+    connection.execute(
+        "INSERT INTO attempts (user_id, position_id, user_move, eval_loss, grade, user_rating_before, "
+        "user_rating_after, solved, timestamp) VALUES (?, ?, 'x', 0, 'best', 1500, 1500, 1, datetime('now', '-20 days'))",
+        (user["id"], position),
+    )
+    for i in range(24):
+        found, game = 12 <= i < 23, f"skill:{user['id']}:{i}"
+        connection.execute(
+            "INSERT INTO games (game_id, source, pgn, white_name, black_name, result, time_class, time_control, "
+            "played_at) VALUES (?, 'pgn', ?, 'a rival', 'me', '1-0', 'rapid', '600', "
+            "strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?))",
+            (game, f'[SetUp "1"]\n[FEN "{fen}"]\n\n47... {sans[0] if found else "Nf6"} 1-0', f"-{40 - i if i < 12 else 24 - i} days"),
+        )
+        connection.execute(
+            "INSERT INTO reviews (review_id, user_id, game_id, user_color, status, depth_tier, grading_version) "
+            "VALUES (?, ?, ?, 'black', 'complete', 'shallow', ?)", (game, user["id"], game, GRADING_VERSION),
+        )
+        connection.execute(
+            "INSERT INTO review_moves (review_id, ply, san, is_user_move, phase, classification, win_prob, "
+            "delta_w, volatility, detail) VALUES (?, 1, ?, 1, 'endgame', ?, 0.6, ?, 50, ?)",
+            (game, sans[0] if found else "Nf6", "best" if found else "blunder", 0 if found else 30, json.dumps({
+                "fen_before": fen, "move_uci": line.split()[0] if found else played, "eval_cp": 100,
+                "top_lines": [{"uci": line.split()[0], "san": sans[0], "eval_cp": 100, "pv_san": sans}],
+            })),
+        )
+    connection.commit()
+    return {"games": 24}
+
+
+def _sans(fen: str, line: str) -> list[str]:
+    board, out = chess.Board(fen), []
+    for uci in line.split():
+        move = chess.Move.from_uci(uci)
+        out.append(board.san(move))
+        board.push(move)
+    return out
+
+
 def main() -> None:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
     with tempfile.TemporaryDirectory() as folder:
@@ -213,6 +260,7 @@ def main() -> None:
         app.router.routes.insert(0, APIRoute("/test/mistakes", add_mistakes, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/test/remembered", add_remembered, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/test/game", add_game, methods=["POST"]))
+        app.router.routes.insert(0, APIRoute("/test/skills", add_skills, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/test/safe", add_safe_moves, methods=["POST"]))
         opening_cache.FETCH_JSON = explorer
         # Only the two moves above, or an engine would sometimes add its own.

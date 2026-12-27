@@ -26,7 +26,7 @@ Original specification: [`Insights.md`](../../Insights.md).
 - **Compared with the opponents in the same games**, and scaled by how the rest of the play compares. Everybody is worse in the middlegame than in the opening; that is not a finding.
 - **The game is the unit**, not the move: errors come from leaving out one game at a time. The number of checks is corrected for (Benjamini-Hochberg).
 - Three levels: `clear`, `maybe`, `early`. Only `clear` is worded as a fact and earns study time. **A player with no habits gets none**: `tests/puzzles/test_findings_noise.py`.
-- Trends (`insights_trend.py`) compare new games per game with the earlier ones, and say whether the change is more than normal variation.
+- Trends (`insights_trend.py`) compare new games per game with the earlier ones, and say whether the change is more than normal variation. Whether *practice* reached the games is a different comparison, before and after the first drill: [`training.md`](training.md), "Does it show in your games?".
 
 **Openings are ranked by what practising them returns, not by win rate** (`insights_pro.compute_opening_roi` → `pro.openings.roi`). Win rate alone gets the practice question wrong twice: it promotes a disaster you meet once a season over a line you meet weekly, and it treats 50% against equal opposition as a leak when it is par. So `points_per_100_games = exposure x deficit-below-par x 100 x confidence` — exposure is `n / games`, **par** is the mean Elo expectancy of the opponents actually faced in that line shifted by how the player does in their *other* games (**leave-one-out**, or a repertoire staple that is 60% of the window sets the baseline it is judged against and scores a flat zero), and confidence is `n/(n+4)` so rare lines are shrunk rather than hidden. `roi_score` — the ranking key, a priority and not a quantity — additionally multiplies by `attribution`, which is the opening-phase loss and the in-line accuracy measured against the player's own norms: **a line you score badly in but play accurately is not fixed by studying it**, you lost those games elsewhere.
 
@@ -68,7 +68,7 @@ Pure over the blob (`server/study_plan.py`); saving and ticking off live in `stu
 Habits cost no study time. The clock is a study block when the finding is about running short, with endgames played on a clock of about a fifth of the usual starting time (`drill_clock`); moving too fast stays a habit.
 - **The gain is a range.** The low end counts only clear findings at their smallest likely cost. Every block names the number it should move, so the next report can check it.
 - How much an hour of study returns is an assumption, and the payload says so.
-- The active plan keeps its source report through retention. Drills are counted from the records of the training modes. Target checks rebuild metrics from at least five newly played games in a later matching report, excluding games in the original window.
+- The active plan keeps its source report through retention. Drills are counted from the records of the training modes. Target checks rebuild metrics from at least five newly played games in a later matching report, excluding games in the original window. Five games are a look, not a proof, so the page says "at the target so far" and sends the question of luck to Stats.
 - **The projection is capped twice, and the second cap is the important one.**
   `pro.headline.elo_left_on_board` is the measured pool, converted through
   `insights_pro.rating_difference` (the one FIDE curve in the codebase). But on a

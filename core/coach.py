@@ -47,7 +47,7 @@ def taken_by(board: chess.Board, move: chess.Move) -> int:
 
     after = board.copy(stack=False)
     after.push(move)
-    return _balance(after, board.turn) - _balance(board, board.turn)
+    return material(after, board.turn) - material(board, board.turn)
 
 
 def read_line(board: chess.Board, sans: Sequence[str], taken: int = 0) -> LineFacts | None:
@@ -59,7 +59,7 @@ def read_line(board: chess.Board, sans: Sequence[str], taken: int = 0) -> LineFa
 
     scratch = board.copy(stack=False)
     side = board.turn
-    start = _balance(board, side)
+    start = material(board, side)
     gain, takes, undefended, played = -taken, None, False, 0
     for san in sans:
         try:
@@ -78,7 +78,7 @@ def read_line(board: chess.Board, sans: Sequence[str], taken: int = 0) -> LineFa
             return LineFacts(sans[0], mate, gain, takes, undefended)
         # Count only after the other side has had its chance to take back.
         if scratch.turn == side:
-            gain = _balance(scratch, side) - start - taken
+            gain = material(scratch, side) - start - taken
     return LineFacts(sans[0], None, gain, takes, undefended) if played else None
 
 
@@ -88,7 +88,7 @@ def is_tactic(facts: LineFacts | None) -> bool:
     return facts is not None and (facts.mate_in is not None or facts.gain >= MIN_GAIN)
 
 
-def _balance(board: chess.Board, side: chess.Color) -> int:
+def material(board: chess.Board, side: chess.Color) -> int:
     return sum(
         value * (len(board.pieces(kind, side)) - len(board.pieces(kind, not side)))
         for kind, value in _VALUE.items()

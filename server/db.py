@@ -772,6 +772,13 @@ CREATE TABLE IF NOT EXISTS game_structures (
     ply       INTEGER,
     version   INTEGER NOT NULL
 );
+-- How often each skill was asked for in a reviewed game, and how it went
+-- (server/skills.py). ``stamp`` changes when the review does.
+CREATE TABLE IF NOT EXISTS skill_facts (
+    review_id TEXT PRIMARY KEY REFERENCES reviews(review_id) ON DELETE CASCADE,
+    stamp     TEXT NOT NULL,
+    facts     TEXT NOT NULL
+);
 -- Guesses in the master games of Middlegame plans.
 CREATE TABLE IF NOT EXISTS plan_answers (
     id          INTEGER PRIMARY KEY,

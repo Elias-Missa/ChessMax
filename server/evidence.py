@@ -129,6 +129,31 @@ def compare_groups(inside: Sequence[float], outside: Sequence[float]) -> Estimat
     return _estimate(value, spread * math.sqrt(1 / a + 1 / b), a + b - 2, a)
 
 
+def compare_rates(
+    inside: Sequence[Sequence[float]], outside: Sequence[Sequence[float]]
+) -> Estimate | None:
+    """Rate inside minus rate outside, for one ``(total, times)`` row per game.
+
+    As in ``compare_groups`` the spread is shared, so ten chances taken out of ten
+    do not look like certainty. Games without a chance say nothing and are left out.
+    """
+
+    a, b = [r for r in inside if r[1] > 0], [r for r in outside if r[1] > 0]
+    if len(a) < 2 or len(b) < 2:
+        return None
+    times_a, times_b = sum(r[1] for r in a), sum(r[1] for r in b)
+    total_a, total_b = sum(r[0] for r in a), sum(r[0] for r in b)
+    games = len(a) + len(b)
+    rate = (total_a + total_b) / (times_a + times_b)
+    # Off the common rate a game at a time: a bad game is one bad game.
+    spread = sum((total - rate * times) ** 2 for total, times in (*a, *b))
+    spread *= games / (games - 1) / (times_a + times_b)
+    return _estimate(
+        total_a / times_a - total_b / times_b,
+        math.sqrt(spread * (1 / times_a + 1 / times_b)), games - 2, len(a),
+    )
+
+
 def compare_with_zero(values: Sequence[float], spread_from: Sequence[float]) -> Estimate | None:
     """Mean of ``values`` against zero, with the spread of a wider sample."""
 
@@ -157,6 +182,6 @@ def with_levels(estimates: Sequence[Estimate]) -> list[Estimate]:
 
 
 __all__ = [
-    "CLEAR", "EARLY", "MAYBE", "Estimate", "compare_groups", "compare_with_zero",
+    "CLEAR", "EARLY", "MAYBE", "Estimate", "compare_groups", "compare_rates", "compare_with_zero",
     "jackknife", "two_sided_p", "with_levels",
 ]

@@ -353,7 +353,7 @@
         <div class="sp-meta">${chips}</div>
       </div>
       <div class="sp-start">
-        <p>Follow it and Daily gives you one session a day, with these exact drills. Your next report shows whether you reached the targets.</p>
+        <p>Follow it and Daily gives you one session a day, with these exact drills. Your next report shows where the targets stand.</p>
         <button type="button" class="sp-follow" data-sp="follow" data-focus="follow">Follow this plan</button>
         ${active ? `<button type="button" class="sp-link" data-sp="mine">Back to the plan you are following</button>` : ""}
       </div>
@@ -362,8 +362,8 @@
   }
 
   const STATUS = {
-    waiting: ["Waiting for more examples", ""], reached: ["Target reached", "is-good"],
-    closer: ["Getting closer", "is-warm"], not_yet: ["Not yet", ""],
+    waiting: ["Waiting for more examples", ""], reached: ["At the target so far", "is-good"],
+    closer: ["Closer so far", "is-warm"], not_yet: ["Not yet", ""],
   };
 
   function progressHtml() {
@@ -381,7 +381,7 @@
       <div class="sp-start">
         ${active.over ? "" : `<button type="button" class="sp-follow" data-sp="today">Do today's session</button>`}
         <p>${active.compared_with
-          ? `Targets use only the ${active.new_games} new games played since this plan began. Small samples can fluctuate.`
+          ? `Targets use only the ${active.new_games} new games played since this plan began, and a few games can go well by luck. <a href="/training/stats">Stats</a> says whether a change is more than that.`
           : `${active.new_games} of ${active.minimum_games} new games needed. Play more games, then run a report with the same settings.`}</p>
         <button type="button" class="sp-link" data-sp="report">See what the open report suggests</button>
         <button type="button" class="sp-link" data-sp="stop">Stop this plan</button>

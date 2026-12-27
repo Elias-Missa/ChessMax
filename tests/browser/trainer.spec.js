@@ -302,6 +302,26 @@ test("a move is judged safe or not, and an unsafe one has to be proved", async (
   await expect(page.locator("#safe-trusted")).toHaveText("1 of 1");
 });
 
+test("the stats page says whether practice shows in the games, and how sure that is", async ({ page }) => {
+  await page.goto("/training/stats");
+  await expect(page.locator("#skills-status")).toContainText("This needs reviewed games");
+  await page.request.post("/test/skills");
+  await page.reload();
+  const tactics = page.locator('[data-skill="found"]');
+  await expect(tactics.locator(".skill-verdict").first()).toHaveText("Improved");
+  await expect(tactics).toContainText("0% before, 92% since of the tactics that mattered, found");
+  await expect(tactics).toContainText("12 games before, 12 games since");
+  await tactics.getByText("By idea").click();
+  await expect(tactics.getByRole("row", { name: "a fork" }).getByRole("cell")).toHaveText([/a fork\s+Improved/, "0 of 12", "11 of 12"]);
+  await expect(page.locator("#skills-note")).toContainText("not why");
+  const rest = page.locator("#skills-rest");
+  await expect(rest.locator("summary")).toHaveText("Not practised yet (6)");
+  await rest.locator("summary").click();
+  await expect(rest).toContainText("Endgames");
+  await tactics.getByRole("button", { name: "a fork" }).click();
+  await expect(page).toHaveURL(/\/game-review\?game=skill.*ply=1/);
+});
+
 test("a lost game is looked back on in two minutes", async ({ page }) => {
   await page.request.post("/test/game");
   await page.goto("/");

@@ -46,6 +46,18 @@ A report keeps up to 40 positions of each set (`PRACTICE_SET`).
 - `idea_followups` keeps every one shown, with the result. It is never rated and does not count as remembering. A miss goes into Practice. No page says anything about these results yet; `pro.findings` would have to, with its level of certainty.
 - `idea_positions.json` is generated: `python -m scripts.generate_idea_positions --cache some/folder`. Stockfish has to agree that each move asked for is the only good one.
 
+## Does it show in your games? (`server/skills.py`, `/training/stats`)
+
+Each skill in the player's reviewed games, before their first drill of it and since. Drills are counted by `study_progress.ACTIVITY`.
+
+- **The position decides what counts, never the move played.** A tactic counts when the best line wins material or mates and the game was open without it: `_mattered` takes the gain away again and asks whether that costs a mistake's worth. In one real set of 165 games that kept 350 tactics, and 117 of the 121 that were missed. Counting only positions where the second and third move were much worse lost a quarter of the misses.
+- **The game is the unit** (`evidence.compare_rates`), one spread is shared by both sides, and all skills of a report are judged together. Only `clear` reads "Improved" or "Got worse". The same 165 games shuffled and cut in two said so in 4% of 400 tries. Beside it stands the likely range, and the size of change that this many games would show at all.
+- At least `MIN_GAMES` (10, PLACEHOLDER) games with the skill in them on each side, at most `WINDOW` (150), all of one speed. Fewer are counted and not judged. Single ideas are rare: 31 forks that mattered in those 165 games. They are shown as counts and judged among themselves.
+- The opponents' numbers in the same games stand beside it. When both moved, something else did, such as stronger opposition or a deeper review.
+- **It never says why a skill changed.** One picked because it looked bad looks better later by luck alone, and the page says that.
+- `skill_facts` keeps the reading of each game, about 30 ms each, and `stamp` renews it after a new review. Raise `skills.VERSION` when a skill is read differently. A request reads `READ_AT_ONCE` games, and the page asks until none are left.
+- A move whose loss is not known is left out, not counted as perfect.
+
 ## Is this safe? (`server/safe_moves.py`)
 
 A move really played in the player's games, by either side: is it safe? `unsafe` is a mistake whose best answer won material or mated, and has to be proved by playing that answer; `safe` cost at most a good move's worth. Moves in between are never asked. Safe ones are chosen where something looks wrong, or the kind of move would give the answer away. Without games, an engine makes questions from the puzzle bank.
