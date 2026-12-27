@@ -14,7 +14,6 @@ from pydantic import BaseModel, Field
 from pipeline.ingest import IngestError
 from server import db, game_sync
 from server.deps import current_user, get_connection
-from server.insights_metrics import practice_from_reviews
 
 logger = logging.getLogger("server.sync")
 
@@ -142,7 +141,7 @@ def build_sync_router(app: FastAPI) -> APIRouter:
             with _open_engine(app) as engine:
                 for source, handle in accounts.items():
                     try:
-                        result = game_sync.sync_account(
+                        game_sync.sync_account(
                             connection, user_id=user_id, source=source, handle=handle,
                             engine=engine,
                             fetch_json=getattr(app.state, "fetch_json", None),
@@ -151,10 +150,6 @@ def build_sync_router(app: FastAPI) -> APIRouter:
                     except IngestError as exc:
                         logger.info("sync of a %s account failed: %s", source, exc.kind)
                         continue
-                    practice_from_reviews(
-                        connection, user_id=user_id, review_ids=result.new_ids,
-                        username=handle, source=source,
-                    )
         except Exception:  # noqa: BLE001 — a background job reports through its row
             logger.exception("game sync failed")
             if connection is not None:

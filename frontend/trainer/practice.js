@@ -52,6 +52,7 @@ function queueView(name, kinds, { tagline, about, empty }) {
         <button type="button" class="btn-ghost hidden" data-el="replay">Show the line</button>
         <button type="button" class="btn-ghost" data-el="remove">Remove from queue</button>
       </div>
+      <button type="button" class="btn-secondary btn-wide hidden" data-el="undo">Undo last removal</button>
       <button type="button" class="btn-secondary btn-wide hidden" data-el="early">Practise ahead</button>
     </div>
     <p class="hint"><a href="/api/practice/export" download>Download all cards for Anki</a></p>
@@ -134,7 +135,9 @@ function queueView(name, kinds, { tagline, about, empty }) {
       say(!total ? (SET_EMPTY[s.set] || empty)
         : s.set ? "All caught up here. They come back when they are due."
           : `All caught up. ${summary.next_due_at ? `The next one is due ${untilText(summary.next_due_at)}.` : ""}`);
-      ui.feedback.className = "feedback hidden";
+      ui.feedback.className = "feedback";
+      ui.feedback.innerHTML = `<a href="/?lesson=paste">Review a game</a> ·
+        <a href="/?lesson=sample">Try a sample lesson</a>`;
       buttons();
       ui.early.classList.toggle("hidden", !total);
     }
@@ -237,7 +240,15 @@ function queueView(name, kinds, { tagline, about, empty }) {
     await next();
   }));
   ui.remove.addEventListener("click", report(async () => {
-    await api(`/api/practice/${s.card.card_id}`, { method: "DELETE" });
+    const id = s.card.card_id;
+    await api(`/api/practice/${id}`, { method: "DELETE" });
+    ui.undo.dataset.card = id;
+    ui.undo.classList.remove("hidden");
+    await next();
+  }));
+  ui.undo.addEventListener("click", report(async () => {
+    await api(`/api/practice/${ui.undo.dataset.card}/restore`, { method: "POST" });
+    ui.undo.classList.add("hidden");
     await next();
   }));
   ui.retry.addEventListener("click", () => {

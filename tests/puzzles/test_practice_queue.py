@@ -280,3 +280,59 @@ def test_cards_export_for_anki(tmp_path: Path) -> None:
     key, front, back = card[0].split("\t")
     assert key.startswith("chessmax-review-") and front.count("<td") == 64
     assert "&lt;b&gt;title" in front and "because" in back and "<b>" in back
+
+
+def test_repertoire_note_update_remove_and_restore(tmp_path):
+    client = make_client(tmp_path)
+    body = {"color": "white", "fen": START, "uci": "e2e4", "path": []}
+    client.post("/api/opening-book/edges", json=body)
+    path = "/api/practice/next?kind=repertoire"
+    card = client.get(path).json()["card"]
+    with db.connect(tmp_path / "trainer.db") as conn:
+        conn.execute("UPDATE opening_edges SET note = 'Claim the centre'")
+    assert client.get(path).json()["card"]["card_id"] == card["card_id"]
+    with db.connect(tmp_path / "trainer.db") as conn:
+        assert conn.execute("SELECT note FROM practice_cards").fetchone()[0] == "Claim the centre"
+    url = f"/api/practice/{card['card_id']}"
+    assert client.delete(url).json()["ok"]
+    assert client.get(path).json()["card"] is None
+    assert client.post(url + "/restore").json()["ok"]
+    assert client.get(path).json()["card"]["card_id"] == card["card_id"]
+
+
+def test_sync_recovers_a_capped_window_and_practice_failure(connection, monkeypatch):
+    from server import insights_metrics
+    requests, cards = [], []
+
+    def collect(*args, max_games, **kwargs):
+        requests.append(max_games)
+        return _games(min(max_games, 75)), max_games < 75
+
+    def review(*args, games, **kwargs):
+        ids = [str(i) for i in range(len(games))]
+        return game_sync.Reviewed(review_ids=ids, new_ids=[] if cards else ids)
+
+    def add(*args, review_ids, **kwargs):
+        cards.extend(review_ids)
+        if len(cards) == 50:
+            raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(game_sync.ingest, "collect", collect)
+    monkeypatch.setattr(game_sync, "review_games", review)
+    monkeypatch.setattr(insights_metrics, "practice_from_reviews", add)
+    params = dict(source="chesscom", handle="alice", engine=None, user_id=1)
+    with pytest.raises(RuntimeError):
+        game_sync.sync_account(connection, **params)
+    assert connection.execute("SELECT last_synced_at FROM sync_state").fetchone()[0] is None
+    game_sync.sync_account(connection, **params)
+    assert requests == [50, 100, 50, 100] and len(set(cards)) == 75
+    assert connection.execute("SELECT last_synced_at FROM sync_state").fetchone()[0]
+
+
+def test_explicitly_saving_a_removed_position_restores_it(tmp_path):
+    client = make_client(tmp_path)
+    card = flag(client)
+    assert client.delete(f"/api/practice/{card}").json()["ok"]
+    assert client.get("/api/practice/summary").json()["total"] == 0
+    assert flag(client) == card
+    assert client.get("/api/practice/summary").json()["total"] == 1

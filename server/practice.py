@@ -98,7 +98,7 @@ def add_card(
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (user_id, kind, ref) DO UPDATE SET
             fen = excluded.fen, line = excluded.line, accepted = excluded.accepted,
-            title = excluded.title, note = excluded.note, retired = 0
+            title = excluded.title, note = excluded.note, retired = practice_cards.muted
         RETURNING id
         """,
         (
@@ -179,7 +179,7 @@ def skip(connection: sqlite3.Connection, user_id: int, card_id: int) -> None:
 def retire(connection: sqlite3.Connection, user_id: int, card_id: int) -> bool:
     with connection:
         done = connection.execute(
-            "UPDATE practice_cards SET retired = 1 WHERE id = ? AND user_id = ?",
+            "UPDATE practice_cards SET retired = 1, muted = 1 WHERE id = ? AND user_id = ?",
             (int(card_id), int(user_id)),
         ).rowcount
     return bool(done)
@@ -310,7 +310,7 @@ def near_best(
     except (RuntimeError, OSError):
         logger.warning("could not check a practice answer", exc_info=True)
         return None
-    return check.mate_delivered or check.win_loss <= NEAR_BEST_WIN_LOSS
+    return check.mate_delivered or move_uci == check.best_move_uci or check.win_loss <= NEAR_BEST_WIN_LOSS
 
 
 def answer(
@@ -573,9 +573,9 @@ def sync_repertoire(connection: sqlite3.Connection, user_id: int) -> None:
         (int(user_id),),
     ).fetchall()
     known = {
-        row["ref"]: (row["accepted"], row["retired"], row["from_book"], row["id"])
+        row["ref"]: row
         for row in connection.execute(
-            "SELECT id, ref, accepted, retired, from_book FROM practice_cards "
+            "SELECT id, ref, accepted, retired, from_book, title, note, muted FROM practice_cards "
             "WHERE user_id = ? AND kind = 'repertoire'",
             (int(user_id),),
         )
@@ -587,20 +587,23 @@ def sync_repertoire(connection: sqlite3.Connection, user_id: int) -> None:
             wanted.add(ref)
             moves = str(row["moves"]).split()
             state = known.get(ref)
-            if state is not None and state[0] == " ".join(moves) and not state[1] and state[2]:
+            title = row["opening_name"] or f"Your {row['color']} repertoire"
+            note = row["notes"] or "You chose this move in your repertoire."
+            if (state and state["from_book"] and state["retired"] == state["muted"]
+                    and state["accepted"] == " ".join(moves)
+                    and state["title"] == title and state["note"] == note):
                 continue
             card_id = add_card(
                 connection, user_id, kind=REPERTOIRE, ref=ref, fen=row["fen"],
                 line=moves[:1], accepted=moves,
-                title=row["opening_name"] or f"Your {row['color']} repertoire",
-                note=row["notes"] or "You chose this move in your repertoire.",
+                title=title, note=note,
             )
             connection.execute(
                 "UPDATE practice_cards SET from_book = 1 WHERE id = ?", (card_id,)
             )
         gone = [
-            state[3] for ref, state in known.items()
-            if state[2] and not state[1] and ref not in wanted
+            state["id"] for ref, state in known.items()
+            if state["from_book"] and not state["retired"] and ref not in wanted
         ]
         connection.executemany(
             "UPDATE practice_cards SET retired = 1 WHERE id = ?", [(i,) for i in gone]

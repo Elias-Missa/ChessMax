@@ -184,10 +184,14 @@ def collect_games(
         raise LichessNotFound(username) from exc
 
     games: list[tuple[str, dict[str, Any]]] = []
+    # Lichess applies its cap before we discard variants and games without
+    # clocks. A full response may hide older eligible games even after filtering.
+    received = 0
     for line in body.splitlines():
         line = line.strip()
         if not line:
             continue
+        received += 1
         try:
             game = json.loads(line)
         except json.JSONDecodeError:
@@ -212,7 +216,7 @@ def collect_games(
         if len(games) > max_games:
             break
 
-    capped = len(games) > max_games
+    capped = received > max_games
     if capped:
         games = games[:max_games]
     return games, capped

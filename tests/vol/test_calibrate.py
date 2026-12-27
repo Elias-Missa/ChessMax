@@ -307,13 +307,14 @@ class TestBlendedLoss:
 # --------------------------------------------------------------------------- #
 
 
-pytest.importorskip("scipy")
-
-
 class TestTuneConstantsConvergesToKnownOptimum:
     """Synthetic recovery test: we pick a known K, compute V at it, label
     each position with that V, then tune from a different K. A good optimiser
     should walk back to the original K (or very close)."""
+
+    @pytest.fixture(autouse=True)
+    def require_optimizer(self) -> None:
+        pytest.importorskip("scipy")
 
     def test_recovers_k_shallow(self) -> None:
         # Diverse synthetic evals so the optimiser has signal to chew on.

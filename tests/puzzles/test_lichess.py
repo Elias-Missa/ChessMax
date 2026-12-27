@@ -106,6 +106,12 @@ def test_cap_newest_first() -> None:
     assert games[0][1]["game_id"] == "newgame02"
 
 
+def test_capped_response_with_filtered_games_still_needs_another_fetch() -> None:
+    fetch = make_fetch([ndjson_game(pgn=PGN_NO_CLK), ndjson_game()])
+    games, capped = lichess.collect_games("alice", SINCE, fetch_text=fetch, max_games=1)
+    assert len(games) == 1 and capped
+
+
 def test_not_found() -> None:
     def fetch(_url: str, _ua: str) -> str:
         raise lichess.LichessNotFound("missing")

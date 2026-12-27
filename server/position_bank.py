@@ -66,34 +66,68 @@ def random_positions(
     *,
     limit: int = 1,
     rng: random.Random | None = None,
+    classification: str | None = None,
 ) -> list[sqlite3.Row]:
-    """Up to ``limit`` random bank rows matching ``where``.
+    """Sample without replacement, independent of gaps between matching IDs.
 
-    ``ORDER BY RANDOM()`` reads and sorts every match, which on the full
-    4.29-million-puzzle import is seconds per click. This starts at a random id
-    and walks forward (wrapping once), so the cost is the gap to the next match.
+    Try exact random rowids first for dense banks. If a filter is sparse, draw
+    a fresh sample from its results. The fallback scans matching index
+    entries but never sorts millions of rows or loads the whole bank.
     """
-
-    # Two subqueries: asking for both ends in one SELECT makes SQLite read every row.
-    bounds = connection.execute(
-        "SELECT (SELECT MIN(id) FROM positions) AS lo, (SELECT MAX(id) FROM positions) AS hi"
-    ).fetchone()
-    if bounds is None or bounds["lo"] is None:
+    if limit < 1:
         return []
-    low, high = int(bounds["lo"]), int(bounds["hi"])
-    pivot = low + int((rng or random).random() * (high - low + 1))
-    values = list(params)
-    # NOT INDEXED keeps SQLite on the rowid: with an index it may gather every
-    # match first, which is the scan this function exists to avoid.
-    query = "SELECT * FROM positions NOT INDEXED WHERE ({where}) AND id {op} ? ORDER BY id LIMIT ?"
-    rows = connection.execute(
-        query.format(where=where, op=">="), [*values, pivot, limit]
-    ).fetchall()
-    if len(rows) < limit:
-        rows += connection.execute(
-            query.format(where=where, op="<"), [*values, pivot, limit - len(rows)]
-        ).fetchall()
-    return rows
+    draw = (rng or random).random
+    values = tuple(params)
+    query = f"SELECT id FROM positions WHERE ({where})"
+    # For the mixed feed, bound probes to the chosen class. The classification
+    # index contains rowids in order, even with all quiet rows appended last.
+    bounds = " WHERE classification = ?" if classification else ""
+    low, high = connection.execute(
+        f"SELECT (SELECT MIN(id) FROM positions{bounds}), "
+        f"(SELECT MAX(id) FROM positions{bounds})",
+        (classification, classification) if classification else (),
+    ).fetchone()
+    if low is None:
+        return []
+    size = high - low + 1
+    ids: dict[int, None] = {}
+    if size > 2048:
+        for _ in range(4):
+            probes = list(dict.fromkeys(low + int(draw() * size) for _ in range(max(64, limit * 2))))
+            marks = ",".join("?" for _ in probes)
+            matches = {r[0] for r in connection.execute(
+                f"SELECT id FROM positions NOT INDEXED WHERE id IN ({marks}) AND ({where})",
+                (*probes, *values),
+            )}
+            ids.update(dict.fromkeys(i for i in probes if i in matches))
+            if len(ids) >= limit:
+                break
+    if len(ids) >= limit:
+        picked = list(ids)[:limit]
+    elif size <= 2048:
+        # Small or demo banks need just one query for the eligible IDs.
+        matches = [row[0] for row in connection.execute(query, values)]
+        picked = []
+        while matches and len(picked) < limit:
+            picked.append(matches.pop(int(draw() * len(matches))))
+    else:
+        # Sparse filters can leave only a handful of matches in the entire
+        # bank. Reservoir sampling needs a single pass and O(limit) memory.
+        picked = []
+        for count, row in enumerate(connection.execute(query, values), start=1):
+            if count <= limit:
+                picked.insert(int(draw() * count), row[0])
+            else:
+                slot = int(draw() * count)
+                if slot < limit:
+                    picked[slot] = row[0]
+    if not picked:
+        return []
+    marks = ",".join("?" for _ in picked)
+    rows = {r["id"]: r for r in connection.execute(
+        f"SELECT * FROM positions WHERE id IN ({marks})", picked
+    )}
+    return [rows[i] for i in picked if i in rows]
 
 
 __all__ = ["EVAL_DEPTH", "cached_eval", "position_eval", "random_positions"]

@@ -287,6 +287,11 @@ def _repertoire_links(connection: sqlite3.Connection) -> None:
         )
 
 
+def _training_results(connection: sqlite3.Connection) -> None:
+    add_columns(connection, "attempts", (("solved", "INTEGER"), ("win_loss", "REAL")))
+    add_columns(connection, "practice_cards", (("muted", "INTEGER NOT NULL DEFAULT 0"),))
+
+
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "accounts and insight stages", _accounts_and_insight_stage),
     (2, "stable puzzle ids", _puzzle_identity),
@@ -310,6 +315,7 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (20, "arena games on the clock", _arena_clock),
     (21, "own tactics and study focus", _own_tactics),
     (22, "even trades are not tactics", _even_trades),
+    (23, "saved puzzle decisions and practice removals", _training_results),
 )
 
 

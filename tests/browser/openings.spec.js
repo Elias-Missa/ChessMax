@@ -87,6 +87,7 @@ test("the biggest gap opens where an answer is missing", async ({ page }) => {
 test("practice shows a new move, asks for it, and brings a miss back", async ({ page }) => {
   await open(page, "/openings/practice");
   await expect(page.locator("#op-practice h1")).toHaveText("No moves to practise yet");
+  await expect(page.locator("#op-practice .cm-move-box input")).not.toBeEditable();
   await save(page, "white", "e2e4 e7e5 g1f3");
   await page.reload();
   const says = page.locator("#op-practice .op-says");
@@ -98,7 +99,7 @@ test("practice shows a new move, asks for it, and brings a miss back", async ({ 
   await type(page, "practice", "a3");
   await expect(says).toContainText("Your move here is e4");
   await type(page, "practice", "e4");
-  await expect(says).toContainText("Your move");
+  await expect(says).toHaveText("Your move");
   await expect(page.locator("#op-practice .op-line")).toHaveText("1. e4 e5");
   await type(page, "practice", "Nf3");
   await expect(page.locator("#op-practice .op-line")).toHaveText("");

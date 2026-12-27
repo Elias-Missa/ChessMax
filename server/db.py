@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS attempts (
     position_id INTEGER NOT NULL,
     user_move TEXT NOT NULL,
     eval_loss REAL NOT NULL,
+    solved INTEGER,
+    win_loss REAL,
     grade TEXT NOT NULL,
     user_rating_before INTEGER NOT NULL,
     user_rating_after INTEGER NOT NULL,
@@ -620,6 +622,7 @@ CREATE TABLE IF NOT EXISTS practice_cards (
     accepted      TEXT NOT NULL DEFAULT '',    -- other first moves that count
     title         TEXT NOT NULL DEFAULT '',
     note          TEXT NOT NULL DEFAULT '',
+    muted         INTEGER NOT NULL DEFAULT 0,
     from_book     INTEGER NOT NULL DEFAULT 0,  -- chosen in the Build tab
     step          INTEGER NOT NULL DEFAULT 0,
     stability     REAL,
@@ -693,6 +696,15 @@ CREATE TABLE IF NOT EXISTS safe_answers (
 );
 CREATE INDEX IF NOT EXISTS idx_safe_answers ON safe_answers(user_id, id);
 CREATE INDEX IF NOT EXISTS idx_safe_answers_move ON safe_answers(safe_move_id);
+
+-- Preserve the first answer and the date used to group later games.
+CREATE TABLE IF NOT EXISTS safety_checks (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    example TEXT NOT NULL,
+    correct INTEGER NOT NULL,
+    answered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, example)
+);
 
 -- The look back after a game: which moments, whether the better move was found
 -- at the first try, and what the player says happened.

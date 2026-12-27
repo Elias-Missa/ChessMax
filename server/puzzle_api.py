@@ -71,12 +71,12 @@ def build_puzzle_router(app: FastAPI) -> APIRouter:
             """
             INSERT INTO attempts (
                 user_id, position_id, user_move, eval_loss, grade,
-                user_rating_before, user_rating_after, rated
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                user_rating_before, user_rating_after, rated, solved, win_loss
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 user_id, position_id, move, outcome.eval_loss, outcome.grade,
-                before, after, int(rated),
+                before, after, int(rated), int(outcome.solved), outcome.win_loss,
             ),
         )
         connection.commit()
@@ -86,6 +86,7 @@ def build_puzzle_router(app: FastAPI) -> APIRouter:
             "status": outcome.status,
             "grade": outcome.grade,
             "eval_loss": outcome.eval_loss,
+            "win_loss": outcome.win_loss,
             "best_move": outcome.best_move,
             "solution_line": outcome.solution_line,
             "solved": outcome.solved,
@@ -107,6 +108,7 @@ def build_puzzle_router(app: FastAPI) -> APIRouter:
 
     @router.get("/next")
     def next_puzzle(
+        exclude: int | None = None,
         connection: sqlite3.Connection = Depends(get_connection),
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, object]:
@@ -115,11 +117,16 @@ def build_puzzle_router(app: FastAPI) -> APIRouter:
             user["id"],
             user["rating"],
             selected_openings=db.parse_openings(user["selected_openings"]),
+            ratings={k: round(v.rating) for k, v in puzzle_rating.load(connection, user).items()},
+            exclude=exclude,
         )
         if position is None:
+            if exclude is not None:
+                raise HTTPException(status_code=404, detail="No other positions in this set.")
             raise HTTPException(status_code=404, detail="No positions available")
         return {
             "position_id": position["id"],
+            "replay": not puzzle_rating.is_rated(connection, int(user["id"]), position["id"]),
             "fen": position["fen"],
             "side_to_move": position["side_to_move"],
         }

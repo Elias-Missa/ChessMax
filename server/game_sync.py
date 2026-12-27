@@ -32,6 +32,7 @@ FIRST_SYNC_DAYS = 30
 #: Sites publish a game a little after it ends, so each sync overlaps the last.
 OVERLAP = timedelta(hours=12)
 MAX_SYNC_GAMES = 50
+MAX_FETCH = 1600
 #: Failing on every one of the first few games means no engine, not a bad game.
 MAX_FAILED_AT_START = 3
 
@@ -73,7 +74,7 @@ def review_games(
         game_id = ""
         review_id = None
         try:
-            game_id = game_identity.resolve_game_id(source=source, pgn=pgn, meta=meta)
+            game_id = game_identity.resolve_game_id(source=source, pgn=pgn, meta=meta, user_id=user_id)
             upsert_game(connection, game_id=game_id, source=source, pgn=pgn, meta=meta)
             color = meta.get("user_color") or "white"
             known = _best_complete(connection, user_id, game_id)
@@ -179,23 +180,31 @@ def sync_account(
     """Fetch and review games finished since the last sync of this account."""
 
     row = connection.execute(
-        "SELECT handle, last_synced_at FROM sync_state WHERE user_id = ? AND source = ?",
+        "SELECT handle, last_synced_at, status FROM sync_state WHERE user_id = ? AND source = ?",
         (user_id, source),
     ).fetchone()
     started = datetime.now(timezone.utc)
     since = started - timedelta(days=FIRST_SYNC_DAYS)
-    if row is not None and row["handle"] == handle and row["last_synced_at"]:
-        last = datetime.fromisoformat(str(row["last_synced_at"]))
-        since = max(since, last - OVERLAP)
+    same = row is not None and row["handle"] == handle
+    checkpoint = row["last_synced_at"] if same else None
+    if checkpoint:
+        since = datetime.fromisoformat(str(checkpoint)) - OVERLAP
     _save(
         connection, user_id, source, handle=handle, status="running", detail=None,
-        new_games=0, done=0, total=0,
+        new_games=0, done=0, total=0, last_synced_at=checkpoint,
     )
     try:
-        games, _ = ingest.collect(
-            source, handle, since, max_games=MAX_SYNC_GAMES,
-            fetch_json=fetch_json, fetch_text=fetch_text,
-        )
+        # Both providers return the newest games first. Expand the requested
+        # window before reviewing anything so the oldest games cannot fall out.
+        limit = MAX_SYNC_GAMES
+        while True:
+            games, capped = ingest.collect(
+                source, handle, since, max_games=limit,
+                fetch_json=fetch_json, fetch_text=fetch_text,
+            )
+            if not capped or limit >= MAX_FETCH:
+                break
+            limit = min(limit * 2, MAX_FETCH)
         _save(connection, user_id, source, handle=handle, total=len(games))
         result = review_games(
             connection, user_id=user_id, source=source, games=games, engine=engine,
@@ -204,6 +213,23 @@ def sync_account(
                 done=i + 1, new_games=len(out.new_ids),
             ),
         )
+        from server.insights_metrics import practice_from_reviews
+
+        # A prior interruption can leave finished reviews without their cards.
+        # The puzzle store deduplicates previously saved positions.
+        retry = same and row["status"] != "idle"
+        practice_ids = result.review_ids if retry else result.new_ids
+        for start in range(0, len(practice_ids), MAX_SYNC_GAMES):
+            practice_from_reviews(
+                connection, user_id=user_id, username=handle, source=source,
+                review_ids=practice_ids[start:start + MAX_SYNC_GAMES],
+            )
+        if capped or result.failed:
+            detail = (f"Only the latest {limit} games were fetched." if capped
+                      else f"{len(result.failed)} games could not be reviewed.")
+            _save(connection, user_id, source, handle=handle, status="error",
+                  detail=detail + " The sync date has not advanced.")
+            return result
     except Exception as exc:
         detail = (
             str(exc) if isinstance(exc, ingest.IngestError)
