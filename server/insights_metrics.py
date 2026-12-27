@@ -135,8 +135,8 @@ def compute_tier1_metrics(
     total_loss = sum(float(r["total_loss"] or 0) for r in reviews)
     full_reviews = [r for r in reviews if r["depth_tier"] == "full"]
     fixable_loss = None
-    if full_reviews:
-        fixable_loss = sum(float(r["fixable_loss"] or 0) for r in full_reviews)
+    if full_reviews and all(r["fixable_loss"] is not None for r in full_reviews):
+        fixable_loss = sum(float(r["fixable_loss"]) for r in full_reviews)
 
     tax_counts: dict[str, int] = defaultdict(int)
     for r in reviews:
@@ -207,7 +207,7 @@ def compute_tier1_metrics(
         "timezone": owner["timezone"] if owner else None,
         "total_loss": total_loss,
         "fixable_loss": fixable_loss,
-        "fixable_sample_size": len(full_reviews),
+        "fixable_sample_size": sum(r["fixable_loss"] is not None for r in full_reviews),
         "loss_taxonomy": {"counts": dict(tax_counts)},
         "time_vs_criticality": time_vs_crit,
         "volatility_profile": {"buckets": profile},

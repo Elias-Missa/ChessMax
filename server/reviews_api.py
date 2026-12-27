@@ -273,7 +273,8 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
                 game_id, body.pgn = known["game_id"], known["pgn"]
             else:
                 game_id = game_identity.resolve_game_id(
-                    source=body.source, pgn=body.pgn, meta=meta, url=body.game_url
+                    source=body.source, pgn=body.pgn, meta=meta, url=body.game_url,
+                    user_id=int(user["id"]),
                 )
             # The PGN usually says how strong the player was; a review without a
             # rating cannot say how likely *they* were to find a move.

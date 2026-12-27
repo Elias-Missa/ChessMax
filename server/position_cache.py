@@ -10,9 +10,8 @@ from typing import Any
 
 import chess
 import chess.engine
-import chess.polyglot
 
-from core.cache import zobrist_key
+from core.cache import search_key
 from core.evaluation import to_white
 
 logger = logging.getLogger("server.position_cache")
@@ -43,7 +42,7 @@ def get_features(
     row = connection.execute(
         "SELECT features FROM position_cache "
         "WHERE zobrist = ? AND engine_version = ? AND nodes = ? AND maia_version = ?",
-        (zobrist_key(board), engine_version, params_nodes(depth, multipv), maia_version),
+        (search_key(board), engine_version, params_nodes(depth, multipv), maia_version),
     ).fetchone()
     if row is None:
         return None
@@ -73,7 +72,7 @@ def put_features(
             created_at=CURRENT_TIMESTAMP
         """,
         (
-            zobrist_key(board),
+            search_key(board),
             board.fen(),
             engine_version,
             maia_version,

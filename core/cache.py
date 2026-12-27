@@ -33,12 +33,26 @@ CREATE TABLE IF NOT EXISTS findability_features (
 
 
 def zobrist_key(board: chess.Board) -> str:
-    """Stable string key for a position (128-bit Zobrist hash as text).
+    """Stable string key for a position (64-bit Polyglot hash as text).
 
     Text rather than INTEGER because the hash can exceed SQLite's 64-bit signed
     INTEGER range.
     """
     return str(chess.polyglot.zobrist_hash(board))
+
+
+def search_key(board: chess.Board) -> str:
+    """Identify a search, including the draw state known to the engine.
+
+    Polyglot omits the halfmove clock and history. Only the moves since
+    the last capture or pawn move can contribute to a repetition. A board
+    loaded from FEN can have a clock but no known history. Prefix the key
+    so that old entries without draw state are never served.
+    """
+    clock = board.halfmove_clock
+    moves = board.move_stack[-clock:] if clock else ()
+    trail = " ".join(m.uci() for m in moves)
+    return f"v2:{zobrist_key(board)}:{clock}:{trail}"
 
 
 class FeatureCache:
@@ -96,4 +110,4 @@ class FeatureCache:
         )
 
 
-__all__ = ["FeatureCache", "zobrist_key"]
+__all__ = ["FeatureCache", "search_key", "zobrist_key"]

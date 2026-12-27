@@ -68,3 +68,13 @@ def test_set_up_positions_with_the_same_moves_are_different_games() -> None:
     b = game_identity.pgn_san_hash(game("4k3/8/8/8/8/8/3P4/4K3 w - - 0 1").replace("Kd2", "Ke2"))
     c = game_identity.pgn_san_hash(game("4k3/7p/8/8/8/8/4P3/4K3 w - - 0 1"))
     assert len({a, b, c}) == 3
+
+
+def test_pgn_identity_preserves_clock_data_and_original_owner():
+    def key(pgn, uid):
+        return game_identity.resolve_game_id(source="pgn", pgn=pgn, user_id=uid)
+
+    clock = PGN.replace("1. e4 e5", "1. e4 {[%clk 0:03:00]} e5")
+    assert key(clock, 1) != key(PGN, 1)
+    assert key(PGN, 2) != key(PGN, 1)
+    assert key(PGN, 2) == key(PGN.replace("\n", "\r\n"), 2)

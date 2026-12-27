@@ -159,3 +159,13 @@ def test_checking_a_try_creates_no_card(tmp_path: Path) -> None:
     assert check("g2g4").json() == {"solved": False, "best": False, "checked": True}
     assert check("e2e5").status_code == 422
     assert client.get("/api/practice/summary").json()["total"] == 0
+
+
+def test_pasted_games_at_the_same_site_keep_headers_separate(tmp_path):
+    client = _client(tmp_path)
+    original = '[Site "https://example.org/club"]\n' + PGN
+    one = _review(client, pgn=original)
+    two = _review(client, pgn=original.replace("[White \"", "[White \"Other "))
+    assert one["game_id"] != two["game_id"]
+    assert _review(client, pgn=original)["game_id"] == one["game_id"]
+    assert client.get("/api/reviews").json()["total"] == 2

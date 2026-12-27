@@ -232,7 +232,7 @@ def recompute_review_findability(
         user_rating = None
 
     changed = False
-    fixable = 0.0
+    fixable = None
     for row in moves:
         detail_raw = row["detail"]
         if not detail_raw:
@@ -257,8 +257,8 @@ def recompute_review_findability(
             """,
             (findability, findability_personal, r_find, review_id, row["ply"]),
         )
-        if row["is_user_move"] and findability is not None and findability > 60:
-            fixable += float(row["delta_w"] or 0)
+        if row["is_user_move"] and findability is not None:
+            fixable = (fixable or 0.0) + (float(row["delta_w"] or 0) if findability > 60 else 0)
         changed = True
 
     if changed:

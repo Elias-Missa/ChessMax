@@ -60,3 +60,29 @@ def test_another_engine_version_does_not_reuse_the_answers(tmp_path) -> None:
     upgraded = CachingEngine(new, conn)
     upgraded.analyse(chess.Board(), depth=10, multipv=2)
     assert (upgraded.hits, upgraded.misses) == (0, 1)
+
+
+def test_draw_clock_and_known_repetitions_are_part_of_the_search(tmp_path):
+    conn = db.connect(tmp_path / "clock.db")
+    cached = CachingEngine(FakeEngine(producer=_producer), conn)
+    rook = chess.Board("7k/8/8/8/8/8/4K3/R7 w - - 0 60")
+    cached.analyse(rook)
+    rook.halfmove_clock = 99
+    cached.analyse(rook)
+    assert (cached.hits, cached.misses) == (0, 2)
+
+    game = chess.Board()
+    for move in ["g1f3", "g8f6", "f3g1", "f6g8"] * 2:
+        game.push_uci(move)
+    assert game.is_repetition(3)
+    cached.analyse(game)
+    cached.analyse(chess.Board(game.fen()))
+    assert (cached.hits, cached.misses) == (0, 4)
+    cached.analyse(game.copy())
+    assert cached.hits == 1
+
+    # A pawn move resets the clock and makes the earlier history irrelevant.
+    game.push_uci("e2e4")
+    cached.analyse(game)
+    cached.analyse(chess.Board(game.fen()))
+    assert (cached.hits, cached.misses) == (2, 5)
