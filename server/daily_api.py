@@ -67,9 +67,8 @@ def build_daily_router(app: FastAPI) -> APIRouter:  # noqa: ARG001 — parity
         wanted = None
         if plan.get("study", True):
             wanted = study_progress.next_session(connection, user_id)
-        keys = ("plan_id", "week", "session")
         if wanted is not None:
-            if now is None or any(now[k] != wanted[k] for k in keys):
+            if now != daily.study_snapshot(wanted):
                 daily.set_study(connection, session_id, wanted)
         elif now is not None:
             daily.leave_study(connection, session_id, *daily.clean_plan(plan))
@@ -80,10 +79,9 @@ def build_daily_router(app: FastAPI) -> APIRouter:  # noqa: ARG001 — parity
         payload = daily.session_payload(connection, session)
         payload["streak"] = daily.streaks(connection, int(user["id"]), day)
         settings = load_settings(user).get("daily") or {}
-        payload["minutes"] = (
-            round(payload["target_total"] / 60) if payload["study"] else daily.clean_plan(settings)[1]
-        )
-        payload["length"] = daily.clean_plan(settings)[1]
+        payload["minutes"] = round(payload["target_total"] / 60)
+        payload["chosen_phases"], payload["length"] = daily.clean_plan(settings)
+        payload["begun"] = not daily.untouched(connection, int(session["id"]))
         # Following a plan at all, and whether the days come from it.
         payload["has_study_plan"] = study_progress.active(connection, int(user["id"])) is not None
         payload["from_study_plan"] = bool(settings.get("study", True))
@@ -105,7 +103,7 @@ def build_daily_router(app: FastAPI) -> APIRouter:  # noqa: ARG001 — parity
         connection: sqlite3.Connection = Depends(get_connection),
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, Any]:
-        """Choose the phases and the length, for today and from now on."""
+        """Update future days and today if still untouched."""
 
         keys, minutes = daily.clean_plan(request.model_dump(include={"phases", "minutes"}))
         user = save_settings(

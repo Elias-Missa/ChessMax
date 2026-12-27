@@ -429,7 +429,7 @@
   function renderPlan() {
     if (choice.saving) return;  // the form is ahead of what the server last said
     const s = state.session;
-    const chosen = new Set(s.phases.map((p) => p.key));
+    const chosen = new Set(s.chosen_phases);
     $("dyPlanPhases").innerHTML = s.all_phases.map((p) => `<label>
       <input type="checkbox" name="phase" value="${p.key}"${chosen.has(p.key) ? " checked" : ""} />
       ${escapeHtml(p.title)}</label>`).join("");
@@ -502,7 +502,10 @@
       note.textContent = error.message;
     }
     choice.saving = false;
-    if (saved) applySession(saved); else renderPlan();
+    if (saved) {
+      applySession(saved);
+      if (saved.begun) note.textContent = "Saved for tomorrow. Today stays as it was.";
+    } else renderPlan();
     void refreshCalendar();
   }
 

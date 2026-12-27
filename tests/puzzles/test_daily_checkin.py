@@ -861,3 +861,15 @@ def test_two_pages_opened_at_once_make_one_day(tmp_path: Path) -> None:
             lambda _: client.get(f"/api/daily/today?day={DAY}").status_code, range(16)
         ))
     assert codes == [200] * 16
+
+
+def test_changing_preferences_keeps_today_complete(tmp_path):
+    client = client_for(create_app(tmp_path / "t.db"))
+    client.put("/api/daily/plan", json={"day": DAY, "phases": ["puzzles"], "minutes": 10})
+    client.post("/api/daily/phase/puzzles/start", json={"day": DAY})
+    done = client.post("/api/daily/phase/puzzles/finish", json={"day": DAY, "seconds": 60}).json()
+    assert done["complete"]
+    client.put("/api/daily/plan", json={"day": DAY, "phases": ["puzzles", "review"], "minutes": 25})
+    today = client.get(f"/api/daily/today?day={DAY}").json()
+    assert today["complete"] and today["minutes"] == 10 and today["phases_total"] == 1
+    assert today["length"] == 25 and today["chosen_phases"] == ["puzzles", "review"]

@@ -12,6 +12,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
+from server.insights_trend import MIN_NEW_GAMES
 from server.study_plan import build_study_plan, clean_focus, program, target_value
 
 #: Where the answers for each block end up: table, time column, extra condition.
@@ -232,10 +233,30 @@ def _later_report(
     ).fetchone()
     if later is None:
         return None
-    from server.insights_metrics import current_metrics
+    return later, json.loads(later["metrics"])
 
-    metrics = current_metrics(connection, later)
-    return None if metrics is None else (later, metrics)
+
+def _new_reviews(connection: sqlite3.Connection, row: sqlite3.Row, metrics: dict[str, Any]) -> list[str]:
+    """Exclude rolling-window overlap, late imports and games of unknown date."""
+    original = connection.execute(
+        "SELECT metrics FROM insight_runs WHERE run_id = ? AND user_id = ?",
+        (row["run_id"], row["user_id"]),
+    ).fetchone()
+    if original is None:
+        return []
+    baseline = json.loads(original["metrics"] or "{}").get("game_explorer") or []
+    if not baseline:
+        return []
+    ids = {g["game_id"] for g in metrics.get("game_explorer") or []}
+    ids.difference_update(g["game_id"] for g in baseline)
+    if not ids:
+        return []
+    marks = ",".join("?" for _ in ids)
+    return [r[0] for r in connection.execute(
+        "SELECT r.review_id FROM best_reviews r JOIN games g ON g.game_id = r.game_id "
+        f"WHERE r.user_id = ? AND g.game_id IN ({marks}) AND datetime(g.played_at) > datetime(?)",
+        (row["user_id"], *ids, row["started_at"]),
+    )]
 
 
 def _target(target: dict[str, Any], metrics: dict[str, Any] | None) -> dict[str, Any]:
@@ -260,6 +281,12 @@ def progress(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]
         )
     ]
     report = _later_report(connection, row)
+    reviews = _new_reviews(connection, row, report[1]) if report else []
+    comparison = None
+    if len(reviews) >= MIN_NEW_GAMES:
+        from server.insights_metrics import compute_tier1_metrics
+
+        comparison = compute_tier1_metrics(connection, review_ids=reviews)
     week = week_of(row)
     if not plan.get("program"):  # saved before drills were named per session
         plan["program"] = program(plan)
@@ -273,11 +300,12 @@ def progress(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]
                 "drills_done": drill_count(
                     connection, int(row["user_id"]), block["id"], row["started_at"]
                 ),
-                "target": _target(block["target"], report[1] if report else None),
+                "target": _target(block["target"], comparison),
             }
             for block in (plan.get("blocks") or []) + (plan.get("habits") or [])
         ],
-        "compared_with": None if report is None else {
+        "new_games": len(reviews), "minimum_games": MIN_NEW_GAMES,
+        "compared_with": None if comparison is None else {
             "run_id": report[0]["run_id"], "created_at": report[0]["created_at"],
         },
         "plan": plan,

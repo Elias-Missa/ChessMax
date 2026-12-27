@@ -517,7 +517,26 @@ def test_a_saved_plan_counts_sessions_drills_and_the_next_report(tmp_path) -> No
     after = client.get("/api/study-plan").json()["active"]
     mistakes = next(b for b in after["blocks"] if b["id"] == "mistakes")
     assert mistakes["drills_done"] == 1  # the one from before the plan does not count
-    assert mistakes["target"]["status"] == "reached"
+    # Changing headline numbers on the same games supplies no new evidence.
+    assert mistakes["target"]["status"] == "waiting"
+    assert after["new_games"] == 0 and after["compared_with"] is None
+    with db.connect(path) as connection:
+        for i in range(7):
+            date = "2098-01-01" if i < 5 else ("2001-01-01" if i == 5 else None)
+            connection.execute(
+                "INSERT INTO games (game_id, source, pgn, played_at) VALUES (?, 'chesscom', ?, ?)",
+                (f"new{i}", LINE, date),
+            )
+            connection.execute(
+                "INSERT INTO reviews (review_id,user_id,game_id,user_color,depth_tier,status) "
+                "VALUES (?,?,?,'white','shallow','complete')", (f"nr{i}", user_id, f"new{i}"),
+            )
+            metrics["game_explorer"].append({"game_id": f"new{i}"})
+        connection.execute("UPDATE insight_runs SET metrics = ? WHERE run_id = 'run-2'",
+                           (json.dumps(metrics),))
+        connection.commit()
+    after = client.get("/api/study-plan").json()["active"]
+    assert after["new_games"] == 5
     assert after["compared_with"]["run_id"] == "run-2"
 
     assert client.delete("/api/study-plan").json() == {"active": None}
