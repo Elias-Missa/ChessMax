@@ -12,14 +12,16 @@ captures that Lichess files under another theme.
 
 from __future__ import annotations
 
+import random
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
 import chess
 
 from core.coach import MIN_GAIN, read_line
 from server import threats
+from server.position_bank import random_positions
 from server.tactic_tags import tag_tactics
 
 
@@ -56,6 +58,8 @@ _VALUE = {
 }
 #: No card asks for more of the player's own moves than this. PLACEHOLDER.
 MAX_MOVES = 4
+#: Bank puzzles read to find one; the first that proves the idea is taken.
+CANDIDATES = 40
 
 
 # --------------------------------------------------------------------------- #
@@ -307,4 +311,36 @@ def name_stored(connection: sqlite3.Connection, user_id: int) -> None:
             )
 
 
-__all__ = ["IDEAS", "Idea", "idea_of", "lesson_line", "name_stored", "of_mistake"]
+# --------------------------------------------------------------------------- #
+# The puzzle bank                                                              #
+# --------------------------------------------------------------------------- #
+
+
+def in_bank(
+    connection: sqlite3.Connection,
+    idea: str,
+    where: str,
+    params: Iterable[object] = (),
+    *,
+    rng: random.Random | None = None,
+    skip: Callable[[sqlite3.Row], bool] = lambda _row: False,
+) -> sqlite3.Row | None:
+    """A random tactical puzzle with this idea, among those that ``where`` allows.
+
+    A theme only says what somebody called it, so the line has to prove the idea.
+    """
+
+    themes = IDEAS[idea].themes
+    named = " OR ".join("(',' || REPLACE(themes, ' ', '') || ',') LIKE ?" for _ in themes)
+    for row in random_positions(
+        connection, f"classification = 'tactical' AND ({where}) AND ({named})",
+        [*params, *(f"%,{theme},%" for theme in themes)],
+        limit=CANDIDATES, rng=rng, classification="tactical",
+    ):
+        line = str(row["solution_moves"] or row["best_move"]).split()
+        if not skip(row) and idea_of(row["fen"], line) == idea:
+            return row
+    return None
+
+
+__all__ = ["IDEAS", "Idea", "idea_of", "in_bank", "lesson_line", "name_stored", "of_mistake"]

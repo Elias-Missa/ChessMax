@@ -247,7 +247,11 @@ function renderFeedback(result) {
     rows.push(`${GRADE_TEXT[result.grade] || ""} ${result.win_loss >= 0.1
       ? `Winning chances fell by ${result.win_loss.toFixed(1)} percentage points.` : ""}`);
   }
-  rows.push(kind);
+  rows.push(result.idea ? `${kind} The idea: ${escapeHtml(result.idea)}.` : kind);
+  if (result.idea_in_games) {
+    const n = result.idea_in_games;
+    rows.push(`${n} mistake${n === 1 ? "" : "s"} from your games had this idea, so it comes up more often here.`);
+  }
   if (tactical && !result.solved) {
     rows.push(`Answer: <strong>${escapeHtml(sanText(sanLine(new Chess(s.puzzle.fen), result.solution_uci)))}</strong>`);
   } else if (!result.solved && result.best_move) {

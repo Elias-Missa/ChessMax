@@ -74,7 +74,8 @@ def _read(item: dict[str, Any]) -> dict[str, Any] | None:
         return None  # Both readings have to agree on a position we choose to show.
     return {
         "id": puzzle["id"], "rating": int(puzzle["rating"]), "fen": fen, "last": last,
-        "line": " ".join(lesson_line(fen, puzzle["solution"])), "idea": idea,
+        "line": " ".join(lesson_line(fen, puzzle["solution"])), "themes": ",".join(puzzle["themes"]),
+        "idea": idea,
     }
 
 

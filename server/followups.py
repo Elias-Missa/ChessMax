@@ -23,7 +23,6 @@ from pathlib import Path
 from typing import Any
 
 from server import ideas, practice, puzzle_rating, threats
-from server.position_bank import random_positions
 
 BUNDLED = Path(__file__).resolve().parents[1] / "core" / "constants" / "idea_positions.json"
 
@@ -35,8 +34,6 @@ EVERY = timedelta(hours=20)
 #: the idea, not to calculate. Then wider. PLACEHOLDER.
 WINDOWS = ((-250, 100), (-600, 300))
 AIM = -75
-#: Bank puzzles read for one offer; the first that proves the idea is taken.
-CANDIDATES = 40
 #: Bundled ones to choose between, nearest in rating.
 NEAREST = 5
 
@@ -131,22 +128,17 @@ def _text(moment: datetime) -> str:
 def _from_bank(
     connection: sqlite3.Connection, idea: str, rating: float, seen: set[str], rng: random.Random | None
 ) -> dict[str, Any] | None:
-    themes = ideas.IDEAS[idea].themes
-    where = "classification = 'tactical' AND rating BETWEEN ? AND ? AND (" + " OR ".join(
-        "(',' || REPLACE(themes, ' ', '') || ',') LIKE ?" for _ in themes
-    ) + ")"
     for low, high in WINDOWS:
-        for row in random_positions(
-            connection, where, [round(rating + low), round(rating + high), *(f"%,{t},%" for t in themes)],
-            limit=CANDIDATES, rng=rng, classification="tactical",
-        ):
+        row = ideas.in_bank(
+            connection, idea, "rating BETWEEN ? AND ?", [round(rating + low), round(rating + high)],
+            rng=rng, skip=lambda row: _board_of(row["fen"]) in seen,
+        )
+        if row is not None:
             line = str(row["solution_moves"] or row["best_move"]).split()
-            # The theme only says what somebody called it. The line has to prove it.
-            if _board_of(row["fen"]) not in seen and ideas.idea_of(row["fen"], line) == idea:
-                return {
-                    "source": "bank", "ref": str(row["id"]), "fen": row["fen"], "last_move": None,
-                    "line": " ".join(ideas.lesson_line(row["fen"], line)), "rating": row["rating"],
-                }
+            return {
+                "source": "bank", "ref": str(row["id"]), "fen": row["fen"], "last_move": None,
+                "line": " ".join(ideas.lesson_line(row["fen"], line)), "rating": row["rating"],
+            }
     return None
 
 

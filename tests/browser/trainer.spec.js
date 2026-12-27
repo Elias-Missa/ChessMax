@@ -56,6 +56,25 @@ test("a miss names the answer, is saved, and comes back in practice", async ({ p
   await expect(status).toContainText("The next one is due in");
 });
 
+test("a puzzle says which idea it had, and that it follows your games, only after the move", async ({ page }) => {
+  await page.request.post("/test/remembered");
+  // Opening the set is what sorts the mistakes and names their ideas.
+  await page.goto("/training/mistakes?tactics=allowed");
+  await expect(page.locator("#board cg-board piece").first()).toBeVisible();
+  const mate = await (await page.request.get("/api/puzzle/practice/next?theme=mateIn1")).json();
+  await page.route("**/api/puzzle/next", async (route) => {
+    const usual = await (await route.fetch()).json();
+    expect(Object.keys(usual).sort()).toEqual(["fen", "position_id", "replay", "side_to_move"]);
+    await route.fulfill({ json: { ...mate, replay: false } });
+  });
+  await open(page, "/puzzles");
+  await expect(page.locator("#view-train")).not.toContainText("idea");
+  await page.locator("#reveal-button").click();
+  const feedback = page.locator("#feedback");
+  await expect(feedback).toContainText("There was a tactic here. The idea: mate in one.");
+  await expect(feedback).toContainText("1 mistake from your games had this idea, so it comes up more often here.");
+});
+
 test("skipping gives another position and is not counted", async ({ page }) => {
   const first = page.waitForResponse(/\/api\/puzzle\/next/);
   await open(page, "/puzzles");

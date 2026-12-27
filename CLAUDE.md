@@ -27,7 +27,7 @@ One FastAPI app and one page (`frontend/index.html`) that help a player learn fr
 pip install -r requirements.lock          # exact versions; requirements.txt lists what is wanted
 npm install                               # chessground + chess.js, served from /vendor
 
-python -m pipeline.seed_demo              # first time: demo positions in data/trainer.db
+python -m pipeline.seed_demo              # first time: about 600 puzzles in data/trainer.db
 uvicorn server.main:app --host 0.0.0.0 --port 8000
 
 pytest                                    # everything
