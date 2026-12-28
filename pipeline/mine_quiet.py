@@ -3,6 +3,10 @@
 The core sampler is deliberately small and dependency-injected so tests can
 verify the one-window / one-position rules without launching Stockfish.
 
+Faster runs: ``--workers 4 --threads 4`` searches four games at once, and the
+depth-10 screen (``--screen-depth``) skips the full search for positions that
+are plainly not quiet.
+
 Quiet positions are opening-agnostic: opening-flavored practice comes from the
 tagged Lichess puzzle pool, not from this pipeline.
 """
@@ -10,13 +14,17 @@ tagged Lichess puzzle pool, not from this pipeline.
 from __future__ import annotations
 
 import argparse
+import io
+import logging
 import random
 import sqlite3
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
+from multiprocessing import Pool
+from multiprocessing.pool import AsyncResult
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 import chess
 import chess.pgn
@@ -25,6 +33,7 @@ from pipeline.import_puzzles import default_db_path, ensure_positions_schema
 from pipeline.io_utils import open_text_source
 from server.engine import StockfishAnalyzer, analyze, is_quiet_position
 
+logger = logging.getLogger(__name__)
 
 MIN_PLAYER_RATING = 1500
 MAX_PLAYER_RATING = 2200
@@ -46,6 +55,11 @@ MAX_LOPSIDED_EVAL_CP = 400
 DEFAULT_BATCH_SIZE = 500
 DEFAULT_TARGET_COUNT = 100
 MOVE_WINDOWS: tuple[tuple[int, int], ...] = ((12, 15), (18, 22), (25, 30))
+# A shallow search screens a position before the full one. PLACEHOLDER margin,
+# not measured: depth 10 is noisier than depth 20, so the screen widens every
+# quiet band by this much and only drops positions well outside them.
+DEFAULT_SCREEN_DEPTH = 10
+SCREEN_MARGIN_CP = 50.0
 
 AnalysisFn = Callable[[str], dict[str, list[dict[str, int | str]]]]
 QuietPredicate = Callable[[dict[str, list[dict[str, int | str]]]], bool]
@@ -74,24 +88,50 @@ def game_passes_filters(game: chess.pgn.Game) -> bool:
     return True
 
 
+def looks_quiet(analysis: dict[str, list[dict[str, int | str]]]) -> bool:
+    """The quiet test from ``is_quiet_position``, widened by ``SCREEN_MARGIN_CP``."""
+
+    evals = [float(move["eval"]) for move in analysis.get("top_moves", []) if "eval" in move]
+    if len(evals) < 5:
+        return False
+    top = 100.0 + SCREEN_MARGIN_CP
+    reasonable = 150.0 + SCREEN_MARGIN_CP
+    return all(-top <= e <= top for e in evals[:3]) and sum(
+        -reasonable <= e <= reasonable for e in evals
+    ) >= 5
+
+
 def sample_quiet_position(
     game: chess.pgn.Game,
     rng: random.Random | None = None,
     analysis_fn: AnalysisFn | None = None,
     quiet_predicate: QuietPredicate = is_quiet_position,
+    screen_fn: AnalysisFn | None = None,
 ) -> QuietPosition | None:
-    """Sample at most one quiet position from one randomly chosen window."""
+    """Sample at most one quiet position from one randomly chosen window.
+
+    The window is searched in a shuffled order and the first quiet position
+    wins: the same uniform pick among the quiet ones, without searching the
+    rest. ``screen_fn``, when given, is a cheap search that must pass
+    ``looks_quiet`` before ``analysis_fn`` runs.
+    """
 
     rng = rng or random.Random()
     analysis_fn = analysis_fn or stockfish_analysis
     start_move, end_move = rng.choice(MOVE_WINDOWS)
-    candidates: list[QuietPosition] = []
+    boards = [
+        board
+        for board in positions_in_move_window(game, range(start_move, end_move + 1))
+        if board.legal_moves.count() > 1
+    ]
+    rng.shuffle(boards)
 
-    for board in positions_in_move_window(game, range(start_move, end_move + 1)):
-        if board.legal_moves.count() <= 1:
+    for board in boards:
+        fen = board.fen()
+        if screen_fn is not None and not looks_quiet(screen_fn(fen)):
             continue
 
-        analysis = analysis_fn(board.fen())
+        analysis = analysis_fn(fen)
         top_moves = analysis.get("top_moves", [])
         if not top_moves:
             continue
@@ -101,20 +141,15 @@ def sample_quiet_position(
             continue
 
         if quiet_predicate(analysis):
-            candidates.append(
-                QuietPosition(
-                    fen=board.fen(),
-                    side_to_move="w" if board.turn == chess.WHITE else "b",
-                    best_move=str(top_moves[0]["move"]),
-                    best_eval=best_eval,
-                    rating=estimate_quiet_rating([float(m["eval"]) for m in top_moves]),
-                )
+            return QuietPosition(
+                fen=fen,
+                side_to_move="w" if board.turn == chess.WHITE else "b",
+                best_move=str(top_moves[0]["move"]),
+                best_eval=best_eval,
+                rating=estimate_quiet_rating([float(m["eval"]) for m in top_moves]),
             )
 
-    if not candidates:
-        return None
-
-    return rng.choice(candidates)
+    return None
 
 
 def mine_quiet_positions(
@@ -126,6 +161,7 @@ def mine_quiet_positions(
     analysis_fn: AnalysisFn | None = None,
     quiet_predicate: QuietPredicate = is_quiet_position,
     progress_every: int | None = None,
+    screen_fn: AnalysisFn | None = None,
 ) -> int:
     """Stream PGN games, insert quiet positions, and return inserted count."""
 
@@ -160,6 +196,7 @@ def mine_quiet_positions(
             rng=rng,
             analysis_fn=analysis_fn,
             quiet_predicate=quiet_predicate,
+            screen_fn=screen_fn,
         )
         if position is None:
             if progress_every and scanned % progress_every == 0:
@@ -186,6 +223,119 @@ def mine_quiet_positions(
         inserted += insert_quiet_positions(connection, batch[:remaining])
         connection.commit()
 
+    connection.commit()
+    return inserted
+
+
+# One Stockfish per worker process, opened by ``_init_worker``.
+_WORKER: dict[str, Any] = {}
+
+
+def _init_worker(threads: int, hash_mb: int, depth: int, screen_depth: int) -> None:
+    analyzer = StockfishAnalyzer(threads=threads, hash_mb=hash_mb).__enter__()
+    _WORKER["analysis"] = analyzer_at_depth(analyzer, depth)
+    _WORKER["screen"] = analyzer_at_depth(analyzer, screen_depth) if screen_depth else None
+
+
+def _sample_in_worker(pgn_text: str, seed: int) -> QuietPosition | None:
+    game = chess.pgn.read_game(io.StringIO(pgn_text))
+    if game is None:
+        return None
+    return sample_quiet_position(
+        game,
+        rng=random.Random(seed),
+        analysis_fn=_WORKER["analysis"],
+        screen_fn=_WORKER["screen"],
+    )
+
+
+def mine_quiet_positions_parallel(
+    pgn_file: TextIO,
+    connection: sqlite3.Connection,
+    *,
+    workers: int,
+    threads: int = 1,
+    hash_mb: int = 128,
+    depth: int = 20,
+    screen_depth: int = DEFAULT_SCREEN_DEPTH,
+    target_count: int = DEFAULT_TARGET_COUNT,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    rng: random.Random | None = None,
+    progress_every: int | None = None,
+) -> int:
+    """``mine_quiet_positions`` with each eligible game searched in its own process.
+
+    One reader streams and filters games; ``workers`` processes, each with its
+    own Stockfish, sample them. At most two games per worker are in flight, so
+    the stream is never read far ahead of the search. The pool is terminated,
+    not joined: a worker holding an open engine never exits on its own.
+    """
+
+    if target_count < 1:
+        raise ValueError("target_count must be at least 1")
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
+    if workers < 1:
+        raise ValueError("workers must be at least 1")
+
+    rng = rng or random.Random()
+    ensure_positions_schema(connection)
+    existing_fens = load_existing_quiet_fens(connection)
+    initial_count = len(existing_fens)
+
+    inserted = 0
+    scanned = 0
+    eligible = 0
+    skipped_duplicate = 0
+    batch: list[QuietPosition] = []
+    pending: list[AsyncResult[QuietPosition | None]] = []
+    exhausted = False
+
+    with Pool(workers, initializer=_init_worker, initargs=(threads, hash_mb, depth, screen_depth)) as pool:
+        while initial_count + inserted + len(batch) < target_count:
+            while not exhausted and len(pending) < workers * 2:
+                game = chess.pgn.read_game(pgn_file)
+                if game is None:
+                    exhausted = True
+                    break
+                scanned += 1
+                if game_passes_filters(game):
+                    eligible += 1
+                    pending.append(
+                        pool.apply_async(_sample_in_worker, (str(game), rng.getrandbits(64)))
+                    )
+            if not pending:
+                break
+
+            while not any(result.ready() for result in pending):
+                pending[0].wait(0.05)
+            done = [result for result in pending if result.ready()]
+            pending = [result for result in pending if not result.ready()]
+            for result in done:
+                try:
+                    position = result.get()
+                except Exception:  # noqa: BLE001 — one bad game must not stop the run
+                    logger.exception("quiet sampling failed for one game")
+                    continue
+                if position is None:
+                    continue
+                if position.fen in existing_fens:
+                    skipped_duplicate += 1
+                    continue
+                existing_fens.add(position.fen)
+                batch.append(position)
+
+            if len(batch) >= batch_size:
+                remaining = target_count - initial_count - inserted
+                inserted += insert_quiet_positions(connection, batch[:remaining])
+                connection.commit()
+                batch = []
+                if progress_every:
+                    print_progress(scanned, eligible, inserted, skipped_duplicate)
+
+    if batch and initial_count + inserted < target_count:
+        remaining = target_count - initial_count - inserted
+        inserted += insert_quiet_positions(connection, batch[:remaining])
     connection.commit()
     return inserted
 
@@ -345,23 +495,65 @@ def _main() -> None:
         default=128,
         help="Stockfish UCI Hash option in MB",
     )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="Processes searching games in parallel, each with its own Stockfish",
+    )
+    parser.add_argument(
+        "--screen-depth",
+        type=int,
+        default=DEFAULT_SCREEN_DEPTH,
+        help="Depth of the quick search a position must pass first (0 = no screen)",
+    )
+    parser.add_argument(
+        "--skip-games",
+        type=int,
+        default=0,
+        help="Games to skip at the start of the stream, e.g. ones an earlier run sampled",
+    )
     args = parser.parse_args()
 
+    logging.basicConfig(level=logging.INFO)
     rng = random.Random(args.seed)
 
     args.db.parent.mkdir(parents=True, exist_ok=True)
     with open_text_source(args.pgn_source) as pgn_file:
-        with sqlite3.connect(args.db) as connection:
-            with StockfishAnalyzer(threads=args.threads, hash_mb=args.hash_mb) as analyzer:
-                inserted = mine_quiet_positions(
+        for _ in range(args.skip_games):
+            if not chess.pgn.skip_game(pgn_file):
+                break
+        with sqlite3.connect(args.db, timeout=30) as connection:
+            if args.workers > 1:
+                inserted = mine_quiet_positions_parallel(
                     pgn_file,
                     connection,
+                    workers=args.workers,
+                    threads=args.threads,
+                    hash_mb=args.hash_mb,
+                    depth=args.depth,
+                    screen_depth=args.screen_depth,
                     target_count=args.target_count,
                     batch_size=args.batch_size,
                     rng=rng,
-                    analysis_fn=analyzer_at_depth(analyzer, args.depth),
                     progress_every=args.progress_every,
                 )
+            else:
+                with StockfishAnalyzer(threads=args.threads, hash_mb=args.hash_mb) as analyzer:
+                    inserted = mine_quiet_positions(
+                        pgn_file,
+                        connection,
+                        target_count=args.target_count,
+                        batch_size=args.batch_size,
+                        rng=rng,
+                        analysis_fn=analyzer_at_depth(analyzer, args.depth),
+                        progress_every=args.progress_every,
+                        screen_fn=(
+                            analyzer_at_depth(analyzer, args.screen_depth)
+                            if args.screen_depth
+                            else None
+                        ),
+                    )
 
     print(f"Inserted {inserted} quiet positions into {args.db}")
 

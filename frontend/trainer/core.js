@@ -12,7 +12,8 @@ export const {
 const { isPromotion, choosePromotion, readMove, announce } = window.ChessMax;
 
 export const REPLY_DELAY_MS = 450;
-export const MAIA_RATINGS = [1100, 1300, 1500, 1700, 1900];
+// 1100-1900 are Maia-1 nets; 2000-2600 are Maia-3 at that Elo (server/maia.py).
+export const MAIA_RATINGS = [1100, 1300, 1500, 1700, 1900, 2000, 2100, 2200, 2300, 2400, 2500, 2600];
 export const user = { rating: 1500 };
 
 const root = document.getElementById("puzzles-root");

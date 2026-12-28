@@ -1,8 +1,13 @@
-"""Maia (lc0) move selection with Stockfish fallback."""
+"""Maia move selection with Stockfish fallback.
+
+Opponents up to 1900 are the per-rating Maia-1 nets through lc0. Above that they
+are Maia-3, one Elo-conditioned model (``core.human.Maia3Policy``).
+"""
 
 from __future__ import annotations
 
 import atexit
+import importlib.util
 import logging
 import math
 import os
@@ -21,7 +26,11 @@ from server.engine import analyze
 logger = logging.getLogger(__name__)
 
 
-MAIA_RATINGS: tuple[int, ...] = (1100, 1300, 1500, 1700, 1900)
+MAIA1_RATINGS: tuple[int, ...] = (1100, 1300, 1500, 1700, 1900)
+# Maia-1 has no net above 1900. Maia-3 takes the rating as an input, so each of
+# these rungs is the same checkpoint asked at a different Elo.
+MAIA3_RATINGS: tuple[int, ...] = (2000, 2100, 2200, 2300, 2400, 2500, 2600)
+MAIA_RATINGS: tuple[int, ...] = MAIA1_RATINGS + MAIA3_RATINGS
 # Anchored to the repo root so lc0/weights resolve regardless of the CWD the
 # server was started from.
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +57,7 @@ FALLBACK_DEPTH = 8
 FALLBACK_MULTIPV = 8
 FALLBACK_SPREAD_CP: dict[int, float] = {
     1100: 120.0, 1300: 90.0, 1500: 65.0, 1700: 45.0, 1900: 30.0,
+    2000: 26.0, 2100: 22.0, 2200: 19.0, 2300: 16.0, 2400: 13.0, 2500: 11.0, 2600: 9.0,
 }
 
 
@@ -55,6 +65,12 @@ def normalize_maia_rating(value: int) -> int:
     """Snap an arbitrary rating to the nearest supported Maia bucket."""
 
     return min(MAIA_RATINGS, key=lambda candidate: abs(candidate - value))
+
+
+def _nearest_maia1_net(value: int) -> int:
+    """The lc0 net for paths that only Maia-1 can serve (policy top-k)."""
+
+    return min(MAIA1_RATINGS, key=lambda candidate: abs(candidate - value))
 
 
 def _weight_path(rating: int) -> Path:
@@ -89,7 +105,13 @@ def _command_exists(command: str) -> bool:
     return bool(shutil.which(command))
 
 
+def _maia3_installed() -> bool:
+    return importlib.util.find_spec("maia3") is not None
+
+
 def _has_maia_assets(rating: int) -> bool:
+    if rating in MAIA3_RATINGS:
+        return _maia3_installed()
     return _command_exists(_resolved_lc0_command()) and _resolved_weight_path(rating) is not None
 
 
@@ -113,7 +135,7 @@ def choose_engine_for_rating(rating: int) -> str:
 
 
 def has_maia_assets(rating: int) -> bool:
-    """Public check: lc0 + weights are present for the (normalized) rating."""
+    """Public check: the Maia model for the (normalized) rating is installed."""
 
     return _has_maia_assets(normalize_maia_rating(rating))
 
@@ -170,7 +192,7 @@ class MaiaPolicyEngine:
     """
 
     def __init__(self, net: int = 1900) -> None:
-        self._rating = normalize_maia_rating(net)
+        self._rating = _nearest_maia1_net(net)
         self._engine: chess.engine.SimpleEngine | None = None
 
     def __enter__(self) -> "MaiaPolicyEngine":
@@ -219,7 +241,7 @@ def maia_top_moves(fen: str, net: int = 1900, k: int = 3) -> list[str] | None:
     is terminal — callers treat ``None`` as "gate not applied" (lenient).
     """
 
-    normalized = normalize_maia_rating(net)
+    normalized = _nearest_maia1_net(net)
     if not _has_maia_assets(normalized):
         return None
     board = chess.Board(fen)
@@ -305,7 +327,37 @@ def _close_persistent_engines() -> None:
 atexit.register(_close_persistent_engines)
 
 
+_MAIA3_LOCK = threading.Lock()
+_MAIA3_POLICY: Any = None
+
+
+def _maia3_policy() -> Any:
+    global _MAIA3_POLICY
+    with _MAIA3_LOCK:
+        if _MAIA3_POLICY is None:
+            from core.human import Maia3Policy
+
+            _MAIA3_POLICY = Maia3Policy()
+        return _MAIA3_POLICY
+
+
+def _best_move_maia3(fen: str, maia_rating: int) -> str | None:
+    board = chess.Board(fen)
+    moves = list(board.legal_moves)
+    if not moves:
+        return None
+    try:
+        dist = _maia3_policy()(fen, maia_rating, moves)
+    except Exception:  # noqa: BLE001 — caller falls back to the Stockfish stand-in
+        logger.exception("Maia-3 %s failed", maia_rating)
+        return None
+    policy = {move.uci(): p for move, p in dist.items() if p > 0}
+    return _sample_policy(policy) if policy else None
+
+
 def _best_move_maia(fen: str, maia_rating: int) -> str | None:
+    if maia_rating in MAIA3_RATINGS:
+        return _best_move_maia3(fen, maia_rating)
     board = chess.Board(fen)
     with _PERSISTENT_LOCK:
         for _attempt in range(2):

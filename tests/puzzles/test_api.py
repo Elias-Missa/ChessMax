@@ -331,7 +331,9 @@ def test_playout_capabilities_endpoint(tmp_path: Path) -> None:
     assert response.status_code == 200
     payload = response.json()
     assert payload["fallback_engine"] == "stockfish"
-    assert payload["supported_ratings"] == [1100, 1300, 1500, 1700, 1900]
+    assert payload["supported_ratings"] == [
+        1100, 1300, 1500, 1700, 1900, 2000, 2100, 2200, 2300, 2400, 2500, 2600,
+    ]
 
 
 def test_playout_start_move_end_roundtrip(tmp_path: Path) -> None:
