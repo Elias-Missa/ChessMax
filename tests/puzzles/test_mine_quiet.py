@@ -9,7 +9,9 @@ import pytest
 from pipeline.mine_quiet import (
     MOVE_WINDOWS,
     game_passes_filters,
+    looks_quiet,
     mine_quiet_positions,
+    mine_quiet_positions_parallel,
     positions_in_move_window,
     sample_quiet_position,
 )
@@ -21,12 +23,18 @@ class FirstWindowFirstCandidateRng:
             return (12, 15)
         return values[0]
 
+    def shuffle(self, values: list[Any]) -> None:
+        pass
+
 
 class LateWindowFirstCandidateRng:
     def choice(self, values: Any) -> Any:
         if values == MOVE_WINDOWS:
             return (25, 30)
         return values[0]
+
+    def shuffle(self, values: list[Any]) -> None:
+        pass
 
 
 def quiet_analysis(fen: str) -> dict[str, list[dict[str, int | str]]]:
@@ -120,8 +128,86 @@ def test_sample_quiet_position_uses_one_random_window_and_one_position() -> None
     assert position.side_to_move == "b"
     assert chess.Move.from_uci(position.best_move) in chess.Board(position.fen).legal_moves
     assert position.best_eval == 10.0
-    # 4 move numbers (12-15) × 2 plies each = 8 candidate FENs analyzed
-    assert len(seen_fens) == 8
+    # The first quiet position in the (here unshuffled) window ends the search.
+    assert len(seen_fens) == 1
+
+
+def test_sample_quiet_position_searches_on_until_a_quiet_one() -> None:
+    seen_fens: list[str] = []
+
+    def third_is_quiet(fen: str) -> dict[str, list[dict[str, int | str]]]:
+        seen_fens.append(fen)
+        return quiet_analysis(fen) if len(seen_fens) == 3 else lopsided_analysis(fen)
+
+    position = sample_quiet_position(
+        make_game(full_moves=30),
+        rng=FirstWindowFirstCandidateRng(),
+        analysis_fn=third_is_quiet,
+    )
+
+    assert position is not None
+    assert position.fen == seen_fens[2]
+
+
+def test_screen_skips_the_full_search_for_positions_that_are_not_quiet() -> None:
+    full: list[str] = []
+    screened: list[str] = []
+
+    def screen(fen: str) -> dict[str, list[dict[str, int | str]]]:
+        screened.append(fen)
+        return quiet_analysis(fen) if len(screened) == 4 else lopsided_analysis(fen)
+
+    def analysis(fen: str) -> dict[str, list[dict[str, int | str]]]:
+        full.append(fen)
+        return quiet_analysis(fen)
+
+    position = sample_quiet_position(
+        make_game(full_moves=30),
+        rng=FirstWindowFirstCandidateRng(),
+        analysis_fn=analysis,
+        screen_fn=screen,
+    )
+
+    assert position is not None
+    assert len(screened) == 4
+    assert full == [screened[3]]
+
+
+def test_screen_is_wider_than_the_quiet_test() -> None:
+    def evals(*values: int) -> dict[str, list[dict[str, int | str]]]:
+        return {"top_moves": [{"move": "e2e4", "eval": v} for v in values]}
+
+    assert looks_quiet(evals(140, 120, 110, 190, -190))
+    assert not looks_quiet(evals(160, 20, 30, 40, 50))
+    assert not looks_quiet(evals(10, 20, 30, 40))
+
+
+@pytest.mark.integration
+def test_parallel_workers_insert_quiet_positions() -> None:
+    from server.engine import StockfishAnalyzer
+
+    try:
+        with StockfishAnalyzer():
+            pass
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"no Stockfish: {exc}")
+    pgn_file = StringIO("\n\n".join(export_game(make_game(full_moves=30)) for _ in range(4)))
+    connection = sqlite3.connect(":memory:")
+
+    inserted = mine_quiet_positions_parallel(
+        pgn_file,
+        connection,
+        workers=2,
+        depth=8,
+        screen_depth=4,
+        target_count=1,
+        batch_size=1,
+    )
+
+    assert inserted == 1
+    assert connection.execute(
+        "SELECT source, classification FROM positions"
+    ).fetchall() == [("pipeline_quiet", "quiet")]
 
 
 def test_sample_quiet_position_rejects_lopsided_positions() -> None:
