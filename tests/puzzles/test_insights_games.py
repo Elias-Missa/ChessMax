@@ -103,7 +103,7 @@ def test_settings_are_merged_and_the_zone_is_checked(client: TestClient) -> None
 
 
 def test_an_old_report_is_measured_again_and_history_outlives_runs(client: TestClient) -> None:
-    from tests.puzzles.test_study_plan import _seed
+    from tests.puzzles.test_drills import _seed
 
     with db.connect(client.app.state.db_path) as connection:
         _seed(connection)

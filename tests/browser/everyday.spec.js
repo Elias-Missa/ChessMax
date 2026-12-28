@@ -36,7 +36,7 @@ test("a guess in a duel is scored against the engine", async ({ page }) => {
 });
 
 const PAGES = [
-  "/", "/puzzles", "/profile", "/daily", "/openings", "/openings/build", "/openings/practice", "/openings/games", "/openings/import",
+  "/", "/puzzles", "/profile", "/session", "/openings", "/openings/build", "/openings/practice", "/openings/games", "/openings/import",
   "/openings/map", "/openings/opponent", "/training/endgame", "/training/practice",
   "/game-review", "/game-review/library", "/insights", "/duels/elo", "/duels/eval",
 ];

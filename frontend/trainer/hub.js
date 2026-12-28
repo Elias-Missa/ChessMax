@@ -1,6 +1,6 @@
-/* The Training front page: what each mode is for, and which one to do now. */
+/* Every exercise on its own. What to do now is Today's business, not this page's. */
 
-import { api, el, escapeHtml, registerView } from "./core.js";
+import { api, el, registerView } from "./core.js";
 import { untilText } from "./practice.js";
 
 const MODES = [
@@ -22,30 +22,21 @@ const DONE = { evalhold: "held", defense: "held", endgame: "passed", forced: "so
 registerView("hub", {
   tagline: "",
   async enter() {
-    const data = await api("/api/training");
-    const { queue, recommended } = data;
-    const due = queue.due + queue.new;
-    const suggested = due ? { practice: { why: `${due} waiting` }, ...recommended } : recommended;
-    const cards = MODES.map(([key, route, title, about, minutes]) => {
-      const pick = suggested[key];
-      const did = data.modes[key];
-      return {
-        rank: pick ? 0 : 1,
-        html: `<a class="hub-card${pick ? " is-pick" : ""}" href="${escapeHtml((pick && pick.route) || route)}">
-          <span class="hub-top"><strong>${title}</strong><span class="hint">${minutes} min</span></span>
-          <span>${about}</span>
-          ${pick ? `<span class="hub-pick">Recommended: ${escapeHtml(pick.why)}</span>` : ""}
-          <span class="hint">${history(key, did, queue)}</span></a>`,
-      };
-    });
-    el("hub-cards").innerHTML = cards.sort((a, b) => a.rank - b.rank).map((c) => c.html).join("");
+    const { modes, queue } = await api("/api/training");
+    el("hub-cards").innerHTML = MODES.map(([key, route, title, about, minutes]) => (
+      `<a class="hub-card" href="${route}">
+        <span class="hub-top"><strong>${title}</strong><span class="hint">${minutes} min</span></span>
+        <span>${about}</span><span class="hint">${history(key, modes[key], queue)}</span></a>`)).join("")
+      + `<a class="hub-card" href="/puzzles"><span class="hub-top"><strong>Puzzles</strong></span>
+        <span>One after another, rated, or on one theme.</span></a>`;
   },
 });
 
 function history(key, did, queue) {
-  if (key === "practice" && queue.total && !(queue.due + queue.new)) {
+  if (key === "practice" && queue.total && !queue.waiting) {
     return `Caught up. Next one due ${untilText(queue.next_due_at)}.`;
   }
+  if (key === "practice" && queue.waiting) return `${queue.waiting} waiting today`;
   if (!did.total) return "Not tried yet";
   return `${did.passed} of ${did.total} ${DONE[key] || "right"}`;
 }

@@ -21,7 +21,6 @@ from server.game_identity import game_url
 from server.reviews import ensure_graded
 from server.insights_answers import build_answers
 from server.insights_narrative import build_narrative, ensure_narrative
-from server.study_plan import build_study_plan, ensure_study_plan
 from server.insights_trend import compute_run_trend, record
 from server.insights_pro import (
     castle_side as _castle_side,
@@ -106,7 +105,6 @@ def compute_tier1_metrics(
         "game_explorer": [],
         "ai_coach_takeaways": [],
         "narrative": {},
-        "study_plan": {},
         "answers": None,
         "pro": {
             "headline": {},
@@ -125,7 +123,6 @@ def compute_tier1_metrics(
     }
     if not review_ids:
         empty["narrative"] = build_narrative(empty)
-        empty["study_plan"] = build_study_plan(empty)
         return empty
 
     game_rows, moves_by_review = load_run_rows(connection, review_ids)
@@ -245,7 +242,6 @@ def compute_tier1_metrics(
     # The plan reads `pro`, `narrative` and `game_explorer`, so it is built last
     # and stored at the default budget. The dedicated endpoint rebuilds it for
     # any other hours/weeks the player picks — same function, no re-analysis.
-    payload["study_plan"] = build_study_plan(payload)
     payload["answers"] = build_answers(payload)
     return payload
 
@@ -953,7 +949,7 @@ def current_metrics(connection: Any, run: Any) -> dict[str, Any] | None:
     except json.JSONDecodeError:
         return None
     zone = connection.execute(
-        "SELECT timezone, study_focus FROM users WHERE id = ?", (run["user_id"],)
+        "SELECT timezone FROM users WHERE id = ?", (run["user_id"],)
     ).fetchone()
     stale = stored.get("version") != METRICS_VERSION or (
         zone is not None and stored.get("timezone") != zone["timezone"]
@@ -962,10 +958,7 @@ def current_metrics(connection: Any, run: Any) -> dict[str, Any] | None:
         fresh = recompute_run_metrics(connection, run["run_id"], keep=stored)
         if fresh is not None:
             stored = fresh
-    if zone is not None and zone["study_focus"]:
-        # The stored copy is the plan for somebody who changed nothing.
-        stored["study_plan"] = build_study_plan(stored, focus=json.loads(zone["study_focus"]))
-    return ensure_study_plan(ensure_narrative(stored))
+    return ensure_narrative(stored)
 
 
 def recompute_run_metrics(

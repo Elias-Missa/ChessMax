@@ -35,12 +35,33 @@ from core.grading import MISTAKE_MIN
 from server import ideas
 from server.evidence import CLEAR, MAYBE, Estimate, compare_rates, with_levels
 from server.findings import CRITICAL_VOLATILITY, QUIET_VOLATILITY, WINNING_WIN_PROB
-from server.study_progress import ACTIVITY
 
 logger = logging.getLogger(__name__)
 
 #: Raise this when a skill is read differently, and stored games are read again.
 VERSION = 1
+#: Where the answers for each block end up: table, time column, extra condition.
+_PRACTICE = "card_id IN (SELECT id FROM practice_cards WHERE kind = '{}')"
+ACTIVITY: dict[str, tuple[tuple[str, str, str], ...]] = {
+    "mistakes": (("practice_reviews", "answered_at", _PRACTICE.format("mistake")),),
+    "losses": (("practice_reviews", "answered_at", _PRACTICE.format("review")),
+               ("debrief_moments", "answered_at", "reason IS NOT NULL")),
+    "openings": (("repertoire_attempts", "timestamp", "1"),),
+    "tactics": (
+        ("attempts", "timestamp", "1"),
+        ("practice_reviews", "answered_at",
+         "card_id IN (SELECT c.id FROM practice_cards c JOIN mistake_puzzles m "
+         "ON c.ref = CAST(m.id AS TEXT) WHERE c.kind = 'mistake' "
+         "AND m.tactic IN ('allowed', 'missed'))"),
+        ("safe_answers", "answered_at", "1"),
+        ("idea_followups", "answered_at", "solved IS NOT NULL AND idea != ''"),
+    ),
+    "endgames": (("endgame_results", "created_at", "clock_seconds IS NULL"),),
+    "clock": (("endgame_results", "created_at", "clock_seconds IS NOT NULL"),),
+    "middlegame": (("hold_results", "timestamp", "mode = 'evalhold'"), ("plan_answers", "answered_at", "1")),
+    "calculation": (("forced_attempts", "timestamp", "1"),),
+}
+
 #: Games on each side of the first drill, the nearest before it and the latest after.
 WINDOW = 150
 #: Games with the skill in them, on each side, before a comparison is shown.
@@ -60,7 +81,7 @@ class Skill:
     measure: str
     unit: str  # share | per100 | points
     higher: bool
-    #: Where the drills for it are counted, a key of ``study_progress.ACTIVITY``.
+    #: Where the drills for it are counted, a key of ``ACTIVITY``.
     block: str
     route: str
 

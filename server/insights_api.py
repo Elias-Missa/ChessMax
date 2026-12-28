@@ -13,13 +13,12 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from pipeline import chesscom
-from server import db, study_progress
+from server import db
 from server.deps import current_user, get_connection
 from server.insights_metrics import current_metrics
 from server.insights_run import ALL_TIME_CLASSES, run_insights
 from server.insights_trend import history
 from server.reviews_api import review_engine_count
-from server.study_plan import build_study_plan
 
 logger = logging.getLogger("server.insights")
 
@@ -314,39 +313,6 @@ def build_insights_router(app: FastAPI) -> APIRouter:
             (run_id,),
         ).fetchall()
         return {"run_id": run_id, "flags": [dict(f) for f in flags]}
-
-    @router.get("/insights/{run_id}/study-plan")
-    def get_study_plan(
-        run_id: str,
-        hours_per_week: float = 5.0,
-        weeks: int = 4,
-        connection: sqlite3.Connection = Depends(get_connection),
-        user: sqlite3.Row = Depends(current_user),
-    ) -> dict[str, object]:
-        """Rebuild the plan for a different budget.
-
-        Pure arithmetic over the metrics already stored on the run — no engine,
-        no re-analysis — so the hours/weeks controls can be live. The run's own
-        ``metrics.study_plan`` holds the default-budget copy for the launcher.
-        """
-
-        row = connection.execute(
-            "SELECT * FROM insight_runs WHERE run_id = ? AND user_id = ?",
-            (run_id, user["id"]),
-        ).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Insights run not found")
-        metrics = current_metrics(connection, row)
-        if metrics is None:
-            raise HTTPException(
-                status_code=409,
-                detail="This run has no metrics yet — wait for it to finish.",
-            )
-        plan = build_study_plan(
-            metrics, hours_per_week=hours_per_week, weeks=weeks,
-            focus=study_progress.focus_of(connection, int(user["id"])),
-        )
-        return {"run_id": run_id, "study_plan": plan}
 
     @router.post("/insights/{run_id}/recompute")
     def recompute_insights(

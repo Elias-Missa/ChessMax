@@ -30,6 +30,7 @@ from core.grading import GOOD_MAX, MISTAKE_MIN
 from server import threats
 from server.findings import tactics_of
 from server.position_bank import random_positions
+from server.tries import note
 
 logger = logging.getLogger("server.safe_moves")
 
@@ -283,13 +284,20 @@ def answer(
     seconds: float | None,
 ) -> dict[str, Any]:
     safe = bool(row["safe"])
+    after = _after(row)
     with connection:
+        if connection.execute(
+            "SELECT 1 FROM safe_answers WHERE safe_move_id = ? LIMIT 1", (row["id"],)
+        ).fetchone() is None:
+            note(
+                connection, user_id, skill="allowed", source="safe", fen=after.fen(),
+                correct=said_safe == safe, seconds=seconds,
+            )
         connection.execute(
             "INSERT INTO safe_answers (user_id, safe_move_id, said_safe, correct, seconds) "
             "VALUES (?, ?, ?, ?, ?)",
             (user_id, row["id"], int(said_safe), int(said_safe == safe), seconds),
         )
-    after = _after(row)
     line = str(row["reply"] or "").split()
     sans = threats.line_san(after.fen(), line)
     game = None if not row["game_id"] else connection.execute(

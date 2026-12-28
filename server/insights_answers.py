@@ -33,7 +33,7 @@ from server.findings import MIN_GAMES, by_id, opening_par, tactic_label
 from server.game_shape import ENDGAME_LABELS
 from server.insights_narrative import RULED_OUT_COST
 from server.insights_pro import rating_difference
-from server.study_plan import block_of, clock_text, drills_for, line_drills, own_tactic_drills
+from server.drills import block_of, clock_text, drills_for, line_drills, own_tactic_drills
 
 PHASES = ("opening", "middlegame", "endgame")
 EXAMPLES = 3

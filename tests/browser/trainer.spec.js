@@ -267,10 +267,11 @@ test("an allowed tactic comes back on a new board, seen from the side it happens
   const [them, you] = position.side_to_move === "w" ? ["White", "Black"] : ["Black", "White"];
   await expect(status).toHaveText(`You are ${you} and have just moved. What does it allow? Play ${them}'s move.`);
   await expect(page.locator("#board")).toHaveClass(new RegExp(`orientation-${you.toLowerCase()}`));
-  const other = await page.evaluate(([fen, best]) => (
-    new window.Chess(fen).moves({ verbose: true }).map((m) => m.from + m.to)
-      .find((uci, _i, all) => uci.slice(0, 2) !== best.slice(0, 2) && all.filter((u) => u === uci).length === 1)
-  ), [position.fen, line[0]]);
+  const other = await page.evaluate(async ([fen, best]) => {
+    const { Chess } = await import("/vendor/chess.js/dist/esm/chess.js");
+    return new Chess(fen).moves({ verbose: true }).map((m) => m.from + m.to)
+      .find((uci, _i, all) => uci.slice(0, 2) !== best.slice(0, 2) && all.filter((u) => u === uci).length === 1);
+  }, [position.fen, line[0]]);
   await move(page, other);
   await expect(status).toHaveText("Missed.");
   await expect(view.locator("[data-el=feedback]")).toContainText("It is in Practice now.");
@@ -324,8 +325,7 @@ test("the stats page says whether practice shows in the games, and how sure that
 
 test("a lost game is looked back on in two minutes", async ({ page }) => {
   await page.request.post("/test/game");
-  await page.goto("/");
-  await page.locator("#tdDebrief").getByRole("link", { name: "Look back" }).click();
+  await page.goto("/training/debrief");
   const status = page.locator("#debrief-status");
   await expect(status).toHaveText("Move 2 · White to play. What would you choose?");
   await move(page, "h2h4");
@@ -340,7 +340,8 @@ test("a lost game is looked back on in two minutes", async ({ page }) => {
   await expect(page.locator("#debrief-end")).toContainText("Because you said: I moved too fast.");
   await page.goto("/");
   await expect(page.locator("#tdGames li")).toHaveCount(1);
-  await expect(page.locator("#tdDebrief")).toBeHidden();
+  await expect(page.locator("#tdGo")).toHaveText("Start");
+  await expect(page.locator("#tdLesson")).not.toContainText("First, your loss"); // it was looked at already
 });
 
 test("a master's moves are guessed in a pawn structure", async ({ page }) => {

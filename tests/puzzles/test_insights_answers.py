@@ -143,7 +143,7 @@ def test_a_position_lost_again_and_again_is_named_once_at_its_deepest() -> None:
 
 
 def test_the_drill_for_a_lost_line_opens_where_the_player_chose() -> None:
-    from server.study_plan import build_study_plan, line_drills
+    from server.drills import drills_for, line_drills
 
     caro = {
         "user_color": "black", "opening": "Caro Kann Defense, other lines",
@@ -161,15 +161,14 @@ def test_the_drill_for_a_lost_line_opens_where_the_player_chose() -> None:
     assert "You lost 6 of the 8 games that went 1.e4 c6 2.Nf3 d5 3.e5 Bg4." in drill["detail"]
     assert drill["route"].endswith("line=e2e4%2Cc7c6%2Cg1f3%2Cd7d5%2Ce4e5")
 
-    # It leads the openings of every plan, and the answer about that opening.
+    # It leads what to do about openings, and the answer about that opening.
     metrics = report(
         finding("opening:black:Caro Kann Defense",
                 evidence={"opening": "Caro Kann Defense", "color": "black", "whole": True}),
         recurring=[caro],
     )
     assert ask(metrics, "openings")["drill"] == drill
-    openings = next(b for b in build_study_plan(metrics)["blocks"] if b["id"] == "openings")
-    assert openings["drills"][0] == drill
+    assert drills_for("openings", metrics["pro"]["findings"], metrics)[0] == drill
 
 
 def _story(i: int, *, low: bool, points: float, color: str = "white", name: str = "Ruy Lopez") -> Game:
@@ -184,7 +183,7 @@ def _story(i: int, *, low: bool, points: float, color: str = "white", name: str 
 
 
 def test_won_games_lost_only_on_the_clock_are_a_clock_problem() -> None:
-    from server.study_plan import block_of
+    from server.drills import block_of
 
     games = [_story(i, low=True, points=0.0) for i in range(20)]
     games += [_story(i, low=False, points=1.0) for i in range(20, 40)]
@@ -212,7 +211,7 @@ def test_won_games_lost_only_on_the_clock_are_a_clock_problem() -> None:
 
 def test_an_opening_is_judged_as_a_whole_and_by_where_it_leaves_you() -> None:
     from server.insights_pro import group_opening_names
-    from server.study_plan import block_of
+    from server.drills import block_of
 
     names = ["Caro Kann Defense Exchange Variation"] * 6 + ["Caro Kann Defense Fantasy Variation"] * 4
     names += ["London System...4.c3 Bf5"] * 12
@@ -259,7 +258,7 @@ def test_the_costs_say_that_they_overlap() -> None:
 
 def test_a_real_report_has_no_jargon_and_can_be_stored(tmp_path) -> None:
     from server.insights_metrics import compute_tier1_metrics
-    from tests.puzzles.test_study_plan import _connection, _seed
+    from tests.puzzles.test_drills import _connection, _seed
 
     connection = _connection(tmp_path)
     metrics = compute_tier1_metrics(connection, review_ids=_seed(connection))
@@ -316,7 +315,7 @@ def test_a_loss_on_time_is_read_from_the_game(header: str, expected: bool) -> No
 
 def test_the_clock_answer_compares_both_clocks_and_says_who_was_losing() -> None:
     from server.insights_games import clock_race
-    from server.study_plan import _clock_drills
+    from server.drills import _clock_drills
 
     games = []
     for i in range(10):

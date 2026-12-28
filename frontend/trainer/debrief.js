@@ -1,11 +1,14 @@
 /* Two minutes on a game just played. For each moment that mattered: find the
- * better move, see what the game move cost, and say why it was played. */
+ * better move, see what the game move cost, and say why it was played. A session
+ * begins with it (``item``), and then it leads back into the session. */
 
 import {
-  api, arrow, chessAt, sanLine, sanText, el, escapeHtml, goTo, isShowing, lastOf, play, playLine, refresh, registerView, sound, uciOf,
+  api, arrow, chessAt, sanLine, sanText, el, escapeHtml, goTo, isShowing, lastOf, localDay, play, playLine, refresh,
+  registerView, sound, stopwatch, uciOf,
 } from "./core.js";
 
-const s = { game: null, moments: [], at: 0, chess: null, stage: "wait", lastMove: undefined, shapes: [], reasons: {}, visit: 0 };
+const s = { game: null, moments: [], at: 0, chess: null, stage: "wait", lastMove: undefined, shapes: [], reasons: {}, visit: 0, item: null };
+const watch = stopwatch("debrief");
 
 el("view-debrief").innerHTML = `
   <div class="card mode-header-card">
@@ -16,6 +19,7 @@ el("view-debrief").innerHTML = `
     <p class="mode-status" id="debrief-status" data-status aria-live="polite">Loading…</p>
     <div class="feedback hidden" id="debrief-feedback"></div>
   </div>
+  <button type="button" class="btn-ghost btn-wide hidden" id="debrief-on">Go on without looking back</button>
   <div id="debrief-end"></div>`;
 const actions = document.createElement("div");
 actions.innerHTML = `<div class="answer-row"><button type="button" class="btn-secondary">Show me</button></div>
@@ -24,6 +28,7 @@ const [showRow, reasons] = actions.children;
 const status = el("debrief-status");
 const feedback = el("debrief-feedback");
 const end = el("debrief-end");
+const on = el("debrief-on");
 
 function say(text) {
   status.textContent = text;
@@ -46,7 +51,13 @@ registerView("debrief", {
     movable: s.stage === "find" ? s.game.user_color : null,
   },
   onMove: (uci) => tryMove(uci),
-  enter: (query) => open(query.get("game")),
+  enter(query) {
+    s.item = query.get("item");
+    watch.restart();
+    on.classList.toggle("hidden", !s.item);
+    return open(query.get("game"));
+  },
+  leave: () => watch.pause(),
 });
 
 const moment = () => s.moments[s.at];
@@ -180,9 +191,14 @@ function finish({ advice, tally, next }) {
   feedback.className = "feedback hidden";
   el("debrief-count").classList.add("hidden");
   s.shapes = [];
+  on.classList.add("hidden");
   stage("done");
   say(!s.moments.length ? "This review found no clear turning point to retry. Open the full game or try an exercise below."
     : advice ? `For your next game: ${advice.habit}` : "Done. These positions come back in Practice.");
+  if (s.item) {
+    end.innerHTML = '<button type="button" class="btn-primary btn-wide" data-on>Go on with your session</button>';
+    return;
+  }
   end.innerHTML = `
     ${advice ? `<div class="card debrief-take">
       <p class="hint">Because you said: ${escapeHtml(s.reasons[advice.reason])}.</p>
@@ -207,7 +223,18 @@ reasons.addEventListener("click", (event) => {
   const { reason } = event.target.dataset;
   if (reason) void giveReason(reason);
 });
+/** Close this part of the session and go to the next. */
+async function goOn() {
+  try {
+    await api("/api/today/next", {
+      method: "POST", body: { day: localDay(), after: Number(s.item), seconds: watch.seconds() },
+    });
+    goTo("/session");
+  } catch (error) { say(error.message); }
+}
+on.addEventListener("click", () => void goOn());
 end.addEventListener("click", (event) => {
+  if ("on" in event.target.dataset) { void goOn(); return; }
   const { next } = event.target.dataset;
   if (next) goTo(`/training/debrief?game=${encodeURIComponent(next)}`);
 });

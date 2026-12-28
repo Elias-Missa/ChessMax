@@ -39,7 +39,6 @@
   const openBtn = $("insights-open");
   const deepBtn = $("insights-open-deep");
   const playBtn = $("insights-play");
-  const planBtn = $("insights-plan");
   const firstBtn = $("insights-first");
   const historyMetric = $("insights-history-metric");
 
@@ -509,16 +508,6 @@
     if (window.__postmortemOpen) window.__postmortemOpen(tab || "verdict");
   }
 
-  /** Open the study plan. Same guards as the story: stale runs rebuild first. */
-  function openPlan() {
-    if (!currentMetrics) return;
-    if (isStale(currentMetrics)) { rebuildRun(); return; }
-    closeDashboard();
-    if (window.__postmortemClose) window.__postmortemClose({ silent: true });
-    if (window.__studyPlanAdopt) window.__studyPlanAdopt(currentMetrics, currentRunMeta);
-    if (window.__studyPlanOpen) window.__studyPlanOpen();
-  }
-
   function closeDashboard() {
     if (!dashboard) return;
     dashboard.classList.add("hidden");
@@ -548,7 +537,6 @@
 
   // The handler is assigned per-run (open vs rebuild) in updateLauncher.
   if (openBtn) openBtn.onclick = () => openStory("verdict");
-  if (planBtn) planBtn.onclick = openPlan;
   if (deepBtn) deepBtn.onclick = () => openDashboard();
   if (dashClose) dashClose.addEventListener("click", closeDashboard);
   $("insights-again").addEventListener("click", () => {
@@ -1891,34 +1879,22 @@
         [num(100 * agg.blunders / (agg.userMoves || 1), 1), "Blunders per 100 moves"],
       ].map(([v, label]) => `<div class="rs"><b>${v}</b><span>${label}</span></div>`).join("")
       : "";
-    [playBtn, openBtn, planBtn, deepBtn].forEach((b) => b.classList.toggle("hidden", !games));
+    [playBtn, openBtn, deepBtn].forEach((b) => b.classList.toggle("hidden", !games));
     playBtn.onclick = () => playReport();
     openBtn.onclick = () => openStory("verdict");
-    planBtn.onclick = openPlan;
     deepBtn.onclick = () => openDashboard();
-    showFirstAction(metrics, games);
+    showFirstAction(games);
     if (window.__insightsCinema) window.__insightsCinema.adopt(metrics, meta);
-    if (window.__studyPlanAdopt) window.__studyPlanAdopt(metrics, meta);
     if (window.__insightsAnswers) window.__insightsAnswers(metrics, meta);
   }
 
-  /** The first drill of the first block in the plan: one thing to click. */
-  function showFirstAction(metrics, games) {
-    const block = games ? ((metrics.study_plan || {}).blocks || [])[0] : null;
-    const drill = block && (block.drills || []).find((d) => d.route || d.game_id);
+  /** What to practise is chosen in one place, Today; the report points there. */
+  function showFirstAction(games) {
     firstBtn.closest(".insights-ready-cta").classList.toggle("hidden", !games);
-    if (!drill) {
-      $("insights-first-title").textContent = "Play a few more games";
-      $("insights-first-why").textContent = "There is not enough here yet to say what to work on.";
-      firstBtn.textContent = "Solve puzzles meanwhile";
-      firstBtn.onclick = () => goPractice("puzzles");
-      return;
-    }
-    $("insights-first-title").textContent = block.title;
-    $("insights-first-why").textContent = block.why;
-    firstBtn.textContent = drill.minutes ? `Start · ${drill.minutes} min` : "Start";
-    firstBtn.onclick = () => (drill.route
-      ? window.__shellNavigate(drill.route) : goReview(drill.game_id, drill.ply));
+    $("insights-first-title").textContent = "Practise it";
+    $("insights-first-why").textContent = "Your session on Today is built around what your latest games cost you most.";
+    firstBtn.textContent = "Go to Today";
+    firstBtn.onclick = () => window.__shellNavigate("/");
   }
 
   // ── Runs list ───────────────────────────────────────────────────────────
@@ -2211,7 +2187,6 @@
     } else {
       closeDashboard();
       if (window.__postmortemClose) window.__postmortemClose({ silent: true });
-      if (window.__studyPlanClose) window.__studyPlanClose({ silent: true });
       if (window.__insightsCinema) window.__insightsCinema.close();
       if (window.__insightsForge) window.__insightsForge.close();
     }
@@ -2219,15 +2194,11 @@
 
   /**
    * Hand one /insights/:id/... deep link to whichever surface owns it. The film
-   * claims first, then the plan, then the story — each returns falsy for a path
+   * claims first, then the story; each returns falsy for a path
    * that is not its own, so a missing script is a no-op rather than a 404 page.
    */
   function routeDeepLink(here) {
     if (window.__insightsCinema && window.__insightsCinema.route(here)) return;
-    if (window.__studyPlanRoute && window.__studyPlanRoute(here)) {
-      openPlan();
-      return;
-    }
     if (window.__postmortemRoute) window.__postmortemRoute(here);
   }
 

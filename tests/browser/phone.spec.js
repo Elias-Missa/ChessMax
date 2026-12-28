@@ -4,7 +4,7 @@ const { test, expect, move } = require("./helpers");
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
 const PAGES = [
-  "/", "/?lesson=sample", "/?lesson=paste", "/puzzles", "/profile", "/daily", "/openings", "/openings/build", "/openings/practice", "/openings/games", "/openings/import",
+  "/", "/?lesson=sample", "/?lesson=paste", "/puzzles", "/profile", "/session", "/openings", "/openings/build", "/openings/practice", "/openings/games", "/openings/import",
   "/openings/opponent", "/training", "/training/practice", "/training/debrief", "/training/safe", "/training/plans", "/training/endgame",
   "/training/guess-eval", "/training/playout", "/training/stats", "/game-review", "/game-review/editor", "/game-review/library",
   "/insights", "/duels/elo", "/duels/eval",
@@ -78,9 +78,9 @@ test("the next position brings the board back into view", async ({ page }) => {
   await expect(page.locator("#board")).toBeInViewport({ ratio: 1 });
 });
 
-test("More opens the sections that do not fit in the bar", async ({ page }) => {
-  await page.goto("/puzzles");
-  await page.locator(".shell-more").tap();
-  await page.locator(".shell-tab", { hasText: "Insights" }).tap();
-  await expect(page).toHaveURL(/\/insights/);
+test("More opens what most days do without", async ({ page }) => {
+  await page.goto("/openings");
+  await page.locator("#shell-more").tap();
+  await page.locator(".shell-tab", { hasText: "Puzzles" }).tap();
+  await expect(page).toHaveURL(/\/puzzles/);
 });

@@ -1,4 +1,4 @@
-"""Daily check-in + opening repertoire API. Engine-free: neither touches one."""
+"""The calendar of days, and the opening repertoire mined from the player's games."""
 
 from __future__ import annotations
 
@@ -14,8 +14,6 @@ from fastapi.testclient import TestClient
 from core.repertoire import FIX, GAP, KEEP
 from server import daily, db, repertoire
 from server.main import create_app
-
-DAY = "2026-09-18"
 
 
 def client_for(app: Any, email: str = "a@x.com") -> TestClient:
@@ -95,141 +93,16 @@ def seed_game(
 
 def test_every_route_requires_auth(tmp_path: Path) -> None:
     client = TestClient(create_app(tmp_path / "t.db"), raise_server_exceptions=False)
-    assert client.get("/api/daily/today").status_code == 401
-    assert client.get("/api/daily/calendar").status_code == 401
-    assert client.post("/api/daily/phase/puzzles/start", json={}).status_code == 401
+    assert client.get("/api/today").status_code == 401
+    assert client.get("/api/today/calendar").status_code == 401
+    assert client.post("/api/today/next", json={}).status_code == 401
     assert client.get("/api/repertoire").status_code == 401
     assert client.get("/api/repertoire/drill").status_code == 401
-
-
-def test_an_unknown_phase_is_a_404(tmp_path: Path) -> None:
-    client = client_for(create_app(tmp_path / "t.db"))
-    assert client.post("/api/daily/phase/nope/start", json={}).status_code == 404
 
 
 # --------------------------------------------------------------------------- #
 # The session                                                                  #
 # --------------------------------------------------------------------------- #
-
-
-def test_today_creates_five_pending_phases_in_running_order(tmp_path: Path) -> None:
-    client = client_for(create_app(tmp_path / "t.db"))
-
-    body = client.get(f"/api/daily/today?day={DAY}").json()
-
-    assert [p["key"] for p in body["phases"]] == list(daily.USUAL_KEYS)
-    assert {p["status"] for p in body["phases"]} == {"pending"}
-    assert body["phases_done"] == 0
-    assert body["complete"] is False
-    assert body["next_phase"] == "openings"
-    assert all(p["target_seconds"] == daily.TARGET_SECONDS for p in body["phases"])
-
-
-def test_only_one_phase_is_ever_active(tmp_path: Path) -> None:
-    """Two running clocks would both take heartbeats and the day's total is fiction."""
-
-    client = client_for(create_app(tmp_path / "t.db"))
-    client.post("/api/daily/phase/puzzles/start", json={"day": DAY})
-
-    body = client.post("/api/daily/phase/endgame/start", json={"day": DAY}).json()
-
-    active = [p["key"] for p in body["phases"] if p["status"] == "active"]
-    assert active == ["endgame"]
-    assert body["active_phase"] == "endgame"
-
-
-def test_heartbeats_accumulate_onto_the_phase_and_the_day(tmp_path: Path) -> None:
-    client = client_for(create_app(tmp_path / "t.db"))
-    client.post("/api/daily/phase/puzzles/start", json={"day": DAY})
-
-    client.post("/api/daily/phase/puzzles/heartbeat", json={"day": DAY, "seconds": 30})
-    body = client.post(
-        "/api/daily/phase/puzzles/heartbeat", json={"day": DAY, "seconds": 45}
-    ).json()
-
-    assert body["seconds_spent"] == 75
-    assert client.get(f"/api/daily/today?day={DAY}").json()["seconds_total"] == 75
-
-
-def test_one_heartbeat_cannot_credit_a_whole_night(tmp_path: Path) -> None:
-    """A tab left open is not practice; the server caps what one jump may add."""
-
-    client = client_for(create_app(tmp_path / "t.db"))
-    client.post("/api/daily/phase/puzzles/start", json={"day": DAY})
-
-    body = client.post(
-        "/api/daily/phase/puzzles/heartbeat", json={"day": DAY, "seconds": 3600}
-    ).json()
-
-    assert body["seconds_spent"] == daily.MAX_HEARTBEAT_SECONDS
-
-
-def test_finishing_every_phase_completes_the_day(tmp_path: Path) -> None:
-    client = client_for(create_app(tmp_path / "t.db"))
-
-    body: dict[str, Any] = {}
-    for key in daily.PHASE_KEYS:
-        body = client.post(
-            f"/api/daily/phase/{key}/finish", json={"day": DAY, "seconds": 60}
-        ).json()
-
-    assert body["phases_done"] == 5
-    assert body["complete"] is True
-    assert body["seconds_total"] == 300
-
-
-def test_a_skipped_phase_does_not_count_as_done(tmp_path: Path) -> None:
-    client = client_for(create_app(tmp_path / "t.db"))
-    for key in daily.PHASE_KEYS[:-1]:
-        client.post(f"/api/daily/phase/{key}/finish", json={"day": DAY, "seconds": 60})
-
-    body = client.post(
-        "/api/daily/phase/review/finish", json={"day": DAY, "status": "skipped"}
-    ).json()
-
-    assert body["phases_done"] == 4
-    assert body["complete"] is False
-
-
-def test_reopening_a_phase_undoes_it(tmp_path: Path) -> None:
-    client = client_for(create_app(tmp_path / "t.db"))
-    client.post("/api/daily/phase/puzzles/finish", json={"day": DAY, "seconds": 70})
-
-    body = client.post("/api/daily/phase/puzzles/reopen", json={"day": DAY}).json()
-
-    phase = next(p for p in body["phases"] if p["key"] == "puzzles")
-    assert phase["status"] == "pending"
-    assert body["phases_done"] == 0
-    # The time already spent is not thrown away with the verdict.
-    assert phase["seconds_spent"] == 70
-
-
-def test_re_entering_a_finished_phase_keeps_counting(tmp_path: Path) -> None:
-    """Five minutes is a floor. Extra practice after "done" is still practice."""
-
-    client = client_for(create_app(tmp_path / "t.db"))
-    client.post("/api/daily/phase/puzzles/finish", json={"day": DAY, "seconds": 70})
-
-    client.post("/api/daily/phase/puzzles/start", json={"day": DAY})
-    body = client.post(
-        "/api/daily/phase/puzzles/heartbeat", json={"day": DAY, "seconds": 15}
-    ).json()
-
-    assert body["seconds_spent"] == 85
-
-
-def test_going_back_to_a_finished_phase_keeps_the_day_and_the_streak(tmp_path: Path) -> None:
-    client = client_for(create_app(tmp_path / "t.db"))
-    for phase in daily.PHASE_KEYS:
-        client.post(f"/api/daily/phase/{phase}/finish", json={"day": DAY, "seconds": 60})
-    body = client.post("/api/daily/phase/puzzles/start", json={"day": DAY}).json()
-    assert body["complete"] and body["active_phase"] == "puzzles"
-    assert client.get(f"/api/daily/calendar?day={DAY}").json()["streak"]["current"] == 1
-
-    body = client.post(
-        "/api/daily/phase/puzzles/finish", json={"day": DAY, "status": "skipped"}
-    ).json()
-    assert body["complete"] and body["active_phase"] is None
 
 
 # --------------------------------------------------------------------------- #
@@ -249,23 +122,6 @@ def test_the_client_day_is_accepted_but_clamped_to_reality() -> None:
     assert daily.normalize_day(None) == today.isoformat()
 
 
-def test_the_calendar_reports_which_phases_a_day_actually_finished(
-    tmp_path: Path,
-) -> None:
-    client = client_for(create_app(tmp_path / "t.db"))
-    day = today_iso()
-    client.post("/api/daily/phase/puzzles/finish", json={"day": day, "seconds": 60})
-    client.post("/api/daily/phase/endgame/finish", json={"day": day, "seconds": 60})
-
-    body = client.get(f"/api/daily/calendar?month={day[:7]}&day={day}").json()
-
-    cell = next(d for d in body["days"] if d["day"] == day)
-    assert cell["phases_done"] == 2
-    assert cell["done_phases"] == ["puzzles", "endgame"]  # running order, not insert order
-    assert cell["complete"] is False
-    assert [p["key"] for p in body["phases"]] == list(daily.PHASE_KEYS)
-
-
 def test_month_bounds_handles_december(tmp_path: Path) -> None:
     label, first, last = daily.month_bounds("2026-12")
 
@@ -274,12 +130,11 @@ def test_month_bounds_handles_december(tmp_path: Path) -> None:
 
 def complete_day(db_path: Path, user_id: int, day: str) -> None:
     connection = db.connect(db_path)
-    daily.get_or_create_session(connection, user_id, day)
-    session = connection.execute(
-        "SELECT id FROM daily_sessions WHERE user_id = ? AND day = ?", (user_id, day)
-    ).fetchone()
-    for key in daily.PHASE_KEYS:
-        daily.finish_phase(connection, int(session["id"]), key, seconds=60)
+    with connection:
+        connection.execute(
+            "INSERT INTO daily_sessions (user_id, day, seconds_total, completed_at) VALUES (?, ?, 900, ?)",
+            (user_id, day, day),
+        )
     connection.close()
 
 
@@ -330,160 +185,14 @@ def test_a_second_missed_day_in_a_week_breaks_the_streak_but_not_the_best(tmp_pa
     assert streak["free_day_left"] is True  # the 8th starts a new week
 
 
-def test_a_phase_needs_some_time_before_it_counts(tmp_path: Path) -> None:
-    client = client_for(create_app(tmp_path / "t.db"))
-    refused = client.post("/api/daily/phase/puzzles/finish", json={"day": DAY, "seconds": 20})
-    assert refused.status_code == 409 and "minute" in refused.json()["detail"]
-    skipped = client.post("/api/daily/phase/puzzles/finish", json={"day": DAY, "status": "skipped"})
-    assert skipped.status_code == 200
-
-
-def test_the_player_chooses_phases_and_length(tmp_path: Path) -> None:
-    client = client_for(create_app(tmp_path / "t.db"))
-    body = client.put(
-        "/api/daily/plan", json={"day": DAY, "phases": ["review", "puzzles"], "minutes": 10}
-    ).json()
-    assert [(p["key"], p["target_seconds"]) for p in body["phases"]] == [
-        ("puzzles", 300), ("review", 300),
-    ]
-    assert body["phases_total"] == 2 and body["minutes"] == 10 and len(body["all_phases"]) == 8
-    for key in ("puzzles", "review"):
-        body = client.post(
-            f"/api/daily/phase/{key}/finish", json={"day": DAY, "seconds": 60}
-        ).json()
-    assert body["complete"] is True and body["streak"]["current"] == 1
-
-    # A longer plan tomorrow does not take today away.
-    connection = db.connect(tmp_path / "t.db")
-    uid = user_id_of(tmp_path / "t.db")
-    later = daily.get_or_create_session(connection, uid, "2099-01-01", {"phases": ["puzzles"]})
-    connection.close()
-    assert later["phases_done"] == 0
-    [cell] = [d for d in client.get(f"/api/daily/calendar?day={DAY}").json()["days"] if d["day"] == body["day"]]
-    assert cell["complete"] is True and cell["phases_total"] == 2
-    assert client.put("/api/daily/plan", json={"day": DAY, "phases": []}).status_code == 422
-
-
 # --------------------------------------------------------------------------- #
 # The review phase's pick                                                      #
 # --------------------------------------------------------------------------- #
 
 
-def test_the_review_phase_picks_a_loss_and_opens_it_at_the_worst_move(
-    tmp_path: Path,
-) -> None:
-    db_path = tmp_path / "t.db"
-    client = client_for(create_app(db_path))
-    uid = user_id_of(db_path)
-    seed_game(
-        db_path,
-        uid,
-        "lost",
-        LONDON,
-        color="white",
-        result="0-1",
-        moves=[
-            (3, "Bf4", {"fen_before": chess.STARTING_FEN, "move_uci": "c1f4"}, 4.0),
-            (7, "Nf3", {"fen_before": chess.STARTING_FEN, "move_uci": "g1f3"}, 31.5),
-        ],
-    )
-
-    body = client.post("/api/daily/phase/review/start", json={"day": DAY}).json()
-
-    payload = next(p for p in body["phases"] if p["key"] == "review")["payload"]
-    assert payload["game_id"] == "lost"
-    assert payload["ply"] == 7
-    assert payload["san"] == "Nf3"
-    assert payload["delta_w"] == 31.5
-
-
-def test_a_won_game_is_never_the_loss_of_the_day(tmp_path: Path) -> None:
-    db_path = tmp_path / "t.db"
-    client = client_for(create_app(db_path))
-    uid = user_id_of(db_path)
-    seed_game(db_path, uid, "won", LONDON, color="white", result="1-0")
-
-    body = client.post("/api/daily/phase/review/start", json={"day": DAY}).json()
-
-    assert next(p for p in body["phases"] if p["key"] == "review")["payload"] is None
-
-
-def test_the_same_loss_comes_back_when_the_phase_is_re_entered(tmp_path: Path) -> None:
-    """"One loss, reviewed" must not be a slot machine between page loads."""
-
-    db_path = tmp_path / "t.db"
-    client = client_for(create_app(db_path))
-    uid = user_id_of(db_path)
-    for i in range(6):
-        seed_game(db_path, uid, f"lost{i}", LONDON, color="white", result="0-1")
-
-    first = client.post("/api/daily/phase/review/start", json={"day": DAY}).json()
-    client.post("/api/daily/phase/puzzles/start", json={"day": DAY})
-    second = client.post("/api/daily/phase/review/start", json={"day": DAY}).json()
-
-    def picked(body: dict[str, Any]) -> str:
-        return next(p for p in body["phases"] if p["key"] == "review")["payload"]["game_id"]
-
-    assert picked(first) == picked(second)
-
-
-def test_a_loss_whose_review_found_the_moment_is_preferred(tmp_path: Path) -> None:
-    """The phase is "opened at the move it turned" — so prefer one we can locate."""
-
-    db_path = tmp_path / "t.db"
-    client_for(create_app(db_path))
-    uid = user_id_of(db_path)
-    for i in range(8):
-        seed_game(db_path, uid, f"blank{i}", LONDON, color="white", result="0-1")
-    seed_game(
-        db_path, uid, "located", CARO, color="black", result="1-0",
-        opening="Caro-Kann Defense", eco="B18",
-        moves=[(6, "dxe4", {"fen_before": chess.STARTING_FEN, "move_uci": "d5e4"}, 22.0)],
-    )
-
-    connection = db.connect(db_path)
-    picks = {daily.pick_loss(connection, uid)["game_id"] for _ in range(12)}
-    connection.close()
-
-    assert picks == {"located"}
-
-
-def test_a_thin_history_repeats_a_loss_rather_than_running_out(tmp_path: Path) -> None:
-    """Recently-shown is a preference, not a filter — the Endgame Arena rule."""
-
-    db_path = tmp_path / "t.db"
-    client_for(create_app(db_path))
-    uid = user_id_of(db_path)
-    seed_game(db_path, uid, "only", LONDON, color="black", result="1-0")
-
-    connection = db.connect(db_path)
-    session = daily.get_or_create_session(connection, uid, DAY)
-    connection.execute(
-        "UPDATE daily_phase_runs SET payload = ? WHERE session_id = ? AND phase = 'review'",
-        (json.dumps({"game_id": "only"}), int(session["id"])),
-    )
-    connection.commit()
-    pick = daily.pick_loss(connection, uid)
-    connection.close()
-
-    assert pick is not None
-    assert pick["game_id"] == "only"
-    assert pick["repeat"] is True
-
-
 # --------------------------------------------------------------------------- #
 # Repertoire                                                                   #
 # --------------------------------------------------------------------------- #
-
-
-def test_a_cold_account_gets_a_reason_not_an_empty_page(tmp_path: Path) -> None:
-    client = client_for(create_app(tmp_path / "t.db"))
-
-    body = client.get("/api/repertoire").json()
-
-    assert body["available"] is False
-    assert "Review a few of your games" in body["reason"]
-    assert body["lines"] == {"white": [], "black": []}
 
 
 def test_the_repertoire_is_built_from_the_users_own_games(tmp_path: Path) -> None:
@@ -849,27 +558,3 @@ def test_an_inconsistent_node_reads_as_a_gap_end_to_end(tmp_path: Path) -> None:
     assert verdicts["Bf4"] == GAP
     assert verdicts["c4"] == GAP
     assert body["counts"]["gap"] >= 2
-
-
-def test_two_pages_opened_at_once_make_one_day(tmp_path: Path) -> None:
-    from concurrent.futures import ThreadPoolExecutor
-
-    app = create_app(tmp_path / "t.db")
-    client = client_for(app)
-    with ThreadPoolExecutor(8) as pool:
-        codes = list(pool.map(
-            lambda _: client.get(f"/api/daily/today?day={DAY}").status_code, range(16)
-        ))
-    assert codes == [200] * 16
-
-
-def test_changing_preferences_keeps_today_complete(tmp_path):
-    client = client_for(create_app(tmp_path / "t.db"))
-    client.put("/api/daily/plan", json={"day": DAY, "phases": ["puzzles"], "minutes": 10})
-    client.post("/api/daily/phase/puzzles/start", json={"day": DAY})
-    done = client.post("/api/daily/phase/puzzles/finish", json={"day": DAY, "seconds": 60}).json()
-    assert done["complete"]
-    client.put("/api/daily/plan", json={"day": DAY, "phases": ["puzzles", "review"], "minutes": 25})
-    today = client.get(f"/api/daily/today?day={DAY}").json()
-    assert today["complete"] and today["minutes"] == 10 and today["phases_total"] == 1
-    assert today["length"] == 25 and today["chosen_phases"] == ["puzzles", "review"]

@@ -94,15 +94,31 @@ def _game(row: sqlite3.Row) -> dict[str, Any]:
 def waiting(connection: sqlite3.Connection, user_id: int, limit: int = 3) -> list[dict[str, Any]]:
     """Recent games with something to look back on, newest first."""
 
+    return _with_moments(
+        connection, user_id, limit, "AND g.played_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)",
+        f"-{WAIT_DAYS} days",
+    )
+
+
+def last_lost(connection: sqlite3.Connection, user_id: int) -> dict[str, Any] | None:
+    """The last game the player lost, however long ago: where a new player begins."""
+
+    return next(iter(_with_moments(
+        connection, user_id, 1, "AND g.result = CASE r.user_color WHEN 'white' THEN '0-1' ELSE '1-0' END",
+    )), None)
+
+
+def _with_moments(
+    connection: sqlite3.Connection, user_id: int, limit: int, which: str, *params: Any
+) -> list[dict[str, Any]]:
     rows = connection.execute(
         "SELECT r.game_id, r.user_color, g.result, g.white_name, g.black_name, g.played_at, "
         f" (SELECT COUNT(*) FROM review_moves m WHERE m.review_id = r.review_id AND {_MATTERED}) AS n "
         "FROM best_reviews r JOIN games g ON g.game_id = r.game_id "
         "LEFT JOIN debriefs d ON d.user_id = r.user_id AND d.game_id = r.game_id "
-        "WHERE r.user_id = ? AND d.finished_at IS NULL AND n > 0 "
-        "AND g.played_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?) "
+        f"WHERE r.user_id = ? AND d.finished_at IS NULL AND n > 0 {which} "
         "ORDER BY g.played_at DESC LIMIT ?",
-        (user_id, f"-{WAIT_DAYS} days", limit),
+        (user_id, *params, limit),
     ).fetchall()
     return [{**_game(r), "moments": min(MAX_MOMENTS, int(r["n"]))} for r in rows]
 

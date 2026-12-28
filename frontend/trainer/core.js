@@ -7,7 +7,7 @@ import { Chessground } from "/vendor/chessground/dist/chessground.js";
 
 export { Chess };
 export const {
-  api, escapeHtml, uciOf, play, dests, sanLine, sanText, formatScore, opponentName, STAND_IN,
+  api, escapeHtml, localDay, uciOf, play, dests, sanLine, sanText, formatScore, opponentName, STAND_IN,
 } = window.ChessMax;
 const { isPromotion, choosePromotion, readMove, announce } = window.ChessMax;
 
@@ -214,5 +214,27 @@ export function show(name, query = new URLSearchParams()) {
   if (window.__onPuzzlesTabChange) window.__onPuzzlesTabChange(name);
 }
 
+/** Seconds a view was really looked at: it stops in another tab and in another view. */
+export function stopwatch(name) {
+  let total = 0;
+  let since = null;
+  const watched = () => isShowing(name) && document.visibilityState === "visible" && !root.classList.contains("hidden");
+  const settle = () => {
+    if (since !== null) total += Date.now() - since;
+    since = watched() ? Date.now() : null;
+  };
+  document.addEventListener("visibilitychange", settle);
+  return {
+    restart() { total = 0; since = watched() ? Date.now() : null; },
+    pause: () => { if (since !== null) total += Date.now() - since; since = null; },
+    resume: settle,
+    seconds() { settle(); return Math.round(total / 1000); },
+  };
+}
+
 export const goTo = (path) => window.__shellNavigate && window.__shellNavigate(path);
-export const leaveTrainer = () => { if (calc) toggleCalc(); };
+export const leaveTrainer = () => {
+  if (calc) toggleCalc();
+  const { leave } = views.get(current) || {};
+  if (leave) leave();
+};

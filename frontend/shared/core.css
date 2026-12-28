@@ -104,3 +104,9 @@
 :root[data-arrows="distinct"] .cg-shapes [fill="#ec4899"] { fill: #0072B2; }
 :root { --arrow-best: #a855f7; --arrow-usual: #ec4899; }
 :root[data-arrows="distinct"] { --arrow-best: #0072B2; --arrow-usual: #E69F00; }
+
+/* How much of a session is done. */
+progress { -webkit-appearance: none; appearance: none; background: rgba(255, 255, 255, 0.12); border: 0; border-radius: 99px; display: block; height: 0.45rem; overflow: hidden; width: 100%; }
+progress::-webkit-progress-bar { background: transparent; }
+progress::-webkit-progress-value { background: #44d62c; border-radius: 99px; }
+progress::-moz-progress-bar { background: #44d62c; border-radius: 99px; }

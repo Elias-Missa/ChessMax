@@ -10,6 +10,7 @@ import argparse
 import json
 import logging
 import os
+import shutil
 import threading
 from collections.abc import Iterator
 from concurrent.futures import CancelledError
@@ -61,6 +62,16 @@ GRADE_THRESHOLDS: tuple[tuple[float, str], ...] = (
     (300, "mistake"),
     (float("inf"), "blunder"),
 )
+
+
+def is_installed() -> bool:
+    """Whether there is a Stockfish to ask."""
+
+    try:
+        command = resolve_engine_command()
+    except EngineNotFoundError:
+        return False
+    return bool(shutil.which(command) or Path(command).is_file())
 
 
 def analyze(

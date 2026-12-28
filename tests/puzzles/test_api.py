@@ -19,35 +19,12 @@ def test_get_user_auto_provisions_singleton(tmp_path: Path) -> None:
     second = client.get("/api/user")
 
     assert first.status_code == 200
-    assert first.json() == {"rating": 1500, "selected_openings": []}
+    assert first.json() == {"rating": 1500}
     assert second.json() == first.json()
 
     with db.connect(tmp_path / "trainer.db") as connection:
         count = connection.execute("SELECT COUNT(*) FROM users").fetchone()[0]
     assert count == 1
-
-
-def test_openings_get_and_put_roundtrip(tmp_path: Path) -> None:
-    client = make_client(tmp_path)
-
-    initial = client.get("/api/openings").json()
-    assert initial == {"selected": [], "available": ["london", "caro-kann"]}
-
-    update = client.put("/api/openings", json={"openings": ["london"]})
-    assert update.status_code == 200
-    assert update.json() == {"selected": ["london"]}
-
-    user = client.get("/api/user").json()
-    assert user["selected_openings"] == ["london"]
-
-
-def test_openings_put_rejects_unknown(tmp_path: Path) -> None:
-    client = make_client(tmp_path)
-
-    response = client.put("/api/openings", json={"openings": ["sicilian"]})
-
-    assert response.status_code == 422
-    assert "sicilian" in response.json()["detail"]
 
 
 def test_next_puzzle_hides_classification(tmp_path: Path) -> None:
@@ -794,7 +771,7 @@ def test_training_overview_covers_every_mode(tmp_path: Path) -> None:
         "evalhold", "defense", "endgame", "forced", "guess", "mistakes", "practice", "playout",
         "threats", "safe", "debrief", "plans",
     }
-    assert body["recommended"] == {}
+    assert "recommended" not in body  # only Today says what to do next
 
 
 def test_quiet_results_agree_with_practice_stats_and_replays(tmp_path):

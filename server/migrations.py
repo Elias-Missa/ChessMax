@@ -330,6 +330,13 @@ def _ideas(connection: sqlite3.Connection) -> None:
             )
 
 
+def _one_session(connection: sqlite3.Connection) -> None:
+    add_columns(connection, "mistake_puzzles", (
+        ("reach_rating", "INTEGER"), ("reach_now", "REAL"), ("reach_next", "REAL"),
+    ))
+    add_columns(connection, "daily_sessions", (("minutes", "INTEGER"), ("focus", "TEXT")))
+
+
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "accounts and insight stages", _accounts_and_insight_stage),
     (2, "stable puzzle ids", _puzzle_identity),
@@ -356,6 +363,7 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (23, "saved puzzle decisions and practice removals", _training_results),
     (24, "where practice answers come from", _answer_sources),
     (25, "ideas behind mistakes, and cards that ask for the whole line", _ideas),
+    (26, "one session a day with a focus", _one_session),
 )
 
 

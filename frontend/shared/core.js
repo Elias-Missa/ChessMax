@@ -225,8 +225,14 @@
   // Makes the app installable. Needs https or localhost; without it, nothing is lost.
   navigator.serviceWorker?.register("/sw.js").catch(() => {});
 
+  /** The player's own date. The server cannot know it. */
+  function localDay() {
+    const now = new Date();
+    return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  }
+
   window.ChessMax = {
-    api, errorText, escapeHtml,
+    api, errorText, escapeHtml, localDay,
     uciOf, play, dests, isPromotion, readMove, moveBox, sanLine, sanText, formatScore, choosePromotion,
     opponentName, STAND_IN, announce,
     get prefs() { return prefs; }, savePrefs, syncProfile,

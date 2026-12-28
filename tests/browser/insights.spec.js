@@ -3,7 +3,7 @@ const { test, expect } = require("./helpers");
 // Seven games are fetched and analysed by the real engine, once for all steps.
 test.setTimeout(240000);
 
-test("make a report, act on it, and follow its plan", async ({ page }) => {
+test("make a report and act on it", async ({ page }) => {
   page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/insights");
   await expect(page.locator("#insights-ready")).toBeHidden();
@@ -64,49 +64,9 @@ test("make a report, act on it, and follow its plan", async ({ page }) => {
     await expect.poll(() => games.innerText()).toBe(whole);
   });
 
-  await test.step("a plan can be followed, ticked off and stopped", async () => {
+  await test.step("what to practise is said in one place", async () => {
     await page.goto("/insights");
-    await page.locator("#insights-plan").click();
-    await page.getByRole("button", { name: "Follow this plan" }).click();
-    await expect(page.getByRole("heading", { name: "Week 1 of 4" })).toBeVisible();
-    await page.locator("[data-tick]").first().check();
-    await expect(page.locator(".sp-hero")).toContainText(/1 of \d+ sessions done/);
-    await page.reload();
-    await expect(page.locator("[data-tick]").first()).toBeChecked();
-    const openings = page.getByRole("group", { name: "Openings" });
-    await openings.getByRole("button", { name: "Off" }).click();
-    await expect(openings.getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.locator('.sp-block[data-block="openings"]')).toHaveCount(0);
-    await openings.getByRole("button", { name: "More" }).click();
-    await expect(openings).toContainText("a week");
-    await expect(page.locator('.sp-block[data-block="openings"]')).toHaveCount(1);
-    // Two quick clicks: the first save is slow, and neither is lost.
-    let held = 0;
-    await page.route("**/api/study-plan/focus", async (route) => {
-      if (!held++) await new Promise((done) => { setTimeout(done, 800); });
-      await route.continue();
-    });
-    const tactics = page.getByRole("group", { name: "Tactics" });
-    await openings.getByRole("button", { name: "Less" }).click();
-    await tactics.getByRole("button", { name: "More" }).click();
-    await expect(tactics.getByRole("button", { name: "More" })).toHaveAttribute("aria-pressed", "true");
-    await expect(openings.getByRole("button", { name: "Less" })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.locator("[data-tick]").first()).toBeChecked();
-    await page.getByRole("button", { name: "Do today's session" }).click();
-    await expect(page.locator("#dySource")).toContainText(/Session 2 of \d in week 1 of 4/);
-    await page.getByRole("button", { name: "Choose my own phases" }).click();
-    await expect(page.locator("#dySource")).toContainText("your own phases");
-    await page.getByRole("button", { name: "Take the days from my study plan" }).click();
-    await expect(page.locator("#dySource")).toContainText("Session 2");
-    await page.goto("/insights");
-    await page.locator("#insights-plan").click();
-    await page.getByRole("button", { name: "Stop this plan" }).click();
-    await expect(page.getByRole("button", { name: "Follow this plan" })).toBeVisible();
-  });
-
-  await test.step("the first action opens the drill it names", async () => {
-    await page.goto("/insights");
-    await page.locator("#insights-first").click();
-    await expect(page).not.toHaveURL(/\/insights/);
+    await page.getByRole("button", { name: "Go to Today" }).click();
+    await expect(page.locator("#tdGo")).toHaveText("Start");
   });
 });

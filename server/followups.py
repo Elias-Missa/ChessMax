@@ -9,6 +9,9 @@ nothing, because there would be no telling what "the same" means.
 For a tactic the player allowed, the new position is shown from the side it
 happens to: the skill is seeing what the opponent has.
 
+A session (``server/today.py``) asks for new positions of a skill the same way,
+without a card before them: :func:`for_skill`.
+
 The result is kept and never rated. A miss goes into the practice queue.
 """
 
@@ -22,7 +25,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from server import ideas, practice, puzzle_rating, threats
+from server import focus, ideas, practice, puzzle_rating, threats
+from server.position_bank import random_positions
+from server.tries import board_of, note
 
 BUNDLED = Path(__file__).resolve().parents[1] / "core" / "constants" / "idea_positions.json"
 
@@ -34,6 +39,8 @@ EVERY = timedelta(hours=20)
 #: the idea, not to calculate. Then wider. PLACEHOLDER.
 WINDOWS = ((-250, 100), (-600, 300))
 AIM = -75
+#: How often a session's new board has an idea picked at random. PLACEHOLDER.
+ANY_IDEA = 0.25
 #: Bundled ones to choose between, nearest in rating.
 NEAREST = 5
 
@@ -43,16 +50,10 @@ def bundled() -> dict[str, list[dict[str, Any]]]:
     return {k: v for k, v in json.loads(BUNDLED.read_text(encoding="utf-8")).items() if k != "_comment"}
 
 
-def _board_of(fen: str) -> str:
-    """The same for one board however it was reached: pieces, side to move, castling."""
-
-    return " ".join(str(fen).split()[:3])
-
-
 def _seen(connection: sqlite3.Connection, user_id: int) -> set[str]:
     """Every board this player was already asked about."""
 
-    seen = {_board_of(row[0]) for row in connection.execute(
+    seen = {board_of(row[0]) for row in connection.execute(
         "SELECT fen FROM mistake_puzzles WHERE user_id = :u "
         "UNION SELECT fen FROM practice_cards WHERE user_id = :u "
         "UNION SELECT fen FROM idea_followups WHERE user_id = :u "
@@ -65,10 +66,10 @@ def _seen(connection: sqlite3.Connection, user_id: int) -> set[str]:
         "SELECT fen, user_actual_move FROM mistake_puzzles WHERE user_id = ? AND tactic = 'allowed'",
         (user_id,),
     ):
-        seen.add(_board_of(threats.after(fen, played)))
+        seen.add(board_of(threats.after(fen, played)))
         passed = threats.passed(fen)
         if passed:
-            seen.add(_board_of(passed))
+            seen.add(board_of(passed))
     return seen
 
 
@@ -84,6 +85,26 @@ def idea_of_card(connection: sqlite3.Connection, card: sqlite3.Row) -> tuple[str
         "SELECT idea, tactic FROM mistake_puzzles WHERE id = ?", (int(card["ref"]),)
     ).fetchone()
     return (None, False) if row is None else (row["idea"] or None, row["tactic"] == threats.ALLOWED)
+
+
+def answer_card(
+    connection: sqlite3.Connection, user_id: int, card: sqlite3.Row, move: str,
+    analyzer: practice.AnalysisFn | None,
+) -> dict[str, Any]:
+    """``practice.answer``, and once it is decided what the idea was."""
+
+    result = practice.answer(connection, user_id, card, move, analyzer)
+    if result["status"] == "continue":
+        return result
+    if card["kind"] == practice.MISTAKE:
+        with connection:
+            connection.execute(
+                "UPDATE mistake_puzzles SET attempts = attempts + 1, "
+                "solved = MAX(solved, ?) WHERE id = ? AND user_id = ?",
+                (int(result["status"] == "solved"), int(card["ref"]), user_id),
+            )
+    idea = idea_of_card(connection, card)[0]
+    return {**result, "idea": ideas.IDEAS[idea].name if idea else None}
 
 
 def offer(
@@ -107,14 +128,103 @@ def offer(
     found = _from_bank(connection, idea, rating, seen, rng) or _from_set(idea, rating, seen, rng)
     if found is None:
         return None
+    return payload(_keep(connection, user_id, int(card["id"]), idea, against, found, now))
+
+
+def _keep(
+    connection: sqlite3.Connection, user_id: int, card_id: int, idea: str, against: bool,
+    found: dict[str, Any], now: datetime,
+) -> sqlite3.Row:
     with connection:
-        row = connection.execute(
+        made = connection.execute(
             "INSERT INTO idea_followups (user_id, card_id, idea, against, source, ref, fen, line, "
             "last_move, rating, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
-            (user_id, card["id"], idea, int(against), found["source"], found["ref"], found["fen"],
+            (user_id, card_id, idea, int(against), found["source"], found["ref"], found["fen"],
              found["line"], found["last_move"], found["rating"], _text(now)),
         ).fetchone()
-    return payload(get(connection, user_id, row[0]))
+    row = get(connection, user_id, made[0])
+    assert row is not None
+    return row
+
+
+# --------------------------------------------------------------------------- #
+# New boards for a skill                                                       #
+# --------------------------------------------------------------------------- #
+
+#: Lichess's words for the part of the game a puzzle is from.
+_THEME = {"opening": "opening", "endgame": "endgame"}
+
+
+def for_skill(
+    connection: sqlite3.Connection, user: sqlite3.Row, skill: str, *,
+    quiet: bool = True, idea: str | None = None, rng: random.Random | None = None,
+) -> sqlite3.Row | None:
+    """A board the player has never seen that asks for ``skill``, or ``None``.
+
+    ``quiet`` is whether an engine is there to judge a quiet position, where many
+    moves are good. ``idea`` is one worth asking for, when the skill has ideas.
+    """
+
+    user_id, seen, against = int(user["id"]), _seen(connection, int(user["id"])), skill == "allowed"
+    ratings = puzzle_rating.load(connection, user)
+    rating = ratings[puzzle_rating.TACTICAL].rating
+    found = None
+    if skill in ("allowed", "found"):
+        wanted = [idea] if idea else []
+        wanted += [i for i in (_wanted(connection, user_id, against, rng), "fork", "hanging") if i]
+        for idea in wanted:
+            found = _from_bank(connection, idea, rating, seen, rng) or _from_set(idea, rating, seen, rng)
+            if found is not None:
+                break
+    elif skill in _THEME:
+        idea, found = "", _any(
+            connection, "classification = 'tactical' AND themes LIKE ?", [f"%{_THEME[skill]}%"], rating, seen, rng
+        ) or _nearest(
+            [e for entries in bundled().values() for e in entries if _THEME[skill] in e["themes"].split(",")],
+            rating, seen, rng,
+        )
+    elif quiet:
+        idea, found = "", _any(
+            connection, "classification = 'quiet'", [], ratings[puzzle_rating.QUIET].rating, seen, rng
+        )
+    if found is None:
+        return None
+    return _keep(connection, user_id, 0, idea or "", against, found, datetime.now(timezone.utc))
+
+
+def _wanted(
+    connection: sqlite3.Connection, user_id: int, against: bool, rng: random.Random | None
+) -> str | None:
+    """An idea this player lets through (``against``) or misses, the usual ones more often."""
+
+    rng = rng or random.Random()
+    if not against:
+        weights = focus.of(connection, user_id).weights
+    else:
+        ideas.name_stored(connection, user_id)
+        weights = {row[0]: float(row[1]) for row in connection.execute(
+            "SELECT idea, COUNT(*) FROM mistake_puzzles WHERE user_id = ? AND tactic = 'allowed' "
+            "AND idea != '' GROUP BY idea ORDER BY idea", (user_id,),
+        ) if row[0] in ideas.IDEAS}
+    # An idea never missed so far has to be able to come up too.
+    if not weights or rng.random() < ANY_IDEA:
+        return rng.choice(list(ideas.IDEAS))
+    return rng.choices(list(weights), list(weights.values()))[0]
+
+
+def _any(
+    connection: sqlite3.Connection, where: str, params: list[object], rating: float, seen: set[str],
+    rng: random.Random | None,
+) -> dict[str, Any] | None:
+    for low, high in WINDOWS:
+        for row in random_positions(
+            connection, f"{where} AND rating BETWEEN ? AND ?",
+            [*params, round(rating + low), round(rating + high)], limit=ideas.CANDIDATES, rng=rng,
+            classification="quiet" if "'quiet'" in where else "tactical",
+        ):
+            if board_of(row["fen"]) not in seen:
+                return _of_bank(row)
+    return None
 
 
 def _parse(text: str) -> datetime:
@@ -131,21 +241,31 @@ def _from_bank(
     for low, high in WINDOWS:
         row = ideas.in_bank(
             connection, idea, "rating BETWEEN ? AND ?", [round(rating + low), round(rating + high)],
-            rng=rng, skip=lambda row: _board_of(row["fen"]) in seen,
+            rng=rng, skip=lambda row: board_of(row["fen"]) in seen,
         )
         if row is not None:
-            line = str(row["solution_moves"] or row["best_move"]).split()
-            return {
-                "source": "bank", "ref": str(row["id"]), "fen": row["fen"], "last_move": None,
-                "line": " ".join(ideas.lesson_line(row["fen"], line)), "rating": row["rating"],
-            }
+            return _of_bank(row)
     return None
+
+
+def _of_bank(row: sqlite3.Row) -> dict[str, Any]:
+    line = str(row["solution_moves"] or row["best_move"]).split()
+    return {
+        "source": "bank", "ref": str(row["id"]), "fen": row["fen"], "last_move": None,
+        "line": " ".join(ideas.lesson_line(row["fen"], line)), "rating": row["rating"],
+    }
 
 
 def _from_set(
     idea: str, rating: float, seen: set[str], rng: random.Random | None
 ) -> dict[str, Any] | None:
-    left = [e for e in bundled().get(idea, []) if _board_of(e["fen"]) not in seen]
+    return _nearest(bundled().get(idea, []), rating, seen, rng)
+
+
+def _nearest(
+    entries: list[dict[str, Any]], rating: float, seen: set[str], rng: random.Random | None
+) -> dict[str, Any] | None:
+    left = [e for e in entries if board_of(e["fen"]) not in seen]
     if not left:
         return None
     left.sort(key=lambda e: abs(e["rating"] - (rating + AIM)))
@@ -180,11 +300,20 @@ def begin(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     return payload(row)
 
 
+def skill_of(row: sqlite3.Row) -> str:
+    """The skill a new board asked for, a key of ``skills.SKILLS``."""
+
+    return "allowed" if row["against"] else "found"
+
+
 def answer(
     connection: sqlite3.Connection, user_id: int, row: sqlite3.Row, move_uci: str,
-    analyzer: practice.AnalysisFn | None,
+    analyzer: practice.AnalysisFn | None, *, skill: str | None = None, seconds: float | None = None,
 ) -> dict[str, Any]:
-    """Play one move. ``ValueError`` when it is not legal, or the position is done."""
+    """Play one move. ``ValueError`` when it is not legal, or the position is done.
+
+    ``skill`` is what a session asked it for; it knows better than the board.
+    """
 
     if row["solved"] is not None:
         raise ValueError("This position is already answered.")
@@ -202,12 +331,17 @@ def answer(
             "UPDATE idea_followups SET solved = ?, move = ?, answered_at = ? WHERE id = ?",
             (int(solved), move_uci, practice.now_text(), row["id"]),
         )
+        note(
+            connection, user_id, skill=skill or skill_of(row), source="session" if skill else "followup",
+            fen=row["fen"], correct=solved, rating=row["rating"], seconds=seconds,
+        )
     if not solved:
         practice.add_missed(
             connection, user_id, str(row["ref"]), str(row["fen"]), line,
-            "A new position with the idea of one of your mistakes",
+            "A new position with the idea of one of your mistakes" if row["card_id"] else "A new position you missed",
         )
-    return {**played, "idea": ideas.IDEAS[row["idea"]].name, "queued": not solved}
+    idea = ideas.IDEAS.get(row["idea"])
+    return {**played, "idea": idea.name if idea else None, "queued": not solved}
 
 
-__all__ = ["answer", "begin", "bundled", "get", "idea_of_card", "offer", "payload"]
+__all__ = ["answer", "answer_card", "begin", "bundled", "for_skill", "get", "idea_of_card", "offer", "payload"]

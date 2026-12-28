@@ -34,6 +34,8 @@ FIRST_SYNC_DAYS = 30
 #: Sites publish a game a little after it ends, so each sync overlaps the last.
 OVERLAP = timedelta(hours=12)
 MAX_SYNC_GAMES = 50
+#: Nothing in those days: the latest games of the last year, so there is something to start with.
+FIRST_SYNC_FALLBACK_DAYS = 365
 MAX_FETCH = 1600
 #: Failing on every one of the first few games means no engine, not a bad game.
 MAX_FAILED_AT_START = 3
@@ -224,6 +226,18 @@ def _note_failures(
     return " ".join(said)
 
 
+def _lost(meta: dict[str, Any]) -> bool:
+    other = "black" if meta.get("user_color") == "white" else "white"
+    return meta.get(f"{other}_result") == "win"
+
+
+def _last_loss_first(games: ingest.Games) -> ingest.Games:
+    """A new player starts with the last game they lost, so it is reviewed first."""
+
+    first = next((i for i, (_, meta) in enumerate(games) if _lost(meta)), 0)
+    return [*games[first:first + 1], *games[:first], *games[first + 1:]]
+
+
 def sync_account(
     connection: sqlite3.Connection,
     *,
@@ -262,6 +276,13 @@ def sync_account(
             if not capped or limit >= MAX_FETCH:
                 break
             limit = min(limit * 2, MAX_FETCH)
+        if not checkpoint:
+            if not games:
+                games, _ = ingest.collect(
+                    source, handle, started - timedelta(days=FIRST_SYNC_FALLBACK_DAYS),
+                    max_games=MAX_SYNC_GAMES, fetch_json=fetch_json, fetch_text=fetch_text,
+                )
+            games = _last_loss_first(games)
         failed = _failed_before(connection, user_id, source)
         games = [
             game for game in games

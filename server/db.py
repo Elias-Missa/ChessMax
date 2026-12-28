@@ -6,7 +6,6 @@ exists somewhere go in :mod:`server.migrations` as a numbered step as well.
 
 from __future__ import annotations
 
-import json
 import os
 import sqlite3
 import threading
@@ -21,7 +20,6 @@ from server.migrations import migrate
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_PATH = _REPO_ROOT / "data" / "trainer.db"
 SINGLETON_USERNAME = "default"
-VALID_OPENINGS: tuple[str, ...] = ("london", "caro-kann")
 
 APP_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -248,6 +246,9 @@ CREATE TABLE IF NOT EXISTS mistake_puzzles (
     threat TEXT,                             -- the opponent's answer, UCI, when allowed
     standing TEXT,                           -- the same threat before the move; '' for none
     idea TEXT,                               -- key of ideas.IDEAS; '' for none, null until named
+    reach_rating INTEGER,                    -- the rating the next two were asked for
+    reach_now REAL,                          -- how often players of that rating find best_move
+    reach_next REAL,                         -- and players 200 points above it
     solved INTEGER NOT NULL DEFAULT 0,
     attempts INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -574,10 +575,10 @@ CREATE TABLE IF NOT EXISTS dev_labels (
 );
 CREATE INDEX IF NOT EXISTS idx_dev_labels_user ON dev_labels(user_id, updated_at DESC);
 
--- Daily check-in: one session per user per *local* day, five phase rows under
--- it. The rollups on the session row (phases_done / seconds_total) are
--- denormalized on purpose — the calendar reads a month of days at a time, and
--- recounting five phase rows per cell is a join nobody needs.
+-- One session per user per *local* day (server/today.py), and what it asked in
+-- session_items. ``seconds_total`` is kept on the row because the calendar reads
+-- a month of days at a time. Days before there were sessions had timed phases:
+-- ``phases_*``, ``plan``, ``study`` and ``daily_phase_runs`` are theirs.
 CREATE TABLE IF NOT EXISTS daily_sessions (
     id             INTEGER PRIMARY KEY,
     user_id        INTEGER NOT NULL,
@@ -587,7 +588,9 @@ CREATE TABLE IF NOT EXISTS daily_sessions (
     active_phase   TEXT,                       -- whose clock is running
     plan           TEXT,                       -- JSON phase keys; NULL is all of them
     phases_total   INTEGER NOT NULL DEFAULT 5, -- how many of them that day had
-    study          TEXT,                       -- JSON: the study-plan session it is, if any
+    study          TEXT,                       -- of older days: the study-plan session it was
+    minutes        INTEGER,                    -- how long the session is meant to be; NULL before there were any
+    focus          TEXT,                       -- the skill half of it goes to (server/chooser.py)
     started_at     TIMESTAMP,
     completed_at   TIMESTAMP,
     created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -595,6 +598,48 @@ CREATE TABLE IF NOT EXISTS daily_sessions (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_daily_sessions_user ON daily_sessions(user_id, day);
+
+CREATE TABLE IF NOT EXISTS session_items (
+    id          INTEGER PRIMARY KEY,
+    session_id  INTEGER NOT NULL REFERENCES daily_sessions(id) ON DELETE CASCADE,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    part        TEXT NOT NULL,               -- look|focus|mixed
+    kind        TEXT NOT NULL,               -- look|card|new
+    ref         TEXT NOT NULL,               -- a game, a practice card or an idea_followups row
+    skill       TEXT,
+    seconds     INTEGER NOT NULL DEFAULT 0,
+    correct     INTEGER,                     -- null until answered, and when it was skipped
+    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    done_at     TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_session_items ON session_items(session_id, id);
+
+-- What half of the practice goes to, for two weeks at a time (server/chooser.py).
+CREATE TABLE IF NOT EXISTS focuses (
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    skill       TEXT NOT NULL,
+    chosen_by   TEXT NOT NULL,               -- games|goal|start|player
+    why         TEXT NOT NULL,               -- JSON: the numbers it was chosen on
+    started_at  TEXT NOT NULL,
+    ended_at    TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_focuses_active ON focuses(user_id) WHERE ended_at IS NULL;
+
+-- The first answer to every board the player had never seen, by skill. It is the
+-- only answer that says something about a skill rather than about memory.
+CREATE TABLE IF NOT EXISTS first_tries (
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    skill       TEXT NOT NULL,               -- key of skills.SKILLS
+    source      TEXT NOT NULL,               -- session|followup|feed|safe|forced
+    board       TEXT NOT NULL,               -- pieces, side to move and castling
+    rating      INTEGER,
+    correct     INTEGER NOT NULL,
+    seconds     REAL,
+    answered_at TEXT NOT NULL,
+    UNIQUE (user_id, board)
+);
 
 -- Automatic game sync, one row per linked account (server/game_sync.py).
 CREATE TABLE IF NOT EXISTS sync_state (
@@ -678,13 +723,13 @@ CREATE TABLE IF NOT EXISTS practice_reviews (
 );
 CREATE INDEX IF NOT EXISTS idx_practice_reviews ON practice_reviews(user_id, answered_at);
 
--- A new position with the idea of a mistake the player remembered
--- (server/followups.py). Kept unanswered ones too: they have been seen.
+-- A new position: with the idea of a mistake the player remembered, or chosen by
+-- a session (server/followups.py). Kept unanswered ones too: they have been seen.
 CREATE TABLE IF NOT EXISTS idea_followups (
     id          INTEGER PRIMARY KEY,
     user_id     INTEGER NOT NULL REFERENCES users(id),
-    card_id     INTEGER NOT NULL,            -- the card that was remembered
-    idea        TEXT NOT NULL,
+    card_id     INTEGER NOT NULL,            -- the card that was remembered; 0 for a session's own
+    idea        TEXT NOT NULL,               -- '' when the board has none to name
     against     INTEGER NOT NULL,            -- 1: seen from the side it happens to
     source      TEXT NOT NULL,               -- bank|bundled
     ref         TEXT NOT NULL,               -- positions.id, or "lichess:" and the puzzle
@@ -820,6 +865,7 @@ CREATE TABLE IF NOT EXISTS reminders_sent (
     PRIMARY KEY (user_id, kind, ref)
 );
 
+-- The timed phases of days before there were sessions. Only read, for the calendar.
 CREATE TABLE IF NOT EXISTS daily_phase_runs (
     id             INTEGER PRIMARY KEY,
     session_id     INTEGER NOT NULL,
@@ -1008,25 +1054,3 @@ def get_singleton_user(connection: sqlite3.Connection) -> sqlite3.Row:
         "SELECT * FROM users WHERE username = ?",
         (SINGLETON_USERNAME,),
     ).fetchone()
-
-
-def parse_openings(raw: str | None) -> list[str]:
-    if not raw:
-        return []
-    try:
-        decoded = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        return []
-    return [o for o in decoded if isinstance(o, str) and o in VALID_OPENINGS]
-
-
-def serialize_openings(openings: list[str]) -> str:
-    cleaned = [o for o in openings if o in VALID_OPENINGS]
-    # Deduplicate while preserving order
-    seen: set[str] = set()
-    ordered: list[str] = []
-    for o in cleaned:
-        if o not in seen:
-            ordered.append(o)
-            seen.add(o)
-    return json.dumps(ordered)

@@ -1,6 +1,6 @@
 """When to remind a player, and of what.
 
-Two reminders, each off until asked for: the daily check-in at a time the player
+Two reminders, each off until asked for: today's session at a time the player
 chose, and the look back once they have stopped playing. ``due`` decides from the
 database and the clock alone; ``run`` is the loop that asks it every minute.
 
@@ -98,7 +98,7 @@ def _daily(
         return None
     run = int(daily.streaks(connection, user_id, day)["current"])
     return {
-        "kind": "daily", "ref": day, "title": "Time for today’s chess", "url": "/daily",
+        "kind": "daily", "ref": day, "title": "Time for today’s chess", "url": "/",
         "body": f"{run} days in a row so far." if run > 1 else "A short session is waiting for you.",
     }
 

@@ -75,24 +75,28 @@ The 60% was a bad target. Half of the unexplained mistakes lost material once I 
 
 Of the positional reasons I tried, only one passed the test: losing the right to castle. A weak king, the bishop pair, weak pawns and passive pieces turn up too often on harmless moves as well.
 
-### 2. One button
+### 2. One button (built)
 
-The home page, the daily check-in, the study plan, the training overview and the puzzle feed each suggest something today. One chooser replaces them. It asks three questions about every possible exercise:
+The home page, the daily check-in, the study plan, the training overview and the puzzle feed each suggested something. Now one card on Today does. What you get:
 
-1. **What does this kind of mistake cost you per game?** Your games answer that.
-2. **Is it within reach?** Maia-3, the model of human play the project already supports, can say how often players at your rating find a move, and how often players 200 points higher do. The largest gap is the next thing to learn. What almost nobody at either level finds can wait.
-3. **Are you about to forget it?** The practice schedule already knows.
+- **One focus for two weeks.** Your last 60 games decide it: what each of five kinds of mistake costs you a game. The page tells you why, says when it is too close to call, and lets you change it.
+- **One session.** It begins with the moves that mattered in your last game. After that, half of the time goes to the focus. The rest is mixed on purpose and never says what it is about.
+- **A daily limit for new cards**, one for every five minutes. In a simulation, one new card a day had grown to about six answers a day after two months.
+- **Four sections**: Today, Games, Openings, Progress. The exercises, puzzles and duels are under "More".
+- **A new account** answers three questions and starts with its own last lost game, which is analysed before the others.
+- **Every first try at a new position is stored** with its skill, so that step 5 has a "before".
 
-What changes:
+| My target | Result |
+|---|---|
+| The first move is two taps from opening the app | Yes: Start, then the piece. A browser test checks it |
+| Half of the practice time goes to the focus | 49% over 14 simulated days on the test games, between 46% and 53% each day |
+| Only one place says what to do next | Yes. The report still offers an exercise beside some answers |
 
-- One focus for two weeks takes half of each session. The rest is mixed on purpose, because mixing kinds of problem helps people tell them apart.
-- New cards get a daily limit. There is none now.
-- The exercises stay as a library under "Choose yourself".
-- Four sections replace eight: **Today, Games, Openings, Progress**.
-- A new account answers three questions (rating, goal, minutes a day) and starts with its own last lost game. One game takes about 3 seconds to analyse, so the first lesson can begin while the rest loads. The full report took 17 minutes for 300 games on the four-core computer I used. Since step 1 it uses half of the cores instead of one, which made that 9 minutes.
-- From here on, every first try at an unseen position is stored with its skill, so that step 5 has a "before".
+Three things to know:
 
-*Done when* the first move is two taps from opening the app, half of the practice time goes to the focus, and only one place says what to do next.
+- **"Within reach" has not been tried with the real Maia-3**, because I could not download it here. It works with a made-up model in the tests. Until the model has looked at your games, only cost counts, and the page says so.
+- On the 300 test games the focus is always what the opponent threatens. For the last 60 games that is clear; in the four sets of 60 before them the lead was too small to be sure.
+- The timed check-in and the study-plan schedule are gone from the site. Their stored data is kept, and so is your streak.
 
 ### 3. Train the thinking
 
@@ -164,7 +168,7 @@ With these amounts, a real change shows four times out of five. So first tries g
 | Game Review | Every move graded, with sharpness and difficulty | **Games**, opening on the three moments, with all moves one tap away |
 | Insights, Stats | A report over many games; skills before and after | **Progress**: the focus, skills over time, then the full report |
 | Duels, the film | Guessing games; a story of your report | Under "More" |
-| London and Caro-Kann boxes in Puzzles | An old opening filter | Removed; your repertoire replaces them |
+| London and Caro-Kann boxes in Puzzles | An old opening filter | Removed |
 
 ## What I would not build
 

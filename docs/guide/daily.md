@@ -1,90 +1,38 @@
-# Daily check-in and mined repertoire
+# Today, reminders and mined repertoire
 
-## Check-in (`server/daily.py`, `frontend/daily/`)
+## Today (`server/chooser.py`, `server/today.py`, `frontend/today/`)
 
-Tab `/daily`. Timed phases in a fixed order — **opening repertoire → puzzles →
-forced lines → Endgame Arena → won endgames on the clock → hold a level position → puzzles from your games →
-one loss, reviewed** — plus a monthly calendar and a streak. Forced lines,
-the clock and holding a level position are not in the usual day (`Phase.usual`).
+The signed-in front page is the only place that says what to do next. It has one card and one button. The exercises stay reachable under "Choose yourself" (`/training`), and nothing there recommends one. The report under Progress still offers an exercise beside an answer, as something to look at, and sends the player to Today for the rest.
 
-**It is a conductor, not another trainer.** The phases hand off to modes that
-already exist; `server/daily.py` owns only what those modes cannot answer —
-which phase you are on, how long you have been in it, and whether today counts.
-Each `Phase` carries the route it hands off to and the study-plan block it is
-the daily form of, so adding one is one entry in `PHASES` and a row that
-`_ensure_phase_rows` backfills onto days that already exist.
+### The focus
 
-**Following a study plan, a day is that plan's next session**
-(`study_progress.next_session` → `daily.set_study`): its phases, minutes and
-exact drills, stored on `daily_sessions.study`. Finishing the day ticks the
-session off in the plan, and undoing a phase takes the tick back. When this
-week's sessions are done the day is the usual one again. `PUT /api/daily/source`
-switches between the plan and the player's own choice. The plan's rules for the
-games themselves ("look at your clock at move 20: have 7:33 left") are on the
-page too, the first of each block, under "When you play today"
-(`study_progress.rules`).
+One skill for two weeks (`chooser.LASTS`). There are five, and every mistake counts for exactly one: `allowed` and `found` (tactics), then `opening`, `quiet` and `endgame` for the mistakes without one.
 
-**Otherwise the player picks the phases and the length** (10, 25 or 45 minutes;
-`PUT /api/daily/plan`). Either way the choice is copied onto the day. A day may
-still change until something is done in it (`daily.untouched`), and never after.
+- **Cost**: points of winning chances lost a game to each, over the last `GAMES` (60) reviewed games. Fewer than `ENOUGH_GAMES` (10) decide nothing; then it is the player's answer to "what do you want to get better at", or `DEFAULT`.
+- **Within reach**: how much more often the model of human play finds the player's missed moves 200 points higher (`measure_reach`, in the background, stored on `mistake_puzzles`). It multiplies the cost. Without the model, or with fewer than `ENOUGH_REACH` positions in a skill, `reach_known` is false, only cost counts, and the page says so. **Never tried with the real Maia-3 weights**, only with a made-up model in the tests.
+- **About to forget** does not choose the focus. Cards that are due come before new ones in the session.
+- The lead over the second skill gets a level from `server/evidence.py`, and the page says "too close to call" when it is.
+- A focus nobody has practised for yet is chosen again on every visit, so the two weeks begin with the first answer. The player can change it at any time.
 
-**The target is not a cap.** Nothing stops at it and nothing past it is
-discarded. A phase ends when the player says so, but not before `MIN_SECONDS`
-(60), and re-entering a finished phase keeps counting.
+### The session
 
-**The clock lives on `<body>`, not in `#daily-root`.** `frontend/daily/app.js`
-appends `#daily-hud` to the document and runs its tick loop whether or not the
-daily app is the active one — that is the only reason the timer survives
-navigating to the tab a phase actually happens in. Consequences worth keeping:
+`today.next_item` decides one question at a time: the last game first (`look`), then focus and mixed so that each gets half of the time. A mixed question never says what it is about.
 
-- The HUD needs **its own `.hidden` rule** (`#daily-hud.hidden { display: none
-  !important }`). A bare `.hidden { display: none }` loses to the `display:
-  flex` on `#daily-hud`, the same specificity trap `style.css` documents.
-- **Time is flushed, not inferred.** The client counts seconds and posts deltas
-  (`/heartbeat`, every 15 s, plus `visibilitychange` and a `sendBeacon` on
-  `pagehide`); the server never derives elapsed time from timestamps. So a
-  closed laptop costs exactly the seconds it was closed.
-- **Only a visible tab ticks**, and `daily.MAX_HEARTBEAT_SECONDS` (120) caps
-  what one jump may add. Without both, "left the tab open overnight" becomes
-  eight hours of practice.
-- **One phase is active at a time.** `start_phase` drops any other active phase
-  to pending — two running clocks would both take heartbeats and the day's
-  total would be fiction.
+- **The look back** is the latest waiting game. For somebody who has never practised here it is the last one they lost, however old, and the first sync reviews that game before the others.
+- **New boards** (`followups.for_skill`) come from the puzzle bank or, for a small one, from the bundled set. Quiet ones need Stockfish.
+- **New cards** are limited to one a day for every `practice.MINUTES_A_NEW_CARD` minutes, in Practice too. The order is what there is to gain. "Practise ahead" goes past the limit.
+- **Time is counted on the page and capped on the server**: `stopwatch` runs only while the view is visible, and one question adds at most `MOST_SECONDS` (180), a look back `MOST_LOOK_SECONDS`. Reading the answer counts with its question.
+- A day counts when its minutes are full and something was answered. "Five more minutes" adds to the day; it never takes the day back.
+- `first_tries` keeps the first answer to every board, from the session and the exercises, with its skill. Nothing reads it yet; it is the "before" for showing later whether practice helped. `pro.findings` or `server/skills.py` would have to judge it.
+- Tables: `daily_sessions` (one row a day), `session_items`, `focuses`, `first_tries`. `daily_phase_runs` holds days from before and is not written.
 
-**The day is the player's day.** Only the browser knows the timezone, so the
-client sends its local `YYYY-MM-DD` and `daily.normalize_day` clamps it to ±1
-day of UTC. These genuinely differ (the local date can be a day behind UTC), so
-anything that touches a session — including test harnesses — must send the same
-local day the page does or it will read a different session.
+**The day is the player's day.** Only the browser knows the date there, so it sends `YYYY-MM-DD` (`ChessMax.localDay`) and `daily.normalize_day` clamps it to one day around UTC. A test harness must send the same day as the page. `server/daily.py` also has the month and the streak, which forgives one missed day a week; today is not missed until it is over.
 
-**A day counts when every phase in its plan is `done`.** `skipped` does not
-count, and `reopen` undoes a verdict without discarding the time. A streak
-forgives one missed day a week, and today is not missed until it is over.
-Which phase is running is stored apart from the phase's verdict, so going back
-to a finished one does not undo the day.
-
-**The review phase's game is picked once** and stored on the phase row
-(`daily_phase_runs.payload`), so re-entering the phase or reloading reopens the
-same game rather than rolling again. `pick_loss` prefers a loss whose review
-actually scored a move — the phase promises "opened at the move it turned", and
-`_worst_miss` is what supplies the ply — and prefers a game not shown recently.
-Both are **preferences, not filters** (the Endgame Arena rule): a player with
-three reviewed losses must not be told there is nothing available. The hand-off
-is the review address with its ply, as everywhere else.
-
-State is in SQLite (`daily_sessions` + `daily_phase_runs` in `server/db.py`).
-The rollups on the session row are denormalized on purpose: the calendar reads a
-month of days at a time and re-counting five phase rows per cell is a join
-nobody needs. Routes are built by `server/daily_api.py:build_daily_router` under
-`/api/daily` and are `current_user`-gated: `today`, `phase/{key}/start|heartbeat
-|finish|reopen`, `plan`, `calendar`. Engine-free tests in
-`tests/puzzles/test_daily_checkin.py`.
-
-The signed-in front page (`frontend/today/`) reads the same data.
+Tests: `tests/puzzles/test_today.py`, `test_days_and_repertoire.py`, `tests/browser/today.spec.js`.
 
 ## Reminders (`server/reminders.py`, `server/push.py`)
 
-Web Push to each device that allowed it, on the profile page. Two kinds, both off until asked for: the check-in at a chosen time, and a look back 20 minutes to 6 hours after a game, at most twice a day and not between 22:00 and 8:00. The calendar file is still there for anyone without it.
+Web Push to each device that allowed it, on the profile page. Two kinds, both off until asked for: the day's session at a chosen time, and a look back 20 minutes to 6 hours after a game, at most twice a day and not between 22:00 and 8:00. The calendar file is still there for anyone without it.
 
 - A thread started with the app asks `reminders.due` every minute, so **reminders need the server running**. For players who want the look back it also fetches new games every 30 minutes (`app.state.sync_user`).
 - A reminder is written to `reminders_sent` before it is sent: lost is better than twice.
@@ -94,8 +42,8 @@ Web Push to each device that allowed it, on the profile page. Two kinds, both of
 
 ## Mined repertoire (`core/repertoire.py`, `server/repertoire.py`)
 
-What the player's own games say about their openings. Phase one of the check-in
-is practice in the Openings section ([`openings.md`](openings.md)); this feeds it:
+What the player's own games say about their openings. It feeds the Openings
+section ([`openings.md`](openings.md)):
 habits that cost points are listed under Openings → Your games, and its cards are
 in the shared practice queue.
 
@@ -142,10 +90,9 @@ played — so one bad game cannot add a branch. That account also places
 win% and p90 is 3.92, so 4.0 flags the top ~9%.
 
 **Lines are ordered by opening ROI, not frequency.** `load_roi` reads
-`pro.openings.roi.rows` from the newest completed `insight_runs` — the same
-ranking `insights_pro.compute_opening_roi` feeds the Insights "what to practise
-next" card — so the daily drill and the dashboard can never recommend different
-openings. With no insights run the lines fall back to frequency order.
+`pro.openings.roi.rows` from the newest completed `insight_runs`
+(`insights_pro.compute_opening_roi`), so the drill and the report agree on which
+openings cost most. With no insights run the lines fall back to frequency order.
 
 **The queue is what you get wrong, in the lines that cost most** (`order_cards`):
 verdict weight, then whether the card was last answered wrong / never seen /
@@ -159,6 +106,6 @@ from chess reasoning, not measured, and each carries a `_comment` saying so —
 the same convention as `endgame.json`. Routes:
 `server/repertoire_api.py:build_repertoire_router` under `/api/repertoire`
 (`""`, `/drill`, `/attempt`), all `current_user`-gated. Engine-free tests in
-`tests/core/test_repertoire.py` + `tests/puzzles/test_daily_checkin.py`.
+`tests/core/test_repertoire.py` + `tests/puzzles/test_days_and_repertoire.py`.
 
 Games are read through `server/replay.py`, which keeps each parsed PGN: a page over hundreds of games must not parse them again.

@@ -12,6 +12,7 @@ Times are stored as UTC ISO strings so they sort as text.
 from __future__ import annotations
 
 import html
+import json
 import logging
 import re
 import sqlite3
@@ -25,6 +26,7 @@ from core.grading import GOOD_MAX
 from core.schedule import RELEARN_AFTER, Memory, next_due, review
 from server import ideas, threats
 from server.evalcheck import check_eval_drop
+from server.when import zone
 
 logger = logging.getLogger("server.practice")
 
@@ -38,6 +40,13 @@ Source = Literal["practice", "feed", "review", "game"]
 #: The same line the review draws under "good".
 NEAR_BEST_WIN_LOSS = GOOD_MAX
 CHECK_DEPTH = 16
+
+#: Minutes of practice a day behind one new card a day. Every new card comes back:
+#: simulated with ``core/schedule.py``, one new card a day has grown to 6 answers a
+#: day after two months (first tries right 50% or 70%), and at 45 s an answer
+#: (PLACEHOLDER) that is 4.5 minutes. More new cards only make a pile.
+MINUTES_A_NEW_CARD = 5
+DEFAULT_MINUTES = 15
 
 AnalysisFn = Callable[..., Any]
 
@@ -210,6 +219,34 @@ def restore(connection: sqlite3.Connection, user_id: int, card_id: int) -> None:
 # --------------------------------------------------------------------------- #
 
 
+def minutes_a_day(user: sqlite3.Row | None) -> int:
+    """How long the player wants to practise a day."""
+
+    try:
+        minutes = json.loads(user["settings"] or "{}").get("minutes") if user is not None else None
+    except (TypeError, AttributeError, json.JSONDecodeError):
+        minutes = None
+    return minutes if isinstance(minutes, int) and minutes > 0 else DEFAULT_MINUTES
+
+
+def new_left(connection: sqlite3.Connection, user_id: int) -> int:
+    """How many cards never seen may still be shown today, in the player's own day.
+
+    A puzzle missed in the feed does not use one up: it was met there, not here.
+    """
+
+    user = connection.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
+    local = _now().astimezone(zone(user["timezone"] if user is not None else None))
+    since = _iso(local.replace(hour=0, minute=0, second=0, microsecond=0))
+    begun = connection.execute(
+        "SELECT COUNT(DISTINCT r.card_id) FROM practice_reviews r WHERE r.user_id = ? "
+        "AND r.source = 'practice' AND r.answered_at >= ? AND NOT EXISTS ("
+        " SELECT 1 FROM practice_reviews e WHERE e.card_id = r.card_id AND e.id < r.id)",
+        (int(user_id), since),
+    ).fetchone()[0]
+    return max(0, max(1, minutes_a_day(user) // MINUTES_A_NEW_CARD) - int(begun))
+
+
 def _kind_clause(kinds: Sequence[str]) -> tuple[str, list[str]]:
     chosen = [k for k in kinds if k in KINDS] or list(KINDS)
     return f"kind IN ({','.join('?' for _ in chosen)})", chosen
@@ -236,11 +273,12 @@ def next_card(
     early: bool = False,
     tactics: str | None = None,
 ) -> sqlite3.Row | None:
-    """The card to show now: overdue ones first, then ones never seen.
+    """The card to show now: overdue ones first, then ones never seen, as many as
+    the day allows (``new_left``).
 
     With nothing due, a card missed or skipped a moment ago is still worth
     showing rather than ending the sitting. ``early`` goes further and offers
-    cards that are not due for days.
+    cards that are not due for days, and new ones past the day's limit.
     """
 
     clause, chosen = _kind_clause(kinds)
@@ -252,8 +290,9 @@ def next_card(
     now = _iso(_now())
     for where, order, extra in (
         ("AND last_at IS NOT NULL AND due_at <= ?", "due_at, id", [now]),
-        ("AND last_at IS NULL AND due_at <= ?", "id DESC", [now]),
-        ("AND due_at <= ?", "due_at, id", [_iso(_now() + RELEARN_AFTER)]),
+        *([("AND last_at IS NULL AND due_at <= ?", "id DESC", [now])]
+          if early or new_left(connection, user_id) else []),
+        ("AND last_at IS NOT NULL AND due_at <= ?", "due_at, id", [_iso(_now() + RELEARN_AFTER)]),
         *([("", "due_at, id", [])] if early else []),
     ):
         row = connection.execute(
@@ -265,7 +304,11 @@ def next_card(
 
 
 def summary(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
-    """Counts for the queue: due again, never seen, and when the next one is."""
+    """Counts for the queue: due again, never seen, and when the next one is.
+
+    ``waiting`` is what there is to do today: of the new ones, only those that
+    today still has room for.
+    """
 
     now = _iso(_now())
     by_kind = {kind: {"due": 0, "new": 0, "total": 0} for kind in KINDS}
@@ -304,9 +347,10 @@ def summary(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
         "WHERE user_id = ? AND answered_at >= ?",
         (int(user_id), since),
     ).fetchone()
+    due, new = (sum(k[part] for k in by_kind.values()) for part in ("due", "new"))
+    left = new_left(connection, user_id)
     return {
-        "due": sum(k["due"] for k in by_kind.values()),
-        "new": sum(k["new"] for k in by_kind.values()),
+        "due": due, "new": new, "new_left": left, "waiting": due + min(new, left),
         "total": sum(k["total"] for k in by_kind.values()),
         "by_kind": by_kind,
         "mistake_sets": sets,
@@ -683,6 +727,6 @@ def add_missed(
 __all__ = [
     "KINDS", "MISTAKE", "NEAR_BEST_WIN_LOSS", "PUZZLE", "REPERTOIRE", "REVIEW",
     "add_card", "add_failed_puzzle", "add_missed", "answer", "begin", "card_for_mistake", "card_payload",
-    "get_card", "near_best", "next_card", "now_text", "play_line", "record", "restore", "retire", "skip",
+    "get_card", "minutes_a_day", "near_best", "new_left", "next_card", "now_text", "play_line", "record", "restore", "retire", "skip",
     "summary", "sync_mistakes", "sync_repertoire",
 ]

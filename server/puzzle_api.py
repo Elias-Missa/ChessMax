@@ -12,10 +12,11 @@ import chess
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from server import db, focus, ideas, practice, puzzle_rating
+from server import focus, ideas, practice, puzzle_rating
 from server.deps import current_user, get_connection
 from server.grading import AttemptOutcome, evaluate_attempt, reveal_answer
 from server.selection import select_next_position
+from server.tries import note
 
 HINT_DEPTH = 14
 #: Stored as the move of an attempt that asked for the answer instead.
@@ -79,6 +80,12 @@ def build_puzzle_router(app: FastAPI) -> APIRouter:
                 before, after, int(rated), int(outcome.solved), outcome.win_loss,
             ),
         )
+        if rated:
+            quiet = position["classification"] == puzzle_rating.QUIET
+            note(
+                connection, user_id, skill="quiet" if quiet else "found", source="feed",
+                fen=position["fen"], correct=outcome.solved, rating=int(position["rating"]),
+            )
         connection.commit()
         if not outcome.solved:
             practice.add_failed_puzzle(connection, user_id, position, outcome.best_move_uci)
@@ -120,7 +127,6 @@ def build_puzzle_router(app: FastAPI) -> APIRouter:
             connection,
             user["id"],
             user["rating"],
-            selected_openings=db.parse_openings(user["selected_openings"]),
             ratings={k: round(v.rating) for k, v in puzzle_rating.load(connection, user).items()},
             exclude=exclude,
             focus=focus.of(connection, int(user["id"])),

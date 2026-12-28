@@ -336,7 +336,7 @@ el("playout-button").addEventListener("click", async () => {
   }
 });
 
-// ── Intro banner and opening focus ───────────────────────────────────────
+// ── Intro banner ───────────────────────────────────────
 
 const hero = el("puzzleHero");
 const heroToggle = el("puzzleHeroToggle");
@@ -354,20 +354,12 @@ heroToggle.addEventListener("click", () => {
   try { localStorage.setItem(HERO_KEY, collapsed ? "1" : "0"); } catch { /* private mode */ }
 });
 
-const boxes = () => Array.from(el("openings").querySelectorAll("input"));
-el("openings").addEventListener("change", () => {
-  api("/api/openings", {
-    method: "PUT", body: { openings: boxes().filter((b) => b.checked).map((b) => b.value) },
-  }).catch((error) => { status.textContent = error.message; });
-});
-
 export async function loadUser() {
-  const [me, openings, opponents] = await Promise.all([
-    api("/api/user"), api("/api/openings"),
+  const [me, opponents] = await Promise.all([
+    api("/api/user"),
     api("/api/playout/capabilities").catch(() => null), // the usual list stays
   ]);
   user.rating = me.rating;
   renderRating(0);
   offerRatings(opponents?.offered_ratings);
-  for (const box of boxes()) box.checked = openings.selected.includes(box.value);
 }

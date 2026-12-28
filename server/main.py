@@ -15,8 +15,8 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from server import db, reminders
-from server.db import VALID_OPENINGS
+from core.human import best_available_policy
+from server import reminders
 from server.engine import analyze
 from server.maia import (
     MAIA_RATINGS,
@@ -51,13 +51,12 @@ from server.puzzle_api import build_puzzle_router
 from server.training_api import build_training_router
 from server.profile_api import build_profile_router
 from server.skills_api import build_skills_router
-from server.study_api import build_study_router
 from server.debrief_api import build_debrief_router
 from server.plans_api import build_plans_router
 from server.reminders_api import build_reminders_router
 from server.safe_api import build_safe_router
 from server.sync_api import build_sync_router
-from server.daily_api import build_daily_router
+from server.today_api import build_today_router
 from server.openings_build_api import build_openings_router
 from server.repertoire_api import build_repertoire_router
 from server.deps import current_user, get_connection
@@ -85,10 +84,6 @@ class NoCacheStaticFiles(StaticFiles):
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"
         return response
-
-
-class OpeningsRequest(BaseModel):
-    openings: list[str] = Field(default_factory=list)
 
 
 class PlayoutStartRequest(BaseModel):
@@ -128,6 +123,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     app.state.reply_fn = engine_reply
     app.state.guess_actuals_fn = default_guess_actuals
     app.state.maia_topk_fn = maia_top_moves
+    app.state.human_policy_fn = best_available_policy
 
     # Accounts: register / login / logout / me (sets the session cookie).
     app.include_router(build_auth_router(app))
@@ -156,7 +152,6 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     app.include_router(build_sync_router(app))
     app.include_router(build_reminders_router())
     app.include_router(build_profile_router())
-    app.include_router(build_study_router())
     app.include_router(build_skills_router())
 
     # "Your Mistakes": personalized puzzles mined from the user's Chess.com games.
@@ -185,8 +180,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     # The authored (Chessbook-style) opening builder, alongside the mined one.
     app.include_router(build_openings_router(app))
 
-    # Daily check-in: the five-phase conductor over the modes above.
-    app.include_router(build_daily_router(app))
+    # Today: the focus and the one session that serves it.
+    app.include_router(build_today_router(app))
 
     include_duel_routers(app)
 
@@ -226,6 +221,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     # or /analyze.
     @app.get("/puzzles")
     @app.get("/profile")
+    @app.get("/session")
+    @app.get("/session/{rest:path}")
     @app.get("/daily")
     @app.get("/daily/{rest:path}")
     @app.get("/openings")
@@ -251,35 +248,6 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, object]:
         return serialize_user(user)
-
-    @app.get("/api/openings")
-    def get_openings(
-        user: sqlite3.Row = Depends(current_user),
-    ) -> dict[str, object]:
-        return {
-            "selected": db.parse_openings(user["selected_openings"]),
-            "available": list(VALID_OPENINGS),
-        }
-
-    @app.put("/api/openings")
-    def set_openings(
-        request: OpeningsRequest,
-        connection: sqlite3.Connection = Depends(get_connection),
-        user: sqlite3.Row = Depends(current_user),
-    ) -> dict[str, object]:
-        invalid = [o for o in request.openings if o not in VALID_OPENINGS]
-        if invalid:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Unknown opening(s): {', '.join(invalid)}",
-            )
-        serialized = db.serialize_openings(request.openings)
-        connection.execute(
-            "UPDATE users SET selected_openings = ? WHERE id = ?",
-            (serialized, user["id"]),
-        )
-        connection.commit()
-        return {"selected": db.parse_openings(serialized)}
 
     @app.get("/api/playout/capabilities")
     def get_playout_capabilities() -> dict[str, object]:
@@ -470,7 +438,6 @@ def get_position_by_id(
 def serialize_user(user: sqlite3.Row) -> dict[str, object]:
     return {
         "rating": user["rating"],
-        "selected_openings": db.parse_openings(user["selected_openings"]),
     }
 
 

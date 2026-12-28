@@ -6,68 +6,17 @@ from server import db
 from server.selection import roll_bucket, select_next_position
 
 
-def test_roll_bucket_no_openings_is_50_50() -> None:
+def test_half_is_tactical_and_half_is_quiet() -> None:
     rng = SequenceRng([0.0, 0.49, 0.5, 0.99])
-
-    assert roll_bucket(rng, has_openings=False) == "tactical_general"
-    assert roll_bucket(rng, has_openings=False) == "tactical_general"
-    assert roll_bucket(rng, has_openings=False) == "quiet"
-    assert roll_bucket(rng, has_openings=False) == "quiet"
+    assert [roll_bucket(rng) for _ in range(4)] == ["tactical", "tactical", "quiet", "quiet"]
 
 
-def test_roll_bucket_with_openings_is_40_20_40() -> None:
-    rng = SequenceRng([0.0, 0.39, 0.4, 0.59, 0.6, 0.99])
-
-    assert roll_bucket(rng, has_openings=True) == "tactical_general"
-    assert roll_bucket(rng, has_openings=True) == "tactical_general"
-    assert roll_bucket(rng, has_openings=True) == "tactical_opening"
-    assert roll_bucket(rng, has_openings=True) == "tactical_opening"
-    assert roll_bucket(rng, has_openings=True) == "quiet"
-    assert roll_bucket(rng, has_openings=True) == "quiet"
-
-
-def test_select_opening_tactical_filters_by_selected_openings(tmp_path: Path) -> None:
-    db_path = tmp_path / "trainer.db"
-    with db.connect(db_path) as conn:
-        insert_tactical(conn, rating=1500, opening_tag="london")
-        insert_tactical(conn, rating=1500, opening_tag="caro-kann")
-        insert_tactical(conn, rating=1500, opening_tag=None)
-
-    with db.connect(db_path) as conn:
-        # Force the bucket selection to land on tactical_opening
-        rng = AlwaysFirstBucketRng(target=0.5)
-        position = select_next_position(
-            conn,
-            user_id=1,
-            user_rating=1500,
-            selected_openings=["london"],
-            rng=rng,
-        )
-
-    assert position is not None
-    assert position["opening_tag"] == "london"
-
-
-def test_select_general_tactical_excludes_opening_tagged(tmp_path: Path) -> None:
-    db_path = tmp_path / "trainer.db"
-    with db.connect(db_path) as conn:
-        insert_tactical(conn, rating=1500, opening_tag="london")
-        # No untagged tactical at this rating — selector should fall back to quiet, not pick the London one.
+def test_a_puzzle_from_an_opening_is_a_puzzle_like_any_other(tmp_path: Path) -> None:
+    with db.connect(tmp_path / "trainer.db") as conn:
+        tagged = insert_tactical(conn, rating=1500, opening_tag="london")
         insert_quiet(conn)
-
-    with db.connect(db_path) as conn:
-        rng = AlwaysFirstBucketRng(target=0.0)  # tactical_general
-        position = select_next_position(
-            conn,
-            user_id=1,
-            user_rating=1500,
-            selected_openings=[],
-            rng=rng,
-        )
-
-    assert position is not None
-    # No matching general-tactical → falls back through quiet (next in FALLBACK_ORDER)
-    assert position["classification"] == "quiet"
+        rng = AlwaysFirstBucketRng(target=0.0)  # tactical
+        assert select_next_position(conn, user_id=1, user_rating=1500, rng=rng)["id"] == tagged
 
 
 def test_select_falls_back_when_preferred_bucket_empty(tmp_path: Path) -> None:
@@ -77,7 +26,7 @@ def test_select_falls_back_when_preferred_bucket_empty(tmp_path: Path) -> None:
         # No tactical at all
 
     with db.connect(db_path) as conn:
-        rng = AlwaysFirstBucketRng(target=0.0)  # prefers tactical_general
+        rng = AlwaysFirstBucketRng(target=0.0)  # prefers tactical
         position = select_next_position(
             conn, user_id=1, user_rating=1500, rng=rng
         )
@@ -96,7 +45,7 @@ def test_select_excludes_recent_attempts(tmp_path: Path) -> None:
         fresh_quiet = insert_quiet(conn)
 
     with db.connect(db_path) as conn:
-        rng = AlwaysFirstBucketRng(target=0.0)  # prefers tactical_general
+        rng = AlwaysFirstBucketRng(target=0.0)  # prefers tactical
         position = select_next_position(
             conn,
             user_id=db.get_singleton_user(conn)["id"],

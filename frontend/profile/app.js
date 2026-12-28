@@ -33,7 +33,7 @@ root.innerHTML = `
       <button class="td-button" type="button" id="pfPushOn" hidden>Turn on for this device</button>
       <div id="pfPushSet" hidden>
         <label class="td-check"><input type="checkbox" name="after_game" /> After a game, when a move is worth looking back on</label>
-        <label class="td-check"><input type="checkbox" name="daily" /> Every day, if I have not done my check-in</label>
+        <label class="td-check"><input type="checkbox" name="daily" /> Every day, if I have not done my session</label>
         <label class="td-field"><span>Time</span><input name="time" type="time" value="19:00" required /></label>
         <ul class="td-devices" id="pfDevices"></ul>
         <button class="td-link" type="button" id="pfPushTest">Send a test</button>
@@ -201,7 +201,7 @@ el("pfReminder").addEventListener("submit", (event) => {
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ChessMax//Reminder//EN", "BEGIN:VEVENT",
     `UID:daily-${now.getTime()}@chessmax`, `DTSTAMP:${now.toISOString().replace(/[-:]|\.\d+/g, "")}`,
     `DTSTART:${start}`, "DURATION:PT25M", "RRULE:FREQ=DAILY", "SUMMARY:Chess practice",
-    `DESCRIPTION:${location.origin}/daily`, "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Chess practice",
+    `DESCRIPTION:${location.origin}/`, "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Chess practice",
     "TRIGGER:PT0M", "END:VALARM", "END:VEVENT", "END:VCALENDAR", "",
   ].join("\r\n");
   const link = document.createElement("a");

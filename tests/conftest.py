@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from starlette.datastructures import State
 
+from core.human import best_available_policy
 from server.engine import analyze
 from server.maia import best_move, maia_top_moves
 from server.modes import default_guess_actuals
@@ -44,12 +45,17 @@ def _is_actuals(value: Any) -> bool:
     return isinstance(value, dict) and {"actual_eval_cp", "actual_sharpness"} <= value.keys()
 
 
+def _is_policy(value: Any) -> bool:
+    return value is None or (callable(value) and hasattr(value, "__enter__"))
+
+
 CONTRACTS = {
     "analyze_fn": (analyze, _is_analysis),
     "playout_move_fn": (best_move, _is_reply),
     "reply_fn": (engine_reply, _is_reply),
     "maia_topk_fn": (maia_top_moves, _is_top_moves),
     "guess_actuals_fn": (default_guess_actuals, _is_actuals),
+    "human_policy_fn": (best_available_policy, _is_policy),
 }
 
 

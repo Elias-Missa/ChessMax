@@ -242,7 +242,7 @@ def test_an_allowed_tactic_is_followed_from_the_side_it_happens_to(tmp_path: Pat
     solved = _solve(client, card["card_id"], "d8h4", "e2e4")
     new = solved["follow_up"]
     assert solved["idea"] == "mate in one" and new["against"] is True
-    assert new["last_move_uci"] and followups._board_of(new["fen"]) != followups._board_of(asked)
+    assert new["last_move_uci"] and followups.board_of(new["fen"]) != followups.board_of(asked)
 
 
 def test_the_bank_is_used_first_but_a_theme_alone_is_not_enough(tmp_path: Path) -> None:
@@ -277,13 +277,13 @@ def test_a_board_reached_by_another_order_counts_as_seen(tmp_path: Path) -> None
     with db.connect(path) as connection:
         fen = connection.execute("SELECT fen FROM mistake_puzzles").fetchone()[0]
         other = " ".join([*fen.split()[:3], "-", "9", "40"])
-        assert followups._board_of(other) in followups._seen(connection, 1)
+        assert followups.board_of(other) in followups._seen(connection, 1)
 
 
 def test_the_bundled_positions_are_what_they_say() -> None:
     sets = followups.bundled()
     assert set(sets) == set(ideas.IDEAS)
-    boards = [followups._board_of(e["fen"]) for entries in sets.values() for e in entries]
+    boards = [followups.board_of(e["fen"]) for entries in sets.values() for e in entries]
     assert len(boards) == len(set(boards))
     for name, entries in sets.items():
         assert len(entries) >= 15, name

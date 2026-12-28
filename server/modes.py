@@ -32,6 +32,7 @@ from server.grading import uci_line_to_san
 from server.opponent import opponent_move
 from server.position_bank import position_eval, random_positions
 from server.replies import engine_reply
+from server.tries import note
 
 HoldMode = Literal["evalhold", "defense"]
 HOLD_MODES: tuple[HoldMode, ...] = ("evalhold", "defense")
@@ -804,6 +805,18 @@ def record_forced_attempt(
     user_line: list[str],
     outcome: ForcedOutcome,
 ) -> None:
+    before = connection.execute(
+        "SELECT 1 FROM forced_attempts WHERE user_id = ? AND position_id = ? LIMIT 1",
+        (user_id, position_id),
+    ).fetchone()
+    position = connection.execute(
+        "SELECT fen, rating FROM positions WHERE id = ?", (position_id,)
+    ).fetchone()
+    if before is None and position is not None:
+        note(
+            connection, user_id, skill="found", source="forced", fen=position["fen"],
+            correct=outcome.passed, rating=position["rating"],
+        )
     connection.execute(
         """
         INSERT INTO forced_attempts (

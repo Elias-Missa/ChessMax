@@ -6,9 +6,9 @@ needs. **Before changing an area, read its guide:**
 | Area | Guide |
 |------|-------|
 | Game Review, stored reviews, sharing, Human Eval | [`docs/guide/review.md`](docs/guide/review.md) |
-| Insights, findings, study plan, the film | [`docs/guide/insights.md`](docs/guide/insights.md) |
+| Progress: Insights, findings, drills, the film | [`docs/guide/insights.md`](docs/guide/insights.md) |
 | Puzzles, training modes, practice queue, debrief, middlegame plans, Endgame Arena, duels | [`docs/guide/training.md`](docs/guide/training.md) |
-| Daily check-in, reminders, mined repertoire | [`docs/guide/daily.md`](docs/guide/daily.md) |
+| Today: the focus and the session; reminders, mined repertoire | [`docs/guide/daily.md`](docs/guide/daily.md) |
 | Openings: repertoire, practice, import, opponent prep | [`docs/guide/openings.md`](docs/guide/openings.md) |
 | Findability, volatility, piece values, Dev tab: what was measured | [`docs/guide/measurement.md`](docs/guide/measurement.md) |
 | Home page | [`docs/guide/home.md`](docs/guide/home.md) |
@@ -17,7 +17,7 @@ Specifications: [`chess_trainer_spec.md`](chess_trainer_spec.md) (puzzles), [`do
 
 ## What this is
 
-One FastAPI app and one page (`frontend/index.html`) that help a player learn from their own games: puzzles and training, game review with volatility and findability, Insights, a daily check-in, an opening repertoire, and guessing duels.
+One FastAPI app and one page (`frontend/index.html`) that help a player learn from their own games: puzzles and training, game review with volatility and findability, Insights, one session a day with a focus, an opening repertoire, and guessing duels.
 
 `server/main.py:create_app` wires everything: the routes under `/api/*`, the volatility package's router under `/analyze/*`, `frontend/` at `/static`, `node_modules/` at `/vendor`.
 
@@ -52,6 +52,7 @@ ruff check --select F .                   # what CI checks
 - **Generated data is regenerated, not edited**: `opera.js`, `sample.json`, `famous.json`, `eval_positions.json`, `structure_games.json`, `idea_positions.json`, `quiet_positions.json`, `elo_games.json`.
 - `core/` has no FastAPI and no route imports. `core/volatility.py` is the implementation; `chess_vol/volatility.py` only re-exports it.
 - **Whatever the page says about the player comes from `pro.findings`**, with its level of certainty. Whether a skill changed comes from `server/skills.py`, judged the same way.
+- **Only Today says what to do next** (`server/chooser.py`). Other pages may offer an exercise, never a rival recommendation.
 - Broad `except` blocks must log. A swallowed error once made the arena play the first legal move every time.
 
 ## Engines
@@ -85,7 +86,7 @@ Plain JavaScript, no build step.
 
 Styling traps, each paid for once:
 
-- **ID selectors win.** Sections are scoped by ID (`#puzzles-root`, `#insights-root`, `#daily-root`), so `#puzzles-root button` beats `.my-button`. Scope the override the same way.
+- **ID selectors win.** Sections are scoped by ID (`#puzzles-root`, `#insights-root`, `#today-root`), so `#puzzles-root button` beats `.my-button`. Scope the override the same way.
 - **`.hidden` loses to a later `display`.** Scope it by ID too, or the element shows on every page.
 - A `<button>` cannot contain a `<button>`.
 - `fill: none` receives no pointer events; `fill: transparent` does.
@@ -99,7 +100,7 @@ Styling traps, each paid for once:
 | `chess_vol/` | Volatility: analysis, engine, command line, the `/analyze` router, calibration drivers |
 | `pipeline/` | Puzzle import, quiet-position mining, Chess.com and Lichess download, opening explorer |
 | `scripts/` | Generators for bundled data, repair and calibration tools |
-| `frontend/` | `shared/`, `trainer/`, `vol/` (Game Review), `insights/`, `daily/`, `today/`, `openings/`, `profile/`, `duels/`, `home/`, `dev/`, `app/` (install), `vendor/` |
+| `frontend/` | `shared/`, `trainer/`, `vol/` (Game Review), `insights/`, `today/`, `openings/`, `profile/`, `duels/`, `home/`, `dev/`, `app/` (install), `vendor/` |
 | `tests/` | `core/`, `puzzles/` (server), `vol/`, `browser/` (`serve.py` runs the app with a fake explorer and a fake Chess.com) |
 | `data/` | Not in git: database, engines, Maia weights |
 

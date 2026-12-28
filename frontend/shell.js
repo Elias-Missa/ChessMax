@@ -42,7 +42,7 @@ const APPS = {
       "/static/insights/app.js", "/static/insights/postmortem.js",
       // cinema.js publishes what cinema-film.js needs, so the order matters.
       "/static/insights/cinema.js", "/static/insights/cinema-film.js",
-      "/static/insights/studyplan.js", "/static/insights/answers.js",
+      "/static/insights/answers.js",
     ],
     show: (route) => window.__insightsSetActive(true, route.path),
     hide: () => window.__insightsSetActive(false),
@@ -51,11 +51,6 @@ const APPS = {
     root: "openings-root", scripts: BOARD, modules: ["/static/openings/app.js"],
     show: (route, query) => window.__openingsShow(route.tab.slice(3), query),
     hide: () => window.__openingsHide(),
-  },
-  daily: {
-    root: "daily-root", scripts: [...BOARD, "/static/daily/app.js"],
-    show: (route, query) => window.__dailySetActive(true, route.path, query),
-    hide: () => window.__dailySetActive(false),
   },
   elo: {
     root: "elo-root", scripts: [...BOARD, "/static/duels/duels.js"],
@@ -75,7 +70,7 @@ const row = (path, app, tab, top) => ({ path, app, tab, top });
 const ROUTES = [
   row("/", "home", "home", "home"),
   row("/profile", "profile", "profile", "profile"),
-  row("/daily", "daily", "daily", "daily"),
+  row("/session", "puzzles", "session", "home"),
   row("/openings", "openings", "op-home", "openings"),
   row("/openings/build", "openings", "op-build", "openings"),
   row("/openings/practice", "openings", "op-practice", "openings"),
@@ -96,7 +91,7 @@ const ROUTES = [
   row("/training/defense", "puzzles", "defense", "training"),
   row("/training/guess-eval", "puzzles", "guess", "training"),
   row("/training/playout", "puzzles", "playout", "training"),
-  row("/training/stats", "puzzles", "stats", "training"),
+  row("/training/stats", "puzzles", "stats", "insights"),
   row("/game-review", "vol", "game", "game-review"),
   row("/game-review/editor", "vol", "editor", "game-review"),
   row("/game-review/library", "vol", "library", "game-review"),
@@ -105,17 +100,23 @@ const ROUTES = [
   row("/duels", "elo", "eloduels", "duels"),
   row("/duels/elo", "elo", "eloduels", "duels"),
   row("/duels/eval", "eval", "evalduels", "duels"),
+  // The last game, looked back on as the first part of a session.
+  row("/session/look", "puzzles", "debrief", "home"),
   // Older addresses, kept so saved links still work.
+  row("/daily", "home", "home", "home"),
   row("/daily/repertoire", "openings", "op-home", "openings"),
   row("/guess-the-elo", "elo", "eloduels", "duels"),
   row("/guess-the-eval", "eval", "evalduels", "duels"),
   row("/dev", "dev", "dev", "dev"),
 ];
-const SECTIONS = ["/openings", "/insights", "/daily", "/training", "/game-review", "/duels"];
-const SUBNAVS = { openings: "openings-subnav", training: "training-subnav", "game-review": "game-review-subnav", duels: "duels-subnav" };
+const SECTIONS = ["/openings", "/insights", "/training", "/game-review", "/duels"];
+const SUBNAVS = {
+  openings: "openings-subnav", training: "training-subnav", "game-review": "game-review-subnav",
+  insights: "insights-subnav", duels: "duels-subnav",
+};
 
 const el = (id) => document.getElementById(id);
-const tabs = el("shell-tabs");
+const extra = el("shell-extra");
 const more = el("shell-more");
 const loading = el("shell-loading");
 
@@ -126,7 +127,7 @@ let signedIn = false;
 function matchRoute(pathname) {
   const path = pathname.replace(/\/+$/, "") || "/";
   const exact = ROUTES.find((r) => r.path === path);
-  if (exact) return path === "/" && signedIn ? { ...exact, app: "today" } : exact;
+  if (exact) return exact.app === "home" && signedIn ? { ...exact, app: "today" } : exact;
   const section = SECTIONS.find((s) => path.startsWith(`${s}/`));
   return section ? { ...ROUTES.find((r) => r.path === section), path } : matchRoute("/");
 }
@@ -227,6 +228,7 @@ function mark(link, active) {
 function highlight(route) {
   for (const link of document.querySelectorAll("[data-top]")) mark(link, link.dataset.top === route.top);
   mark(el("shell-user"), route.top === "profile");
+  more.classList.toggle("active", Boolean(extra.querySelector(".active")));
   for (const [top, id] of Object.entries(SUBNAVS)) {
     const nav = el(id);
     nav.classList.toggle("hidden", top !== route.top);
@@ -239,17 +241,17 @@ function highlight(route) {
 }
 
 function openMore(open) {
-  tabs.classList.toggle("is-open", open);
+  extra.classList.toggle("is-open", open);
   more.setAttribute("aria-expanded", String(open));
 }
 
 /** `path` may carry a query string, which the page gets as URLSearchParams. */
-function navigate(path, { push = true } = {}) {
+function navigate(path, { push = true, replace = false } = {}) {
   const url = new URL(path, window.location.origin);
   // Not when the first page appears: "More" may have been tapped while it loaded.
   if (push || shown) openMore(false);
   if (push && url.pathname + url.search !== window.location.pathname + window.location.search) {
-    history.pushState({}, "", url.pathname + url.search);
+    history[replace ? "replaceState" : "pushState"]({}, "", url.pathname + url.search);
   }
   return apply(matchRoute(url.pathname), url.searchParams);
 }
@@ -266,12 +268,23 @@ document.addEventListener("click", (event) => {
 window.addEventListener("popstate", () => {
   void navigate(window.location.pathname + window.location.search, { push: false });
 });
-more.addEventListener("click", () => openMore(!tabs.classList.contains("is-open")));
+more.addEventListener("click", () => openMore(!extra.classList.contains("is-open")));
+document.addEventListener("click", (event) => {
+  if (!event.target.closest(".shell-morebox")) openMore(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !extra.classList.contains("is-open")) return;
+  openMore(false);
+  more.focus();
+});
 
 /** A section moved to another of its own views: keep address and tabs in step. */
 function follow(tab) {
   const route = ROUTES.find((r) => r.tab === tab);
   if (!route || shown !== route.app) return;
+  // The same view can have a second address; stay on the one that was opened.
+  const here = ROUTES.find((r) => r.path === window.location.pathname && r.tab === tab);
+  if (here) { highlight(here); return; }
   highlight(route);
   if (window.location.pathname !== route.path) history.pushState({}, "", route.path);
 }
@@ -317,6 +330,7 @@ function bootError(text) {
 
 const user = await window.ChessMax.authReady;
 signedIn = Boolean(user);
+if (signedIn) el("shell-first").textContent = "Today";
 if (signedIn) {
   try {
     const profile = await window.ChessMax.syncProfile();
@@ -326,8 +340,5 @@ if (signedIn) {
 publishHeaderHeight();
 await navigate(window.location.pathname + window.location.search, { push: false });
 if (signedIn) {
-  // The check-in clock keeps running on every tab, so its code always loads,
-  // but only after the page the player asked for.
-  void ready("daily").catch(() => {});
   void api("/api/sync", { method: "POST", body: { auto: true } }).catch(() => {});
 }

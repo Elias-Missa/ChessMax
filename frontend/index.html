@@ -22,9 +22,7 @@
     <link rel="stylesheet" data-section="insights" data-href="/static/insights/styles.css" />
     <link rel="stylesheet" data-section="insights" data-href="/static/insights/postmortem.css?v=story-3" />
     <link rel="stylesheet" data-section="insights" data-href="/static/insights/cinema.css?v=film-1" />
-    <link rel="stylesheet" data-section="insights" data-href="/static/insights/studyplan.css?v=plan-1" />
     <link rel="stylesheet" data-section="insights" data-href="/static/insights/answers.css" />
-    <link rel="stylesheet" href="/static/daily/styles.css?v=1" />
     <link rel="stylesheet" href="/static/today/styles.css" />
     <link rel="stylesheet" data-section="openings" data-href="/static/openings/styles.css" />
     <link rel="stylesheet" data-section="dev" data-href="/static/dev/styles.css" />
@@ -57,21 +55,24 @@
       </div>
     </div>
 
-    <!-- Top navigation. On a phone the same links become a bottom bar, with
-         Insights, Duels and the profile behind "More" (shell.css). -->
+    <!-- Top navigation: four sections, and the rest behind "More". On a phone
+         it is a bar at the bottom (shell.css). -->
     <header class="shell-header">
       <p class="shell-title"><a class="shell-home" href="/" aria-label="ChessMax home">ChessMax</a></p>
       <nav class="shell-tabs" id="shell-tabs" aria-label="ChessMax sections">
-        <a class="shell-tab" data-top="home" href="/"><span class="shell-tab-icon" aria-hidden="true">⌂</span><span>Home</span></a>
-        <a class="shell-tab" data-top="daily" href="/daily"><span class="shell-tab-icon" aria-hidden="true">☀</span><span>Daily</span></a>
+        <a class="shell-tab" data-top="home" href="/"><span class="shell-tab-icon" aria-hidden="true">☀</span><span id="shell-first">Home</span></a>
+        <a class="shell-tab" data-top="game-review" href="/game-review"><span class="shell-tab-icon" aria-hidden="true">♟</span><span>Games</span></a>
         <a class="shell-tab" data-top="openings" href="/openings"><span class="shell-tab-icon" aria-hidden="true">♙</span><span>Openings</span></a>
-        <a class="shell-tab" data-top="puzzles" href="/puzzles"><span class="shell-tab-icon" aria-hidden="true">♞</span><span>Puzzles</span></a>
-        <a class="shell-tab" data-top="training" href="/training"><span class="shell-tab-icon" aria-hidden="true">⚔</span><span>Training</span></a>
-        <a class="shell-tab" data-top="game-review" href="/game-review"><span class="shell-tab-icon" aria-hidden="true">♟</span><span>Game Review</span></a>
-        <a class="shell-tab" data-top="insights" href="/insights"><span class="shell-tab-icon" aria-hidden="true">▤</span><span>Insights</span></a>
-        <a class="shell-tab" data-top="duels" href="/duels"><span class="shell-tab-icon" aria-hidden="true">⚑</span><span>Duels</span></a>
-        <a class="shell-tab shell-tab--dev hidden" id="dev-tab" data-top="dev" href="/dev"><span class="shell-tab-icon" aria-hidden="true">⚙</span><span>Dev</span></a>
-        <button type="button" class="shell-tab shell-more" id="shell-more" aria-expanded="false" aria-controls="shell-tabs"><span class="shell-tab-icon" aria-hidden="true">⋯</span><span>More</span></button>
+        <a class="shell-tab" data-top="insights" href="/insights"><span class="shell-tab-icon" aria-hidden="true">▤</span><span>Progress</span></a>
+        <div class="shell-morebox">
+          <button type="button" class="shell-tab" id="shell-more" aria-expanded="false" aria-controls="shell-extra"><span class="shell-tab-icon" aria-hidden="true">⋯</span><span>More</span></button>
+          <div class="shell-extra" id="shell-extra">
+            <a class="shell-tab" data-top="training" href="/training"><span class="shell-tab-icon" aria-hidden="true">⚔</span><span>Choose yourself</span></a>
+            <a class="shell-tab" data-top="puzzles" href="/puzzles"><span class="shell-tab-icon" aria-hidden="true">♞</span><span>Puzzles</span></a>
+            <a class="shell-tab" data-top="duels" href="/duels"><span class="shell-tab-icon" aria-hidden="true">⚑</span><span>Duels</span></a>
+            <a class="shell-tab shell-tab--dev hidden" id="dev-tab" data-top="dev" href="/dev"><span class="shell-tab-icon" aria-hidden="true">⚙</span><span>Dev</span></a>
+          </div>
+        </div>
       </nav>
       <div class="shell-user">
         <a class="shell-profile hidden" id="shell-user" href="/profile">Profile</a>
@@ -90,8 +91,8 @@
       <a data-tab="op-opponent" href="/openings/opponent">Opponent</a>
     </nav>
 
-    <nav id="training-subnav" class="shell-subnav hidden" aria-label="Training modes">
-      <a data-tab="hub" href="/training">Overview</a>
+    <nav id="training-subnav" class="shell-subnav hidden" aria-label="Exercises">
+      <a data-tab="hub" href="/training">All exercises</a>
       <a data-tab="practice" href="/training/practice">Practice</a>
       <a data-tab="mistakes" href="/training/mistakes">Your Mistakes</a>
       <a data-tab="debrief" href="/training/debrief">Debrief</a>
@@ -103,10 +104,14 @@
       <a data-tab="defense" href="/training/defense">Defense Gym</a>
       <a data-tab="guess" href="/training/guess-eval">Guess Eval</a>
       <a data-tab="playout" href="/training/playout">Play Out</a>
-      <a data-tab="stats" href="/training/stats">Stats</a>
     </nav>
 
-    <nav id="game-review-subnav" class="shell-subnav hidden" aria-label="Game Review panels">
+    <nav id="insights-subnav" class="shell-subnav hidden" aria-label="Progress pages">
+      <a data-tab="insights" href="/insights">Report on your games</a>
+      <a data-tab="stats" href="/training/stats">Skills and puzzles</a>
+    </nav>
+
+    <nav id="game-review-subnav" class="shell-subnav hidden" aria-label="Games pages">
       <a data-tab="game" href="/game-review">Review</a>
       <a data-tab="editor" href="/game-review/editor">Position Editor</a>
       <a data-tab="library" href="/game-review/library">Library</a>
@@ -854,11 +859,6 @@
                 <p>Only a solid move. Force it and you'll hand back the eval.</p>
               </div>
             </div>
-            <fieldset id="openings" class="openings">
-              <legend>Opening focus</legend>
-              <label><input type="checkbox" value="london" /> London</label>
-              <label><input type="checkbox" value="caro-kann" /> Caro-Kann</label>
-            </fieldset>
           </aside>
         </div>
       </section>
@@ -935,6 +935,7 @@
           <!-- Built by frontend/trainer/hold.js and practice.js -->
           <section id="view-evalhold" class="view hidden"></section>
           <section id="view-defense" class="view hidden"></section>
+          <section id="view-session" class="view hidden"></section>
           <section id="view-practice" class="view hidden"></section>
           <section id="view-mistakes" class="view hidden"></section>
           <section id="view-safe" class="view hidden"></section>
@@ -1876,8 +1877,8 @@
       <!-- ── Launcher ─────────────────────────────────────────────────────── -->
       <section class="insights-wrap">
         <header class="insights-hero">
-          <h1 class="insights-title">Insights</h1>
-          <p class="insights-sub">What your recent games say about how you play, how sure that is, and what to do next.</p>
+          <h1 class="insights-title">Progress</h1>
+          <p class="insights-sub">What your recent games say about how you play, and how sure that is.</p>
         </header>
 
         <!-- One summary and the first thing to do; the other ways in are links. -->
@@ -1890,14 +1891,13 @@
             <p class="insights-skipped hidden" id="insights-skipped"></p>
           </div>
           <div class="insights-ready-cta">
-            <p class="eyebrow">Do this first</p>
+            <p class="eyebrow">What to do about it</p>
             <h3 id="insights-first-title">—</h3>
             <p id="insights-first-why"></p>
             <button type="button" id="insights-first" class="insights-open-btn">Start</button>
           </div>
           <nav class="insights-ready-alt" aria-label="Open the report">
             <button type="button" id="insights-open" class="insights-deep-btn">Why you lose</button>
-            <button type="button" id="insights-plan" class="insights-deep-btn">Study plan</button>
             <button type="button" id="insights-open-deep" class="insights-deep-btn">All the numbers</button>
             <button type="button" id="insights-play" class="insights-deep-btn">▶ Play as a film</button>
             <button type="button" id="insights-again" class="insights-deep-btn">New report</button>
@@ -2517,103 +2517,7 @@
            aria-label="Generating your report" aria-live="polite"></div>
       <div id="insights-cinema" class="hidden" role="dialog" aria-modal="true"
            aria-label="Your report" tabindex="-1"></div>
-      <!-- ── Study plan: what to do, for how long, and what it is worth ──── -->
-      <!-- Built by insights/studyplan.js; empty here for the same reason the
-           cinema surfaces are — the launcher's first paint carries no dead
-           markup, and the plan's chrome depends on the run's budget. -->
-      <div id="studyplan" class="sp-overlay hidden" role="dialog" aria-modal="true"
-           aria-label="Your study plan"></div>
     </div><!-- /#insights-root -->
-
-    <!-- ═════════════════════════ DAILY CHECK-IN ═══════════════════════════ -->
-    <!-- A conductor, not a sixth trainer: four of its five phases hand off to
-         modes that already exist, and the running clock follows the player into
-         those tabs via the floating HUD that `daily/app.js` appends to <body>.
-         Only the opening-repertoire phase lives here, because nothing else in
-         the app builds a repertoire from the player's own games. -->
-    <div id="daily-root" class="hidden">
-      <!-- ── Check-in home: today, its phases, the month ───────────── -->
-      <section class="dy-view" id="daily-home">
-        <header class="dy-hero">
-          <div class="dy-hero-main">
-            <span class="dy-eyebrow" id="dyDate">—</span>
-            <h1 class="dy-title">Daily check-in</h1>
-            <p class="dy-sub" id="dySub"></p>
-            <div class="dy-hero-actions">
-              <button type="button" class="dy-primary" id="dyPrimary">Start check-in</button>
-              <span class="dy-hero-note" id="dyHeroNote"></span>
-            </div>
-          </div>
-
-          <div class="dy-hero-side">
-            <div class="dy-ring-wrap">
-              <svg class="dy-ring" viewBox="0 0 120 120" aria-hidden="true">
-                <circle class="dy-ring-track" cx="60" cy="60" r="52" />
-                <circle class="dy-ring-fill" id="dyRingFill" cx="60" cy="60" r="52" />
-              </svg>
-              <div class="dy-ring-label">
-                <strong id="dyRingDone">0</strong>
-                <span id="dyRingTotal">of 5 done</span>
-              </div>
-            </div>
-            <dl class="dy-streaks">
-              <div><dt>Streak</dt><dd id="dyStreak">0</dd></div>
-              <div><dt>Best</dt><dd id="dyBest">0</dd></div>
-              <div><dt>Days</dt><dd id="dyTotalDays">0</dd></div>
-            </dl>
-            <p class="dy-free" id="dyFree"></p>
-          </div>
-        </header>
-
-        <p class="dy-source" id="dySource"></p>
-        <section class="dy-rules" id="dyRules" aria-labelledby="dyRulesTitle" hidden>
-          <h2 id="dyRulesTitle">When you play today</h2><ul id="dyRulesList"></ul>
-        </section>
-        <ol class="dy-phases" id="dyPhases" aria-label="Today's phases"></ol>
-
-        <details class="dy-plan">
-          <summary>Choose your phases and length</summary>
-          <form id="dyPlan">
-            <fieldset>
-              <legend>Phases</legend>
-              <div id="dyPlanPhases" class="dy-plan-options"></div>
-            </fieldset>
-            <fieldset>
-              <legend>Length</legend>
-              <div class="dy-plan-options">
-                <label><input type="radio" name="minutes" value="10" /> 10 minutes</label>
-                <label><input type="radio" name="minutes" value="25" /> 25 minutes</label>
-                <label><input type="radio" name="minutes" value="45" /> 45 minutes</label>
-              </div>
-            </fieldset>
-            <p>Changes start tomorrow if you’ve already begun today. <span id="dyPlanNote" role="status"></span></p>
-          </form>
-        </details>
-
-        <section class="dy-calendar-card">
-          <header class="dy-cal-head">
-            <button type="button" class="dy-ghost" id="dyPrevMonth" aria-label="Previous month">‹</button>
-            <h2 id="dyMonthLabel">—</h2>
-            <button type="button" class="dy-ghost" id="dyNextMonth" aria-label="Next month">›</button>
-          </header>
-          <div class="dy-weekdays" aria-hidden="true">
-            <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span>
-            <span>Fri</span><span>Sat</span><span>Sun</span>
-          </div>
-          <div class="dy-grid" id="dyGrid"></div>
-          <footer class="dy-cal-foot">
-            <p class="dy-cal-detail" id="dyCalDetail">Pick a day to see what you did.</p>
-            <span class="dy-cal-legend">
-              <i class="dy-key dy-key--full"></i> all
-              <i class="dy-key dy-key--part"></i> some
-              <i class="dy-key dy-key--none"></i> nothing
-              <i class="dy-key dy-key--free"></i> free day
-            </span>
-          </footer>
-        </section>
-      </section>
-
-    </div>
 
     <!-- ═══════════════════ DEV: CALIBRATION LABELLING ═════════════════════ -->
     <!-- An internal harness, not a product surface. It walks every ply of every

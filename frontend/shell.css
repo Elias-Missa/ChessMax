@@ -88,11 +88,7 @@ body {
   flex-wrap: nowrap;
   gap: 0.3rem;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
-
-.shell-tabs::-webkit-scrollbar { display: none; }
 
 .shell-tabs .shell-tab { flex: none; white-space: nowrap; }
 
@@ -133,22 +129,29 @@ body {
   color: #ffffff;
 }
 
-/* Icons and "More" belong to the phone bar; see the end of this section. */
-.shell-tab-icon, .shell-more { display: none; }
+/* Icons belong to the phone bar; see the end of this section. */
+.shell-tab-icon { display: none; }
 
-/* The dev tab is an internal calibration harness, not a product surface. It is
-   pushed to the far right of the bar and coloured amber so it never reads as
-   one of the six real tabs. `margin-left: auto` inside the flex row does the
-   pushing; `.shell-tabs` is `flex: 1 1 auto`, so the free space is there. */
-.shell-tab--dev {
-  border-color: rgba(255, 176, 32, 0.22);
-  color: #b58a3d;
-  font-size: 0.75rem;
-  letter-spacing: 0.08em;
-  margin-left: auto;
-  padding: 0.34rem 0.6rem;
-  text-transform: uppercase;
+/* The sections most days do without. */
+.shell-morebox { position: relative; }
+.shell-extra {
+  background: #14171b;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+  display: none;
+  gap: 0.2rem;
+  left: 0;
+  min-width: 11rem;
+  padding: 0.4rem;
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  z-index: 60;
 }
+.shell-extra.is-open { display: grid; }
+
+/* An internal calibration harness, amber so it never reads as a section. */
+.shell-tab--dev { color: #b58a3d; }
 
 .shell-tab--dev:hover {
   background: rgba(255, 176, 32, 0.1);
@@ -240,7 +243,7 @@ body {
     bottom: 0;
     display: grid;
     gap: 0;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     left: 0;
     overflow: visible;
     padding-bottom: env(safe-area-inset-bottom);
@@ -270,15 +273,20 @@ body {
   .shell-tab-icon { display: block; font-size: 1.15rem; line-height: 1; }
   .shell-tab.active { background: rgba(68, 214, 44, 0.14); }
 
-  /* Everything after the first five waits behind "More", one row up. */
-  .shell-tabs .shell-tab:nth-child(n + 6):not(.shell-more) { display: none; }
-  .shell-tabs.is-open .shell-tab:nth-child(n + 6):not(.shell-more):not(.hidden) {
-    background: #14171b;
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
-    display: flex;
-    grid-row: 1;
+  .shell-morebox { position: static; }
+  .shell-morebox > .shell-tab { width: 100%; }
+  /* "More" opens as a second row above the bar. */
+  .shell-extra {
+    border-radius: 0;
+    border-width: 1px 0 0;
+    bottom: 100%;
+    gap: 0;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    padding: 0;
+    right: 0;
+    top: auto;
   }
-  .shell-tabs.is-open .shell-tab:nth-child(-n + 5), .shell-tabs.is-open .shell-more { grid-row: 2; }
 }
 
 /* ── Account chip in the shell header ──────────────────────────────────── */

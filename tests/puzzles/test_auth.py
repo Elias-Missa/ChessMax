@@ -101,7 +101,7 @@ def test_two_accounts_have_isolated_data(tmp_path: Path) -> None:
     a.post("/api/auth/register", json={"email": "a@x.com", "password": "secret1"})
     b.post("/api/auth/register", json={"email": "b@x.com", "password": "secret1"})
 
-    # Each sees their own openings independently.
-    a.put("/api/openings", json={"openings": ["london"]})
-    assert a.get("/api/openings").json()["selected"] == ["london"]
-    assert b.get("/api/openings").json()["selected"] == []
+    # Each has their own settings.
+    a.put("/api/today/minutes", json={"minutes": 45})
+    assert a.get("/api/today").json()["minutes"] == 45
+    assert b.get("/api/today").json()["minutes"] != 45

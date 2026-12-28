@@ -3,7 +3,6 @@ const { test, expect } = require("./helpers");
 test("a new player gets a playable lesson and first answers survive a reload", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  await expect(page.getByRole("link", { name: "Paste a game" })).toBeInViewport();
   await page.getByRole("link", { name: "Try a sample lesson" }).click();
   const card = page.locator("#tdLesson");
   await expect(card.locator("cg-board piece").first()).toBeVisible();
@@ -26,7 +25,7 @@ test("a new player gets a playable lesson and first answers survive a reload", a
   await page.reload();
   await expect(card.locator("h2")).toContainText("3 of 4");
   await card.getByRole("link", { name: "Back to Today" }).click();
-  await expect(page.locator("#tdDaily")).toContainText("Daily check-in");
+  await expect(card).toContainText("Three questions");
 });
 
 test("pasting a game asks for a side and goes straight to a blind decision", async ({ page }) => {

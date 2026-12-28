@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from server import debrief, king_safety, practice, study_progress
+from server import debrief, king_safety, practice
 from server.deps import current_user, get_connection
-from server.insights_metrics import current_metrics
 
 #: mode -> count, successes and the newest time, all for one player.
 _RESULTS = {
@@ -40,42 +38,6 @@ _RESULTS = {
     "playout": "SELECT COUNT(*), SUM(result = 'win'), MAX(timestamp) FROM playouts "
     "WHERE result != 'ended' AND user_id = ?",
 }
-
-_ROUTE_MODE = {
-    "/training/eval-hold": "evalhold", "/training/defense": "defense",
-    "/training/endgame": "endgame", "/training/forced": "forced",
-    "/training/safe": "safe", "/training/plans": "plans", "/training/mistakes": "mistakes", "/training/practice": "practice",
-}
-
-
-def recommended(connection: sqlite3.Connection, user_id: int) -> dict[str, dict[str, str]]:
-    """Modes the player's plan sends them to, with the reason and the exact link.
-
-    The saved plan comes first; without one, the plan inside the latest report.
-    """
-
-    saved = study_progress.active(connection, user_id)
-    if saved is not None:
-        plan = json.loads(saved["plan"])
-    else:
-        row = connection.execute(
-            "SELECT * FROM insight_runs "
-            "WHERE user_id = ? AND status = 'complete' AND metrics IS NOT NULL "
-            "ORDER BY created_at DESC LIMIT 1",
-            (user_id,),
-        ).fetchone()
-        plan = ((current_metrics(connection, row) or {}).get("study_plan") or {}) if row else {}
-    out: dict[str, dict[str, str]] = {}
-    for block in plan.get("blocks") or []:
-        for drill in block.get("drills") or []:
-            route = str(drill.get("route") or "")
-            mode = _ROUTE_MODE.get(route.split("?")[0])
-            if route.endswith("tactics=allowed"):
-                mode = "threats"
-            if mode and mode not in out:
-                out[mode] = {"why": str(block.get("title") or ""), "route": route}
-    return out
-
 
 def learning(connection: sqlite3.Connection, user_id: int) -> dict[str, Any]:
     """First tries on game decisions and recall after a week apart are distinct.
@@ -125,11 +87,10 @@ def build_training_router() -> APIRouter:
             "modes": modes,
             "learning": learning(connection, user_id),
             "sample_fen": king_safety.EXAMPLES["bishop"][0],
-            "recommended": recommended(connection, user_id),
             "queue": practice.summary(connection, user_id),
         }
 
     return router
 
 
-__all__ = ["build_training_router", "recommended"]
+__all__ = ["build_training_router"]

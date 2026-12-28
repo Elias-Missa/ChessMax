@@ -666,9 +666,7 @@ def test_review_get_rebuilds_findability_band_and_curve(tmp_path) -> None:
     assert all(b >= a - 1e-9 for a, b in zip(values, values[1:]))
 
 
-def test_report_needed_by_active_plan_survives_trimming(tmp_path):
-    from server import study_progress
-
+def test_only_the_latest_reports_are_kept(tmp_path):
     conn = db.connect(tmp_path / "retention.db")
     uid = db.get_singleton_user(conn)["id"]
     limit = insights_run.MAX_RUNS_KEPT
@@ -678,10 +676,6 @@ def test_report_needed_by_active_plan_survives_trimming(tmp_path):
             "time_class, status, created_at) VALUES (?, ?, 'me', 30, 'rapid', 'complete', ?)",
             (str(i), uid, f"2026-01-{i + 1:02d} 00:00:00"),
         )
-    study_progress.start(conn, uid, "0", {"hours_per_week": 1, "weeks": 4})
     insights_run._trim_old_runs(conn, uid)
     recent = {str(i) for i in range(2, limit + 2)}
-    assert {r[0] for r in conn.execute("SELECT run_id FROM insight_runs")} == recent | {"0"}
-    study_progress.stop(conn, uid)
-    insights_run._trim_old_runs(conn, uid)
     assert {r[0] for r in conn.execute("SELECT run_id FROM insight_runs")} == recent

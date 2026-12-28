@@ -174,39 +174,6 @@
   margin: 0;
 }
 
-.openings {
-  background: var(--panel-soft);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  color: var(--muted);
-  display: flex;
-  gap: 1rem;
-  padding: 0.45rem 1rem;
-}
-
-.openings legend {
-  color: var(--muted);
-  font-size: 0.78rem;
-  padding: 0 0.35rem;
-}
-
-.openings label {
-  align-items: center;
-  color: var(--text);
-  display: inline-flex;
-  font-size: 0.9rem;
-  gap: 0.35rem;
-}
-
-.openings input {
-  accent-color: var(--accent);
-  background: transparent;
-  border: 0;
-  height: 1rem;
-  padding: 0;
-  width: 1rem;
-}
-
 .hint {
   color: var(--muted);
   font-size: 0.78rem;
@@ -500,7 +467,6 @@
 
 .puzzle-hero.is-collapsed .puzzle-hero-eyebrow { order: 1; }
 .puzzle-hero.is-collapsed .puzzle-hero-title { order: 2; }
-.puzzle-hero.is-collapsed .openings { order: 3; margin-left: auto; }
 .puzzle-hero.is-collapsed .puzzle-hero-toggle { order: 4; }
 
 .puzzle-hero.is-collapsed .puzzle-hero-title {
@@ -517,13 +483,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.puzzle-hero.is-collapsed .openings {
-  padding: 0.2rem 0.7rem;
-}
-
-.puzzle-hero.is-collapsed .openings legend { font-size: 0.75rem; }
-.puzzle-hero.is-collapsed .openings label { font-size: 0.8rem; }
 
 @media (max-width: 820px) {
   /* Two short rows beat one row that wraps mid-sentence. */
@@ -914,7 +873,6 @@
   grid-column: 1 / -1;
 }
 
-
 .playout-nav {
   display: grid;
   gap: 0.5rem;
@@ -965,11 +923,14 @@
   text-decoration: none;
 }
 .hub-card:hover, .hub-card:focus-visible { border-color: rgba(68, 214, 44, 0.55); }
-.hub-card.is-pick { border-color: rgba(68, 214, 44, 0.45); }
 .hub-top { align-items: baseline; display: flex; justify-content: space-between; }
 .hub-top strong { font-size: 1.05rem; }
-.hub-pick { color: var(--good); font-size: 0.9rem; }
 .hub-card > .hint { margin-top: auto; padding: 0; }
+
+/* ── A session ───────────────────────────────────────────────────────── */
+#puzzles-root .session-bar { margin-top: 0.7rem; }
+#puzzles-root .session-rule { background: rgba(68, 214, 44, 0.1); border-radius: 10px; font-size: 1.08rem; line-height: 1.45; padding: 0.8rem 0.9rem; }
+#puzzles-root .session-rule span { color: var(--muted); display: block; font-size: 0.8rem; margin-bottom: 0.2rem; }
 
 /* ── Stats view ──────────────────────────────────────────────────────── */
 
@@ -1453,9 +1414,6 @@
 #puzzles-root .eg-live .meta-row { padding: 0.1rem 0; }
 #puzzles-root .eg-actions button { font-size: 0.86rem; padding: 0.6rem 0.4rem; }
 #puzzles-root .eg-actions { display: grid; gap: 6px; grid-template-columns: repeat(3, 1fr); }
-
-
-
 
 #puzzles-root .eg-clock { align-items: baseline; display: flex; justify-content: space-between; }
 #puzzles-root .eg-clock.hidden { display: none; }

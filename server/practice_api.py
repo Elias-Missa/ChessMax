@@ -110,21 +110,12 @@ def build_practice_router(app: FastAPI) -> APIRouter:
     ) -> dict[str, Any]:
         card = _card(connection, user, card_id)
         try:
-            result = practice.answer(
+            result = followups.answer_card(
                 connection, int(user["id"]), card, body.move, app.state.analyze_fn
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if card["kind"] == practice.MISTAKE and result["status"] != "continue":
-            with connection:
-                connection.execute(
-                    "UPDATE mistake_puzzles SET attempts = attempts + 1, "
-                    "solved = MAX(solved, ?) WHERE id = ? AND user_id = ?",
-                    (int(result["status"] == "solved"), int(card["ref"]), int(user["id"])),
-                )
         if result["status"] != "continue":
-            idea = followups.idea_of_card(connection, card)[0]
-            result["idea"] = ideas.IDEAS[idea].name if idea else None
             result["follow_up"] = (
                 followups.offer(connection, user, card) if result["status"] == "solved" else None
             )

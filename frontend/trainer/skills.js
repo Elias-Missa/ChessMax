@@ -33,7 +33,7 @@ export async function showSkills(speed = "") {
 
 function render(report) {
   const some = report.speeds.length > 0;
-  status(some ? "" : "This needs reviewed games from Chess.com or Lichess. Make a report in Insights, or link your account in your profile, and they appear here.");
+  status(some ? "" : "This needs reviewed games from Chess.com or Lichess. Make a report under Progress, or link your account in your profile, and they appear here.");
   const select = el("skills-speed");
   select.innerHTML = report.speeds.map((s) => (
     `<option value="${escapeHtml(s.id)}"${s.id === report.speed ? " selected" : ""}>${escapeHtml(s.id)} (${s.games})</option>`)).join("");

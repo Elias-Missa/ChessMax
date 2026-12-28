@@ -14,20 +14,19 @@
   #puzzles-root .board-tools button, #puzzles-root .board-tools input, #puzzles-root .set-row a,
   #puzzles-root .eg-pick, #puzzles-root #eg-draw, #puzzles-root #eg-resign, #puzzles-root .puzzle-hero-toggle,
   #openings-root .op-mini, #openings-root .op-link, #openings-root [aria-pressed],
-  #daily-root .dy-mini, #daily-root #dyPrevMonth, #daily-root #dyNextMonth,
+  #today-root .td-cal button, .td-more summary,
   #vol-root #turnWhite, #vol-root #turnBlack, #vol-root #reviewSample, #vol-root .shows-line button,
-  #insights-root button:not(.leak-board):not([class*="chart"]), #insights-root select,
-  .sp-back, .sp-print, .sp-link, .sp-panel button, .sp-panel select {
+  #insights-root button:not(.leak-board):not([class*="chart"]), #insights-root select {
     min-height: 2.5rem;
   }
-  #openings-root .op-mini, #daily-root .dy-mini, #daily-root #dyPrevMonth, #daily-root #dyNextMonth { min-width: 2.5rem; }
+  #openings-root .op-mini, #today-root .td-cal-head button { min-width: 2.5rem; }
   .shell-subnav a, .shell-logout, .shell-profile, #puzzles-root .set-row a { align-items: center; box-sizing: border-box; display: inline-flex; }
   #puzzles-root .set-row a { gap: 0.3em; }
   .shell-user .hidden { display: none; }
   .shell-subnav { padding-block: 0.25rem; }
   summary { align-content: center; }
   input[type="checkbox"], input[type="radio"] { flex: none; height: 1.25rem; width: 1.25rem; }
-  .td-check, #daily-root label:has(> input), #insights-root label:has(> input[type="checkbox"]) { min-height: 2.5rem; }
+  .td-check, #today-root label:has(> input[type="radio"]), #insights-root label:has(> input[type="checkbox"]) { min-height: 2.5rem; }
   input[type="range"] { min-height: 2.5rem; }
 
   /* Pressing and holding a piece should move it, not select the page. */
@@ -44,7 +43,6 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
   .shell-header, .shell-subnav { position: static; }
   .shell-header { padding-block: 0.3rem; }
   .shell-tab { align-items: center; box-sizing: border-box; display: inline-flex; min-height: 2.5rem; }
-  .shell-tab.shell-more { display: none; }
 
   #puzzles-root { --board-size: clamp(200px, min(100dvh - 1.6rem, 46vw), 640px); }
   #puzzles-root:has(.board-panel.has-actions) { --board-size: clamp(200px, min(100dvh - 5.4rem, 46vw), 640px); }

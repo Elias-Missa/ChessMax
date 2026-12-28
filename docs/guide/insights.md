@@ -1,4 +1,4 @@
-# Insights and the study plan
+# Insights (the Progress section)
 
 Original specification: [`Insights.md`](../../Insights.md).
 
@@ -14,7 +14,6 @@ Original specification: [`Insights.md`](../../Insights.md).
 | `pro` | `insights_pro.py` | headline, move quality, critical moments, openings, endings, clock |
 | `pro.findings` | `findings.py` + `evidence.py` | what sets this player apart, and how sure that is |
 | `narrative` | `insights_narrative.py` | verdict, why you lose, how you win |
-| `study_plan` | `study_plan.py` | what to do about it |
 | `game_explorer` | `insights_pro.build_game_facts` | one row per game |
 | `games_view` | `insights_games.py` | plain facts: repeated positions, missed chances, where the free rating points went |
 | `answers` | `insights_answers.py` | the player's questions, each with a straight answer |
@@ -42,11 +41,11 @@ The first page of a report answers twelve questions: what makes me lose, opening
 - **Every question is always answered**, also with "not settled yet" or "not enough games". A question left out would read as "no problem there".
 - "No" needs the same bar as the story's ruled-out list: the most it could plausibly cost is under `RULED_OUT_COST`, or it is a clear strength. Nothing found is not a "no".
 - `worth` is a finding's cost through `rating_difference`, never above the whole. Answers overlap, so worths do not add up, and `note` says so on the page.
-- **Clock or chess?** Won games and endgames are split by whether the player got short of time after that point (`findings._clock_split`). When the games with enough time are at par, the finding is `clock_only`: the answer says "when short of time" and the study time goes to the clock block, not to endgames. In one real 165-game report winning positions scored 28% short of time (50 games) and 86% otherwise (66).
+- **Clock or chess?** Won games and endgames are split by whether the player got short of time after that point (`findings._clock_split`). When the games with enough time are at par, the finding is `clock_only`: the answer says "when short of time" and the drill comes from the clock block, not to endgames. In one real 165-game report winning positions scored 28% short of time (50 games) and 86% otherwise (66).
 - **An opening is judged whole and by line** (`opening_family`, `opening_name`). Chess.com's names have no colon, so the family is read up to "Defense", "Game", "Gambit" and the like. The games outside a family's big lines are called "…, other lines", so a part is never shown as the whole.
 - **Did the opening go well?** `after_opening` is the player's chance of winning at the first middlegame move, compared with what the colour starts with (`opening_par`). When it is fine (`opening_fine`), the finding goes to the middlegame block: more opening moves would not help.
 - **What does add up is `games_view.free_points`**: the headline's `elo_left_on_board`, shared out over the moves that lost it and cut four ways (part of the game, what went wrong, how you stood, colour). A move is in one part of each cut. "What went wrong" takes the first that fits: short of time, moved too fast, missed a tactic, then the kind of position. These are facts about these games, so they need no level.
-- `recurring` lists positions met in three or more games that went badly; of a chain met in the same games only the deepest. Each links to its place in the Openings builder, at the player's last own choice (`choose`), and `study_plan.line_drills` puts the worst two first among the opening drills.
+- `recurring` lists positions met in three or more games that went badly; of a chain met in the same games only the deepest. Each links to its place in the Openings builder, at the player's last own choice (`choose`), and `drills.line_drills` puts the worst two first among the opening drills.
 - Short of time means one thing everywhere: under a tenth of the starting time (`core/clocks.low_clock_seconds`).
 - **A tactic is read from the stored engine lines, not from its name** (`findings.tactics_of`): a mistake `missed` one when the best line won material or mated, and `allowed` one when the answer did. What the review's second look proved is stored with the move; an older review has only its short first lines. The named tags (fork, pin ...) fire only when beyond doubt, on about 3% of mistakes in one real 165-game report, so they can say which kind but never "no".
 - `clock_race` compares both clocks at the same move of the same games. Losses on time come from the game's `Termination`; how many were lost anyway is judged on the final position.
@@ -56,43 +55,13 @@ The first page of a report answers twelve questions: what makes me lose, opening
 
 **A title says what was measured.** Checks on the cost per game (`MoveCheck.rate` is false) also count how often something happens, so doing well there reads "Time trouble costs you less than expected", never "good in time trouble": a player without one move in time trouble is not good at it. Time use is praised only from `SLOWS_DOWN` times as long over sharp moves as over quiet ones.
 
-Verdict, Why, How and the plan may not use the terms in `BANNED_JARGON`; tests check every string. Times of day use the player's time zone (`server/when.py`), and a date without a time has no hour.
+Verdict, Why, How and the drills may not use the terms in `BANNED_JARGON`; tests check every string. Times of day use the player's time zone (`server/when.py`), and a date without a time has no hour.
 
-## Study plan
+## What to do about it
 
-Pure over the blob (`server/study_plan.py`); saving and ticking off live in `study_progress.py` (`/api/study-plan`).
+The report no longer makes a plan. What to practise is chosen on Today ([`daily.md`](daily.md)), from the same games. An answer can offer one exercise that fits it: `server/drills.py` turns findings into addresses (`drills_for`, one builder for each block, `line_drills` for lost opening lines). `drill_clock` sets endgames to about a fifth of the usual starting time. The columns and tables of old study plans are kept and not read.
 
-- **Three kinds of block.** Facts (your mistakes, your lost games) need no evidence level. Findings need a `clear` one. A `maybe` goes to `watching` with the number of games that would settle it. The **base** (`BASE`: openings, puzzles, endgames) is in every plan with at least `BASE_SHARE` of the week; without a finding it makes no claim about the player and says only what happened.
-- **`program` names the exact drill** for every part of every session of every week, taking turns through a block's drills. Openings, puzzles and own mistakes are cut small and spread over the week; endgames and calculation get longer sittings (`CHUNK_MINUTES`).
-- **The daily check-in hands the sessions out** (`study_progress.next_session`, [`daily.md`](daily.md)). Finishing the day ticks the session off.
-- Hours are a budget: blocks share them by cost, and what does not fit is dropped. **The player has the last word** (`FOCUS`, `users.study_focus`, `PUT /api/study-plan/focus`): each part is off, less, normal or more. It is applied after the split, so a step always changes the hours, and it rebuilds the plan being followed in place, ticks kept. Drills on the clock are off until asked for (`DEFAULT_FOCUS`): their hours go to tactics, the clock rules stay, and no gain is counted for them.
-
-Habits cost no study time. The clock is a study block when the finding is about running short, with endgames played on a clock of about a fifth of the usual starting time (`drill_clock`); moving too fast stays a habit.
-- **The gain is a range.** The low end counts only clear findings at their smallest likely cost. Every block names the number it should move, so the next report can check it.
-- How much an hour of study returns is an assumption, and the payload says so.
-- The active plan keeps its source report through retention. Drills are counted from the records of the training modes. Target checks rebuild metrics from at least five newly played games in a later matching report, excluding games in the original window. Five games are a look, not a proof, so the page says "at the target so far" and sends the question of luck to Stats.
-- **The projection is capped twice, and the second cap is the important one.**
-  `pro.headline.elo_left_on_board` is the measured pool, converted through
-  `insights_pro.rating_difference` (the one FIDE curve in the codebase). But on a
-  bad window that pool is enormous — a seeded 24-game window with a blunder in
-  most games measured **~200 points** — and no four-week plan delivers that.
-  `_pace_ceiling` is a second
-  bound: rating points per week a player plausibly absorbs, decaying with rating
-  and scaling with committed hours. `limited_by` reports which cap bound, and the
-  UI shows the larger pool separately as "on the table long-term". Without it the
-  headline number was that full pool in four weeks, which would have discredited
-  the whole feature. Per-block gains are the capped total split proportionally, never a sum
-  of independently-converted leaks.
-
-**Two new per-game facts feed it** (`server/game_shape.py`, added to
-`build_game_facts`): `centre` (`closed`/`semi_open`/`open`, from blocked pawn
-pairs on the c–f files at the first middlegame ply) and `endgame_type`
-(`pawn`/`minor`/`rook`/`rook_minor`/`queen`/`heavy`, from material at the first
-endgame ply). Both replay the stored PGN, both are **heuristics with the rule
-written beside them**, and both are `None` — never a guessed default — when the
-game never reached that phase or the PGN will not parse. They exist so the plan
-can say "you score 30% in rook endings" instead of "work on endgames"; that is
-the whole reason they were added.
+Two facts of a game (`server/game_shape.py`) make the answers concrete: `centre` (from blocked pawn pairs on the c-f files at the first middlegame move) and `endgame_type` (from the material at the first endgame move). Both are rules of thumb with the rule beside them, and `None` when the game never got there.
 
 ## Pages (`frontend/insights/`)
 

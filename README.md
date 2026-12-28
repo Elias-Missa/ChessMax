@@ -4,10 +4,10 @@ A chess trainer that works from your own games. It runs on your computer or your
 server, as one website.
 
 - **Game Review**: every move graded and explained, with how sharp the position was and how hard the best move was to find. Try your mistakes again, share a review by link, export it as PGN.
-- **Insights**: a report over your Chess.com or Lichess games. It says what costs you points, how sure that is, and turns it into a study plan you can tick off.
+- **Today**: one button. It picks the skill that costs you most, spends half of each session on it for two weeks, and starts with your last game.
+- **Progress**: a report over your Chess.com or Lichess games. It says what costs you points and how sure that is.
 - **Puzzles and training**: tactical and quiet positions mixed without telling you which is which, plus the modes below.
-- **Practice**: everything you missed comes back when it is due.
-- **Daily check-in**: the phases and length you choose, with a timer and a streak.
+- **Practice**: everything you missed comes back when it is due, a few new ones a day.
 - **Openings**: the lines you really play, a builder for the ones you want to play, and what your next opponent usually plays.
 - **Duels**: guess the rating or the evaluation, alone or against somebody.
 

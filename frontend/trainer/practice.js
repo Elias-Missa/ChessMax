@@ -1,5 +1,6 @@
 /* The shared practice queue. "Practice" shows everything that is due; "Your
- * Mistakes" is the same queue limited to positions from the player's games. */
+ * Mistakes" is the same queue limited to positions from the player's games. A
+ * session (session.js) is the same board with questions the server chooses. */
 
 import {
   api, arrow, chessAt, colorName, delay, el, escapeHtml, isShowing, lastOf, play, playLine,
@@ -33,21 +34,34 @@ export function untilText(iso) {
 const seat = ({ against, side_to_move: side }) => (against ? (side === "w" ? "black" : "white") : colorName(side));
 
 /** A new position after a remembered mistake. ``against``: the idea is the opponent's. */
-function followText({ against, side_to_move: side, last_move_uci: last, moves_to_find: n }) {
+function followText({ against, side_to_move: side, last_move_uci: last, moves_to_find: n, fresh }) {
   const [them, you] = side === "w" ? ["White", "Black"] : ["Black", "White"];
   const count = n > 1 ? ` Find ${n} moves.` : "";
+  if (!against && fresh) return `A position you have not seen. ${them} to move. What would you play?`;
   if (!against) return `A new position with the same idea. ${them} to move.${count}`;
   return `${last ? `You are ${you} and have just moved. What does it allow?` : `You are ${you}. What can ${them} do here?`} Play ${them}'s move.${count}`;
 }
 
-function queueView(name, kinds, { tagline, about, empty }) {
+/** The questions of a queue: which one is next, and where its answers go. */
+function practiceQueue(query) {
+  const path = (card) => (card.follow_up ? `followup/${card.follow_up}` : card.card_id);
+  return {
+    next: () => api(`/api/practice/next?${query()}`),
+    answer: (card, uci) => api(`/api/practice/${path(card)}/attempt`, { method: "POST", body: { move: uci } }),
+    again: (card) => api(`/api/practice/${card.follow_up ? path(card) : `next?${query()}`}`),
+    skip: (card) => (card.follow_up ? null : api(`/api/practice/${card.card_id}/skip`, { method: "POST" })),
+  };
+}
+
+/** ``session`` replaces the queue, the head of the panel and what an empty board says. */
+export function queueView(name, kinds, { tagline, about, empty, session = null }) {
   const s = { card: null, chess: null, locked: true, lastMove: undefined, shapes: [], result: null, early: false, asking: null, set: "" };
   const root = el(`view-${name}`);
   root.innerHTML = `
-    <div class="card mode-header-card">
+    ${session ? '<div class="card mode-header-card" data-el="head"></div>' : `<div class="card mode-header-card">
       <div class="mode-title-row"><h3>${tagline.title}</h3><span class="streak-badge" data-el="due"></span></div>
       <p class="mode-desc">${about}</p>
-    </div>
+    </div>`}
     ${kinds.length > 1 ? `<div class="card chip-row" data-el="kinds">${Object.entries(KINDS).map(([k, label]) => (
       `<label><input type="checkbox" value="${k}" checked /> ${label} <span data-count="${k}"></span></label>`)).join("")}</div>` : ""}
     ${name === "mistakes" ? `<nav class="set-row" aria-label="Which mistakes">${SETS.map(([key, label]) => (
@@ -66,7 +80,7 @@ function queueView(name, kinds, { tagline, about, empty }) {
       <button type="button" class="btn-secondary btn-wide hidden" data-el="undo">Undo last removal</button>
       <button type="button" class="btn-secondary btn-wide hidden" data-el="early">Practise ahead</button>
     </div>
-    <p class="hint"><a href="/api/practice/export" download>Download all cards for Anki</a></p>
+    ${session ? "" : '<p class="hint"><a href="/api/practice/export" download>Download all cards for Anki</a></p>'}
     <div data-el="extra"></div>`;
   const ui = Object.fromEntries(
     Array.from(root.querySelectorAll("[data-el]"), (node) => [node.dataset.el, node]),
@@ -85,6 +99,8 @@ function queueView(name, kinds, { tagline, about, empty }) {
     if (s.early) q.set("early", "true");
     return q;
   };
+
+  const queue = session || practiceQueue(query);
 
   function position() {
     if (!s.chess) return null;
@@ -138,27 +154,33 @@ function queueView(name, kinds, { tagline, about, empty }) {
     ui.remove.classList.toggle("hidden", !s.card || Boolean(s.card.follow_up));
     ui.retry.classList.toggle("hidden", !missed);
     ui.replay.classList.toggle("hidden", !missed);
-    ui.early.classList.toggle("hidden", Boolean(s.card));
+    ui.early.classList.toggle("hidden", Boolean(s.card) || Boolean(session));
   }
 
   async function next() {
     const wanted = s.set;
-    const { card, summary } = await api(`/api/practice/next?${query()}`);
-    if (wanted !== s.set) return;  // another set was opened meanwhile
+    const { card, summary, over } = await queue.next();
+    if (wanted !== s.set || !isShowing(name)) return;  // something else was opened meanwhile
     s.card = card;
-    counts(summary);
+    if (session) {
+      ui.cardBox.classList.toggle("hidden", !card);
+      if (!card) { s.chess = null; s.result = null; session.end(ui.extra, over); say(""); refresh(); return; }
+      ui.extra.replaceChildren();
+    } else counts(summary);
     if (card) {
-      ui.kind.textContent = card.title || KINDS[card.kind];
+      ui.kind.textContent = session ? "" : card.title || KINDS[card.kind];
       restart();
       toBoard();
     } else {
       const total = s.set ? summary.mistake_sets[s.set].total
         : chosen().reduce((sum, k) => sum + summary.by_kind[k].total, 0);
+      const left = (s.set ? [summary.mistake_sets[s.set]] : chosen().map((k) => summary.by_kind[k])).reduce((n, k) => n + k.new, 0);
       s.chess = null;
       ui.kind.textContent = "";
       say(!total ? (SET_EMPTY[s.set] || empty)
-        : s.set ? "All caught up here. They come back when they are due."
-          : `All caught up. ${summary.next_due_at ? `The next one is due ${untilText(summary.next_due_at)}.` : ""}`);
+        : s.set && !left ? "All caught up here. They come back when they are due."
+          : left ? `Enough new ones for today. ${left} more wait and come a few a day, so that what you learn does not pile up.`
+            : `All caught up. ${summary.next_due_at ? `The next one is due ${untilText(summary.next_due_at)}.` : ""}`);
       ui.feedback.className = "feedback";
       ui.feedback.innerHTML = `<a href="/?lesson=paste">Review a game</a> ·
         <a href="/?lesson=sample">Try a sample lesson</a>`;
@@ -179,15 +201,15 @@ function queueView(name, kinds, { tagline, about, empty }) {
 
   function counts(summary) {
     const all = summary.mistake_sets;
-    const waiting = s.set ? all[s.set].due + all[s.set].new
-      : chosen().reduce((n, k) => n + summary.by_kind[k].due + summary.by_kind[k].new, 0);
+    const parts = s.set ? [all[s.set]] : chosen().map((k) => summary.by_kind[k]);
+    const sum = (key) => parts.reduce((n, k) => n + k[key], 0);
     for (const link of root.querySelectorAll("[data-set]")) {
       const { set } = link.dataset;
       const part = set ? all[set] : summary.by_kind.mistake;
       link.querySelector("span").textContent = String(part.due + part.new);
       if (set === s.set) link.setAttribute("aria-current", "true"); else link.removeAttribute("aria-current");
     }
-    ui.due.textContent = `${waiting} to do`;
+    ui.due.textContent = `${sum("due") + Math.min(sum("new"), summary.new_left)} to do today`;
     for (const node of root.querySelectorAll("[data-count]")) {
       const k = summary.by_kind[node.dataset.count];
       node.textContent = String(k.due + k.new);
@@ -205,11 +227,10 @@ function queueView(name, kinds, { tagline, about, empty }) {
     const { card } = s;
     let r;
     try {
-      const path = card.follow_up ? `followup/${card.follow_up}` : card.card_id;
-      r = await api(`/api/practice/${path}/attempt`, { method: "POST", body: { move: uci } });
+      r = await queue.answer(card, uci);
     } catch (error) {
       // The server starts a card from its first move, so the board does too.
-      await api(`/api/practice/${card.follow_up ? `followup/${card.follow_up}` : `next?${query()}`}`).catch(() => {});
+      await Promise.resolve(queue.again(card)).catch(() => {});
       restart();
       say(error.message);
       refresh();
@@ -251,6 +272,7 @@ function queueView(name, kinds, { tagline, about, empty }) {
         s.shapes.push(arrow(r.game_move_uci, "yellow"));
       }
     }
+    if (session && s.card.title && s.card.kind !== "mistake") lines.push(escapeHtml(s.card.title));
     if (r.idea) lines.push(`The idea: ${escapeHtml(r.idea)}.`);
     if (r.game_move_san && (r.first_san || r.game_move_san !== r.played_san)) {
       lines.push(`In the game you played ${escapeHtml(r.game_move_san)}${r.first_san ? ` instead of ${escapeHtml(r.first_san)}` : ""}.`);
@@ -275,7 +297,7 @@ function queueView(name, kinds, { tagline, about, empty }) {
     if (s.result.follow_up) follow(s.result.follow_up); else await next();
   }));
   ui.skip.addEventListener("click", report(async () => {
-    if (!s.result && !s.card.follow_up) await api(`/api/practice/${s.card.card_id}/skip`, { method: "POST" });
+    if (!s.result) await queue.skip(s.card);
     await next();
   }));
   ui.remove.addEventListener("click", report(async () => {
@@ -315,7 +337,8 @@ function queueView(name, kinds, { tagline, about, empty }) {
 
   registerView(name, {
     tagline: tagline.text,
-    emptyNote: "Nothing to show right now.",
+    emptyNote: session ? "" : "Nothing to show right now.",
+    leave: session && session.leave,
     position,
     async onMove(uci) {
       if (!s.retrying) { await onMove(uci); return; }
@@ -335,6 +358,12 @@ function queueView(name, kinds, { tagline, about, empty }) {
       }
     },
     async enter(given) {
+      if (session) {
+        s.retrying = null;
+        await session.enter(ui.head, given);
+        await next();
+        return;
+      }
       s.early = false;
       const set = SETS.some(([key]) => key === given.get("tactics")) && name === "mistakes" ? given.get("tactics") : "";
       if (set !== s.set) Object.assign(s, { set, card: null, chess: null, locked: true });

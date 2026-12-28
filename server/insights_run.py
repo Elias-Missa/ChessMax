@@ -97,16 +97,8 @@ def _trim_old_runs(connection: sqlite3.Connection, user_id: int) -> None:
         "SELECT run_id FROM insight_runs WHERE user_id = ? ORDER BY created_at DESC",
         (user_id,),
     ).fetchall()
-    # Focus edits and target comparisons still need the original report.
-    # Keep at most one extra run until the plan is stopped or replaced.
-    active = connection.execute(
-        "SELECT run_id FROM study_plans WHERE user_id = ? AND status = 'active'",
-        (user_id,),
-    ).fetchone()
     for row in rows[MAX_RUNS_KEPT:]:
         rid = row["run_id"]
-        if active is not None and rid == active["run_id"]:
-            continue
         connection.execute("DELETE FROM insight_run_games WHERE run_id = ?", (rid,))
         connection.execute("DELETE FROM insight_runs WHERE run_id = ?", (rid,))
     connection.commit()

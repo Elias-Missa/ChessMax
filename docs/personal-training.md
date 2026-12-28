@@ -5,7 +5,7 @@ The goal is to play a better move the next time the same idea comes up in a real
 ## A routine to try this week
 
 1. **After a game, spend five minutes on one decision.** From Today, paste a PGN and choose your side, or use a recently synced game. Think of two candidate moves and your opponent’s strongest reply before playing. Compare the lines in Debrief. Pick the reason you played the original move.
-2. **On the next day, review due cards.** Give each move a fair attempt before asking for the line. In a longer session, follow the current study block in Daily. Finish with one position that has no theme label.
+2. **On the next day, review due cards.** Give each move a fair attempt before asking for the line. In a longer session, let Today choose. Finish with one position that has no theme label.
 3. **Before playing again, read one cue.** If you rushed, pause after choosing your move and look at the whole board. If you missed a tactic, name the opponent’s checks and captures. Keep the cue short enough to use at the board.
 4. **Once a week, check the evidence.** Run Insights with the same account, time class, rated filter and window. Inspect one success and one failure. Pick a single goal for the next week. Stay with a goal when too few comparable games have appeared.
 
@@ -13,7 +13,7 @@ The goal is to play a better move the next time the same idea comes up in a real
 
 | Area | Available now | How to check it |
 |---|---|---|
-| Today | Resume a started day, retry a recent game, practise due cards or start a plan. A new library offers PGN, account linking and a sample. | On a phone, the three ways to start fit on the first screen. |
+| Today | One card and one button: the last game, then half focus and half mixed. A new account answers three questions first. | The first move is two taps from opening the app. |
 | Game lessons | Choose a side, request a quick review and go straight to Debrief. Up to three turning points hide the game move and evaluation during the retry. Show the better line and the opponent’s possible reply when stored. | Answer a move, replay the lines, give a reason and open Practice. The original game stays in the library. |
 | King safety | Four sample decisions use two pairs of similar positions. First answers persist. The results page finds immediate mating threats in your own reviewed games. | Compare the bishop on c4 with the bishop still on f1. Check what changes when a back-rank king has a flight square. |
 | Memory | Today separates debrief first tries from Practice answers after at least seven days apart. It shows the most recent reason you gave and one corresponding habit. | Retry a missed decision. A later correct answer leaves the first try unchanged. |
@@ -26,7 +26,7 @@ The goal is to play a better move the next time the same idea comes up in a real
 | Puzzles follow your mistakes | Up to half of the tactics are chosen by the ideas you missed or allowed in games and in earlier puzzles. The rest stays random. The idea is named after your move, never before. | Miss a few forks, then solve on: forks come up more often, and still among everything else. |
 | Does it show in your games? | Stats compares each skill in your reviewed games before your first drill and since, with the number of games, the likely range and your opponents in the same games. It says "Improved" only when luck is an unlikely explanation. | Practise tactics, play at least ten more games with a tactic in them, then open Stats. |
 | Practice and openings | Keep removed cards out of Practice across sync, bring them back after a new miss, keep removed repertoire moves in the Openings drill, undo the latest removal, refresh notes without changing recall history and lock keyboard entry during automatic replies. | Edit a note, remove the card, reload and sync. Check the card stays removed. |
-| Daily and plans | Preserve started days, refresh untouched drills after a focus edit and retain the source report of an active plan. Check targets only against newly played games. | A repeated report with no new games leaves targets waiting. Changing the routine after completing a day leaves the streak intact. |
+| Focus | Keep one focus for two weeks once it is practised. | Changing the length after completing a day leaves the streak intact. |
 | Loading and tests | Load section styles as needed, respect reduced motion on the visitor page and limit optional SciPy skips to the optimizer. | Load Today before Insights. Its styles load when Insights opens. Run calibration tests without SciPy and check that the non-optimizer tests run. |
 
 ## How to interpret the numbers
@@ -44,7 +44,7 @@ The goal is to play a better move the next time the same idea comes up in a real
 | 1 | **Add positions where the same idea fails.** A fresh one where it works already follows a remembered mistake, and the ideas you miss come up more often among the puzzles. | The player cannot tell from the setting whether the idea works. A legal line verifies every explanation. |
 | 2 | **Make calculation visible.** Let the player enter a candidate, expected reply and confidence before revealing the line. | Distinguish choosing the wrong plan, missing a reply and misjudging the final position. Offer a shorter line or a harder follow-up based on the answer. |
 | 3 | **Check close calls.** Revisit borderline quick-review grades at greater depth. | Mark provisional decisions, explain changed verdicts and update future practice without erasing past answers. Record the analysis version with the decision. |
-| 4 | **Tune the routine to the available time.** Add 5, 15 and 30 minute choices for a personal session and a shared recommendation across Today, Daily and Training. | Resume the same next exercise from all three screens. No phase depends on missing games, missing weights or an empty puzzle bank. |
+| 4 | **Tune the routine to the available time.** Built: 10, 15, 25 or 45 minutes on Today. | No session depends on missing games, missing weights or an empty puzzle bank. |
 | 5 | **Make openings practical.** Use the first decision after leaving the repertoire and a common response from actual opponents. | Train both the book move and the reason for it. A legal transposition can satisfy the exercise. Test recall at the first later opportunity in a game. |
 | 6 | **Train conversions and defense.** Turn missed rook endings and pawn races into playable drills from both sides. | Verify eligible endings with tablebase results and the draw clock. Show the plan and a counterexample. Preserve the original game link. |
 | 7 | **Add time-management practice.** Recreate critical positions using the clock and increment from the PGN. | Compare similar decisions within a time control. Leave timing unknown when clock information is missing. Track move quality alongside time saved. |
