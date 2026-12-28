@@ -69,7 +69,7 @@ The practice cards, the puzzle feed and the tactics findings all build on the re
 | No sentence names the wrong pieces | All 776 that name a gain match the board. Before, 97 of 128 did not |
 | 19 of 20 reasons hold in a deeper search | **Just missed.** 93% of 191, up from 88% |
 
-I chose the rule on these games, which can flatter it. So I also tried it on 60 games it had never seen, from other players and a year older. It did as well there: 50% of 311 mistakes got a reason, 95% of 161 reasons held, and 5% of 199 harmless moves would get one.
+I chose the rule on these games, which can flatter it. So I also tried it on 60 games it had never seen, from other players and a year older. It did as well there: 50% of 311 mistakes got a reason, 95% of 161 reasons held, and 5% of 199 harmless moves would get one. With Stockfish 17.1 instead of 16, the same games gave 47%, 91% of 173 and 5%.
 
 The 60% was a bad target. Half of the unexplained mistakes lost material once I finished their lines, so I expected two thirds. But many of those lines were not forced. Even a deep search finds lost material or a mate for only about six mistakes in ten, and a rule wide enough for all of them would also "explain" 14% of the harmless moves. I chose fewer reasons that are true.
 

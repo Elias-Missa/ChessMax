@@ -36,11 +36,12 @@ Measured on 408 mistakes and 144 harmless moves (at most 2 points lost) from qui
 | First lines only, today's rule | 11% | 98% of 43 | 0% |
 | **Quick review with its second look** | **47%** | **93% of 191** | **3%** |
 | The same on 60 games not used to choose the rule (311 mistakes) | 50% | 95% of 161 | 5% of 199 |
+| Those 60 games with Stockfish 17.1 instead of 16 (364 mistakes) | 47% | 91% of 173 | 5% of 196 |
 | Full review with its second look (69 mistakes) | 46% | 94% of 31 | not measured |
 
 - **More than about 60% is not to be had.** Even when both lines are searched deeply, 56% of the mistakes lose material or a mate within eight half-moves and 62% within ten, and the longer window also fits 14% of harmless moves. What is left is positional, or takes longer than anybody would call a reason.
 - **The old sentences named the wrong pieces in 97 of 128 cases**, because they added up pawns: a knight for a pawn was "two pawns". Now 776 of 776 named gains match the pieces on the board at the end of the moves shown.
-- Depth 12, 14 and 16 did equally well for the second look of a quick review, at 150, 270 and 640 ms a mistake. After a full review depth 16 found the most (12: 36%, 14: 42%, 16: 46%).
+- Depth 12, 14 and 16 did equally well for the second look of a quick review, at 150, 270 and 640 ms a mistake. Stockfish 17.1 gained nothing from depth 14 either (92% of 175 hold). After a full review depth 16 found the most (12: 36%, 14: 42%, 16: 46%).
 - **Positional signs, against 1,720 harmless moves.** A sign that is k times as common on mistakes is there by chance about once in k. Losing the right to castle: 11.8 times, and 95% of the 37 cases both looks agreed on held, so it is a reason. Not used: twenty moves fewer (3.6), a reply that attacks something bigger (2.6), the bishop pair (2.6), several checks (2.5), doubled or isolated pawns (2.1).
 - **Two positions to compare**: after four half-moves the better one is ahead by a mistake's worth in 62% of 216 pairs. Only such pairs are shown.
 - Repeat it on your own games with `python -m chess_vol.calibrate_review --mode reasons --pgn games.pgn`. On 24 of these 300 games it gave 45%, 92% of 62 and 4% of 80.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -234,5 +235,7 @@ def test_stockfish_finds_the_reason_in_a_quick_review(connection) -> None:
     with Engine() as engine:
         rows = _rows(connection, _review(connection, engine=engine))
     note = move_notes(rows)[SLIP]
-    assert note["coach"].startswith("It lets Qf3 win a knight.")
-    assert note["shows"]["line"][:3] == ["Qf3", "Nc6", "Qxc6+"]
+    # Black has to give up the rook or a knight for it, and versions differ on which.
+    assert re.match(r"It lets Qf3 win a (knight|rook)\b", note["coach"])
+    line = note["shows"]["line"]
+    assert line[0] == "Qf3" and ("Qxc6+" in line or "Qxa8" in line)

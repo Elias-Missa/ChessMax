@@ -198,6 +198,7 @@ test.describe("what a coach sentence can show", () => {
     kind: "line", fen: "rn1qkbnr/ppp2ppp/3p4/4P3/4P3/5b2/PPP2PPP/RNBQKB1R w KQkq - 0 5",
     line: ["Qxf3", "dxe5", "Bc4"],
   };
+  /** What stands on a square. The board is drawn a frame later, so poll it. */
   const at = (page, square) => page.locator("#volBoard").evaluate((node, name) => {
     const board = node.querySelector("cg-board");
     const piece = [...board.querySelectorAll("piece")].find((p) => p.cgKey === name);
@@ -211,14 +212,14 @@ test.describe("what a coach sentence can show", () => {
     await shown.getByRole("button", { name: "Show the moves" }).click();
     await expect(shown.locator("[data-step]")).toHaveText(["5.Qxf3", "dxe5", "6.Bc4"]);
     await expect(shown.locator("[data-step='2']")).toHaveAttribute("aria-current", "", { timeout: 6000 });
-    expect(await at(page, "c4")).toBe("white bishop");
+    await expect.poll(() => at(page, "c4")).toBe("white bishop");
     await expect(page.locator("#evalLabel")).toHaveText("—"); // it belongs to the game's position
 
     await shown.locator("[data-step='0']").press("Enter");
-    expect(await at(page, "c4")).toBeNull();
+    await expect.poll(() => at(page, "c4")).toBeNull();
     await shown.getByRole("button", { name: "Back to the game" }).click();
     await expect(shown.getByRole("button", { name: "Show the moves" })).toBeFocused();
-    expect(await at(page, "f3")).toBe("black bishop");
+    await expect.poll(() => at(page, "f3")).toBe("black bishop");
     await expect(page.locator("#evalLabel")).toHaveText(evaluation);
 
     // Going on in the game stops the moves.
@@ -253,7 +254,7 @@ test.describe("what a coach sentence can show", () => {
       await expect(shown.locator("[data-pick=better]")).toContainText("After Nc6: 43%");
       await expect(shown.locator("[data-pick=played]")).toContainText("After Bxf3: 16%");
       await shown.locator("[data-step]").first().click();
-      expect(await at(page, "c6")).toBe("black knight");
+      await expect.poll(() => at(page, "c6")).toBe("black knight");
       await expect(page.locator("#volBoard")).toBeInViewport({ ratio: 1 });
       await expect.poll(() => page.evaluate(() => { // and not under the menu
         const edge = (id) => document.getElementById(id).getBoundingClientRect();
@@ -261,9 +262,9 @@ test.describe("what a coach sentence can show", () => {
       })).toBeGreaterThanOrEqual(0);
       await shown.locator("[data-pick=played]").click(); // now it opens the position itself
       await expect(shown.locator("[aria-current]")).toHaveText("5.Qxf3");
-      expect(await at(page, "f3")).toBe("white queen");
+      await expect.poll(() => at(page, "f3")).toBe("white queen");
       await shown.getByRole("button", { name: "Back to the game" }).click();
-      expect(await at(page, "c6")).toBeNull();
+      await expect.poll(() => at(page, "c6")).toBeNull();
     });
   }
 });
