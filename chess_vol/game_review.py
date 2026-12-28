@@ -7,13 +7,13 @@ import math
 import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 import chess
 import chess.pgn
 
 from chess_vol.config import MATE_BASE
-from core.coach import explain
+from core.coach import Reason, Seen, explain, proof, reasons
 from core.evaluation import to_white
 from core.grading import label_for_loss
 from core.openings import is_book as in_book
@@ -35,6 +35,9 @@ ReviewLabel = Literal[
     "miss",
     "blunder",
 ]
+
+#: Labels of moves that lost something worth explaining.
+POOR = frozenset({"inaccuracy", "mistake", "miss", "blunder"})
 
 REVIEW_SYMBOLS: dict[ReviewLabel, str] = {
     "brilliant": "!!",
@@ -159,6 +162,11 @@ class MoveReview:
     best_line_san: tuple[str, ...]
     eval_after_cp_white: int
     coach: str
+    #: The reasons behind ``coach`` (``core.coach.reasons``).
+    why: tuple[Reason, ...] = ()
+    #: What the page can put on a board for it: the moves that prove the first
+    #: (``core.coach.proof``), or two positions to compare (``second_look.compare``).
+    shows: dict[str, object] | None = None
 
 
 def win_probability(cp: int | float) -> float:
@@ -227,6 +235,20 @@ def played_eval(
     return min([value, *(int(line.eval_cp) for line in lines)])
 
 
+def points_lost(
+    ply: PlyResult, next_ply: PlyResult | None, *, final_eval_cp: int | None = None
+) -> float | None:
+    """The winning chances a move gave away, in points. ``None`` when not known."""
+
+    lines = ply.volatility.top_lines
+    if lines and lines[0].uci == ply.move_uci:
+        return 0.0
+    value = played_eval(ply, next_ply, final_eval_cp=final_eval_cp)
+    if value is None:
+        return None
+    return 100.0 * max(0.0, expected_points(ply.eval_cp) - expected_points(value))
+
+
 def _is_great(prev: PlyResult, before: float, after: float) -> bool:
     lines = prev.volatility.top_lines
     if not lines or prev.move_uci != lines[0].uci or len(lines) < 2:
@@ -277,23 +299,45 @@ def _is_brilliant(
     return balance_before - balance_after >= generosity
 
 
-def coach_line(
-    ply: PlyResult,
-    next_ply: PlyResult | None,
+def seen(plies: Sequence[PlyResult | None], index: int) -> Seen:
+    """What both looks showed around the move at ``index``, as the coach reads it."""
+
+    ply, last = plies[index], plies[index - 1] if index else None
+    after = plies[index + 1] if index + 1 < len(plies) else None
+    best = next(iter(ply.volatility.top_lines), None)
+    reply = next(iter(after.volatility.top_lines), None) if after is not None else ply.answer
+    return Seen(
+        best=tuple(best.pv_san) if best else (), reply=tuple(reply.pv_san) if reply else (),
+        best_cp=ply.eval_cp, best_mate=best.mate if best else None,
+        reply_mate=reply.mate if reply else None, again=ply.again,
+        last=None if last is None else (last.fen_before, last.move_uci),
+    )
+
+
+class Note(NamedTuple):
+    """The sentence under a move, the reasons in it, and what a board can show."""
+
+    text: str
+    why: tuple[Reason, ...]
+    shows: dict[str, object] | None
+
+
+def coach_note(
+    plies: Sequence[PlyResult | None],
+    index: int,
     label: str,
     before: float,
     after: float,
     tags: Sequence[str] = (),
-) -> str:
-    """The sentence shown under a move, from lines both searches already hold."""
-
-    lines = ply.volatility.top_lines
-    replies = next_ply.volatility.top_lines if next_ply is not None else []
-    return explain(
-        ply.fen_before, ply.move_uci, label, before=before, after=after,
-        best_line=lines[0].pv_san if lines else (),
-        reply_line=replies[0].pv_san if replies else (), tags=tags,
+) -> Note:
+    ply, lines = plies[index], seen(plies, index)
+    poor = label in POOR
+    why = reasons(ply.fen_before, ply.move_uci, lines, 100.0 * (before - after)) if poor else []
+    text = explain(
+        ply.fen_before, ply.move_uci, label, lines, why, before=before, after=after, tags=tags
     )
+    shows = proof(ply.fen_before, ply.move_uci, why[0]) if why else ply.positions if poor else None
+    return Note(text, tuple(why), shows)
 
 
 def _parse_elo(value: object, default: int = 1500) -> int:
@@ -349,7 +393,7 @@ def attach_move_reviews(
                 label = "brilliant"
             elif _is_great(prev, before, after):
                 label = "great"
-        eval_after_white = to_white(value, mover)
+        note = coach_note(results, idx, label, before, after)
         prev.review = MoveReview(
             classification=label,
             symbol=REVIEW_SYMBOLS[label],
@@ -361,8 +405,10 @@ def attach_move_reviews(
             best_move_uci=best.uci if best else None,
             best_move_san=best.san if best else None,
             best_line_san=tuple(best.pv_san) if best else (),
-            eval_after_cp_white=eval_after_white,
-            coach=coach_line(prev, next_ply, label, before, after),
+            eval_after_cp_white=to_white(value, mover),
+            coach=note.text,
+            why=note.why,
+            shows=note.shows,
         )
 
     for idx in range(1, len(results)):
@@ -378,10 +424,6 @@ def attach_move_reviews(
                 classification="miss",
                 symbol=REVIEW_SYMBOLS["miss"],
                 color=REVIEW_COLORS["miss"],
-                coach=coach_line(
-                    results[idx], results[idx + 1] if idx + 1 < len(results) else None,
-                    "miss", current.expected_points_before, current.expected_points_after,
-                ),
             )
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sqlite3
 import threading
@@ -17,6 +18,7 @@ from server.deps import current_user, get_connection
 from server.insights_metrics import current_metrics
 from server.insights_run import ALL_TIME_CLASSES, run_insights
 from server.insights_trend import history
+from server.reviews_api import review_engine_count
 from server.study_plan import build_study_plan
 
 logger = logging.getLogger("server.insights")
@@ -60,14 +62,16 @@ def _default_run(
 
     # Shallow reviews only need the vol Engine. Mistakes puzzles are created from
     # practice flags after metrics (no per-game Stockfish/Maia mining here).
-    with Engine() as vol_engine:
+    with contextlib.ExitStack() as stack:
+        pool = [stack.enter_context(Engine()) for _ in range(review_engine_count())]
         return run_insights(
             connection,
             user_id=user_id,
             username=username,
             window_days=window_days,
             time_class=time_class,
-            engine=vol_engine,
+            engine=pool[0],
+            engines=pool,
             analysis_fn=None,
             maia_topk_fn=None,
             volatility_fn=None,

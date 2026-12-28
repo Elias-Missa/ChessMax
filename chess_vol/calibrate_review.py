@@ -6,6 +6,8 @@
 * ``deep``     - ``K_DEEP`` that puts deep volatility on the one-ply scale.
 * ``unlisted`` - the estimate of good moves the engine did not list
   (``core.findability.unlisted_acceptable_share``) against every legal move.
+* ``reasons``  - how many mistakes the coach explains, how many of its reasons
+  survive a deeper search, and how often it would explain a harmless move.
 * ``labels``   - centipawn volatility against a win-probability version, scored
   on the verdicts recorded in the Dev tab. Needs no engine.
 * ``own``      - are moves scored 80 found about 80% of the time in your own
@@ -13,7 +15,7 @@
 * ``tags``     - how often each tactic tag agrees with the themes of the
   imported Lichess puzzles. Needs no engine.
 
-The first three need Stockfish and take games from ``--pgn``, or from the
+The first four need Stockfish and take games from ``--pgn``, or from the
 trainer database when it is left out.
 """
 
@@ -195,6 +197,80 @@ def run_unlisted(args: argparse.Namespace) -> None:
           f"{fmean(r for _, r in pairs):.3f}; r {pearson_r(*map(list, zip(*pairs, strict=True))):.2f}")
 
 
+# ── Reasons for mistakes ─────────────────────────────────────────────────────
+
+#: Depth at which a reason is searched again, from its first move on. The second
+#: look of a quick review goes to 12.
+PROOF_DEPTH = 17
+#: A move that costs no more than this many points needs no reason.
+HARMLESS = 2.0
+
+
+def holds(engine: Any, ply: Any, last: tuple[str, str] | None, reason: Any) -> bool:
+    """Whether a deeper search still shows the reason, give or take a pawn."""
+
+    from chess_vol.second_look import answer_to, play_out
+    from core.coach import ALLOWED, balances
+
+    board = chess.Board(ply.fen_after if reason.kind == ALLOWED else ply.fen_before)
+    first = board.parse_san(reason.line[0])
+    if reason.mate_in is not None:
+        board.push(first)
+        answer = answer_to(engine, board.fen(), PROOF_DEPTH)[1]
+        return board.is_checkmate() or (answer is not None and (answer.mate or 0) < 0)
+    line = play_out(engine, board.fen(), first.uci(), PROOF_DEPTH)
+    left = balances(ply.fen_before, ply.move_uci, last, line, line)[reason.kind]
+    return bool(left) and left[-1].points >= max(1, reason.gain.points - 1)
+
+
+def _explain(pgn: str) -> Counter[str]:
+    from chess_vol.analyze import analyze_pgn
+    from chess_vol.engine import Engine
+    from chess_vol.game_review import seen
+    from chess_vol.second_look import QUICK, look_again
+    from core.coach import CASTLING, reasons
+    from core.grading import BLUNDER_MIN, MISTAKE_MIN
+    from server.reviews import SHALLOW_DEPTH, SHALLOW_MULTIPV, grade_plies
+
+    out: Counter[str] = Counter()
+    with Engine() as engine:
+        plies = analyze_pgn(pgn, engine, depth=SHALLOW_DEPTH, multipv=SHALLOW_MULTIPV)
+        costs = [None if g.is_book else g.delta_w for g in grade_plies(plies, "white")]
+
+        def why(index: int, cost: float) -> list[Any]:
+            return reasons(plies[index].fen_before, plies[index].move_uci, seen(plies, index), cost)
+
+        for index, cost in enumerate(costs):
+            if cost is not None and cost >= MISTAKE_MIN:
+                found = why(index, cost)
+                out.update(mistakes=1, explained=bool(found))
+                for reason in found:
+                    if reason.kind != CASTLING:
+                        out.update(reasons=1, hold=holds(engine, plies[index], seen(plies, index).last, reason))
+        # The same rule on moves that cost nothing, as if each had been a mistake.
+        harmless = [
+            i for i, (ply, cost) in enumerate(zip(plies, costs, strict=True))
+            if cost is not None and cost <= HARMLESS and ply.move_uci != ply.volatility.top_lines[0].uci
+        ]
+        picked = random.Random(pgn).sample(harmless, min(4, len(harmless)))
+        cost = (MISTAKE_MIN + BLUNDER_MIN) / 2
+        look_again(plies, [cost if i in picked else None for i in range(len(plies))], [engine], QUICK)
+        for index in picked:
+            out.update(harmless=1, harmless_explained=bool(why(index, cost)))
+    return out
+
+
+def run_reasons(args: argparse.Namespace) -> None:
+    games = _games(args)
+    n = sum(_spread(_explain, games, args.jobs), Counter())
+    if not n["reasons"] or not n["harmless"]:
+        print(f"{len(games)} games hold {n['mistakes']} mistakes; take more of them.")
+        return
+    print(f"{n['mistakes']} mistakes in {len(games)} games: {n['explained'] / n['mistakes']:.0%} have a reason")
+    print(f"{n['hold'] / n['reasons']:.0%} of {n['reasons']} reasons hold at depth {PROOF_DEPTH}")
+    print(f"{n['harmless_explained'] / n['harmless']:.1%} of {n['harmless']} harmless moves would get one")
+
+
 # ── Without an engine ────────────────────────────────────────────────────────
 
 
@@ -322,7 +398,7 @@ def _round(row: dict[str, Any]) -> dict[str, Any]:
 
 
 MODES = {
-    "tiers": run_tiers, "deep": run_deep, "unlisted": run_unlisted,
+    "tiers": run_tiers, "deep": run_deep, "unlisted": run_unlisted, "reasons": run_reasons,
     "labels": run_labels, "own": run_own, "tags": run_tags,
 }
 

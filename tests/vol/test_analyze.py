@@ -39,9 +39,7 @@ class TestAnalyzePgn:
         # range and that every ply produced a PlyResult + engine call.
         assert len(results) >= 20
         assert all(isinstance(r, PlyResult) for r in results)
-        assert engine.call_count == len(results) - sum(
-            1 for r in results if r.volatility.reason == "checkmate"
-        )
+        assert {r.fen_before for r in results} <= {fen for fen, _, _ in engine.calls}
 
     def test_max_plies_respected(self) -> None:
         pgn = load_pgn("sample_game")
@@ -86,7 +84,7 @@ class TestAnalyzePgn:
 
         assert rows(pooled) == rows(serial)
         # The whole game was still analysed, once per ply, across the pool.
-        assert sum(e.call_count for e in pool) == 12
+        assert sum(e.walked for e in pool) == 12
 
     def test_engine_pool_reports_progress_once_per_ply(self) -> None:
         pgn = load_pgn("sample_game")

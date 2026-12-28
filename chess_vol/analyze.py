@@ -8,6 +8,7 @@ import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from itertools import zip_longest
 from typing import Any
 
 import chess
@@ -15,16 +16,17 @@ import chess.pgn
 
 from chess_vol.classify import Classification, classify_move
 from chess_vol.config import DEFAULT_DEPTH
-from chess_vol.game_review import MoveReview, attach_move_reviews, played_eval
+from chess_vol.game_review import MoveReview, attach_move_reviews, points_lost
+from chess_vol.second_look import answer_to, look_again, wanted
 from core.clocks import MoveTime, move_times
 from core.findability import PositionFindability
 from core.human_eval import HumanEval
 from core.vol_advice import VolAdvice
 from core.volatility import (
     EngineLike,
+    TopLine,
     VolatilityResult,
     compute_volatility,
-    info_to_cp,
 )
 
 
@@ -58,6 +60,17 @@ class PlyResult:
 
     review: MoveReview | None = None
     """Expected-points game-review verdict attached after all plies are known."""
+
+    answer: TopLine | None = None
+    """The best answer to the last move. For any other move the next ply holds it."""
+
+    again: tuple[list[str], list[str]] | None = None
+    """The better line and the answer to the move played, searched again and played
+    to a quiet end (:mod:`chess_vol.second_look`). ``None`` when nobody looked again."""
+
+    positions: dict[str, Any] | None = None
+    """Where both moves lead, for a mistake without a short reason
+    (:func:`chess_vol.second_look.compare`)."""
 
     findability: PositionFindability | None = None
     """Findability verdict (Game Review 2.0 §3). ``None`` when the position is
@@ -175,7 +188,12 @@ def analyze_pgn(
 
     for result, time in zip(results, times, strict=False):
         result.time = time
-    final_eval_cp = _final_eval(results, pool[0], volatility_kwargs)
+    depth = int(volatility_kwargs.get("depth", DEFAULT_DEPTH))
+    final_eval_cp = _final_eval(results, pool[0], depth)
+    look_again(results, [
+        points_lost(result, following, final_eval_cp=final_eval_cp)
+        for result, following in zip_longest(results, results[1:])
+    ], pool, wanted(depth))
     for idx, result in enumerate(results):
         next_result = results[idx + 1] if idx + 1 < len(results) else None
         result.classification = classify_move(
@@ -186,23 +204,23 @@ def analyze_pgn(
     return results
 
 
-def _final_eval(
-    results: list[PlyResult], engine: EngineLike, volatility_kwargs: dict[str, Any]
-) -> int | None:
+def _final_eval(results: list[PlyResult], engine: EngineLike, depth: int) -> int | None:
     """Evaluate the position after the last move, from the side to move there.
 
     Every other move is judged by the next ply's search. The last one had none,
-    so a game-ending queen blunder used to score as a perfect move. Skipped when
-    the last move is already valued: it was a listed line, or it ended the game.
+    so a game-ending queen blunder used to score as a perfect move. The answer it
+    finds is kept with the move. Skipped after the engine's own first choice, and
+    when the last move ended the game.
     """
 
-    if not results or played_eval(results[-1], None) is not None:
+    if not results:
         return None
-    board = chess.Board(results[-1].fen_after)
-    infos = engine.analyse(
-        board, depth=int(volatility_kwargs.get("depth", DEFAULT_DEPTH)), multipv=1
-    )
-    return info_to_cp(infos[0], board.turn) if infos else None
+    last = results[-1]
+    lines = last.volatility.top_lines
+    if lines and lines[0].uci == last.move_uci:
+        return None
+    value, last.answer = answer_to(engine, last.fen_after, depth)
+    return value
 
 
 def _to_result(job: _PlyJob, vol: VolatilityResult) -> PlyResult:

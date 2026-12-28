@@ -94,7 +94,7 @@ Email + password, hashed with the standard library's `scrypt` (no extra dependen
 | `CHESS_TRAINER_MAIA_WEIGHTS_DIR` | `data/maia_weights` | Maia weight files |
 | `CHESS_TRAINER_MAIA_NODES` | `1` | Search nodes for Maia; it is meant to play at 1 |
 | `CHESS_TRAINER_ENGINES` | half the cores, at most 3 | Stockfish processes for training |
-| `CHESS_REVIEW_ENGINES` | half the cores, at most 6 | Stockfish processes for one review |
+| `CHESS_REVIEW_ENGINES` | half the cores, at most 6 | Stockfish processes for one review, and for the games of a report |
 
 ## Tests
 

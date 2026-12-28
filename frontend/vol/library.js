@@ -156,7 +156,7 @@ async function importGames(games) {
     try {
       if (!parsed) throw new Error("not readable");
       const side = sideFromNames(parsed.meta, window.ChessMax.profile) || "white";
-      await storedReview(pgn, side, "shallow", { signal, onProgress: (p) => say(`${where}, ${Math.round(p * 100)}%`) });
+      await storedReview(pgn, side, "shallow", { signal, onProgress: (p) => say(p === null ? where : `${where}, ${Math.round(p * 100)}%`) });
     } catch (error) {
       failed.push(`${name} (${error.message})`);
     }

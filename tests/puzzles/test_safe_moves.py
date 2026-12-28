@@ -7,7 +7,7 @@ import chess
 import pytest
 from fastapi.testclient import TestClient
 
-from core.coach import explain, is_tactic, read_line, taken_by
+from core.coach import Seen, is_tactic, read_line, reasons, taken_by
 from server import db, safe_moves
 from server.main import create_app
 
@@ -66,8 +66,7 @@ def test_taking_back_in_an_even_trade_is_not_a_tactic():
     assert taken_by(before, move) == 3
     assert is_tactic(read_line(after, ["dxc6", "O-O"]))
     assert not is_tactic(read_line(after, ["dxc6", "O-O"], taken_by(before, move)))
-    said = explain(TRADE, "b5c6", "mistake", before=0.6, after=0.4, best_line=["O-O"], reply_line=["dxc6", "O-O"])
-    assert "win" not in said.split("Winning")[0]
+    assert reasons(TRADE, "b5c6", Seen(best=["O-O"], reply=["dxc6", "O-O"]), loss=20.0) == []
 
 
 def test_only_clear_cases_become_questions(connection):

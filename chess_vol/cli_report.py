@@ -72,6 +72,7 @@ class MoveReviewJson(TypedDict):
     best_line_san: list[str]
     eval_after_cp_white: int
     coach: str
+    shows: dict[str, Any] | None
 
 
 class VolatilityJson(TypedDict):
@@ -242,6 +243,7 @@ def move_review_to_json(review: MoveReview) -> MoveReviewJson:
         best_line_san=list(review.best_line_san),
         eval_after_cp_white=review.eval_after_cp_white,
         coach=review.coach,
+        shows=review.shows,
     )
 
 

@@ -22,10 +22,12 @@ from chess_vol.analyze import PlyResult, analyze_pgn
 from chess_vol.game_review import (
     attach_move_reviews,
     build_game_review_summary,
-    coach_line,
+    coach_note,
     move_accuracy,
 )
+from chess_vol.second_look import look_again, wanted
 from core.clocks import MoveTime, low_clock_seconds, move_times
+from core.coach import MISSED
 from core.evaluation import to_mover, win_prob_cp
 from core.findability import FindabilityConstants
 from core.grading import MISTAKE_MIN, is_blunder
@@ -43,9 +45,9 @@ SHALLOW_MULTIPV = 3
 FULL_DEPTH = 18
 FULL_MULTIPV = 6
 
-#: Bump when grades, phases, book moves or tags change meaning. Stored reviews
-#: are then graded again from their own data the next time they are read.
-GRADING_VERSION = 3
+#: Bump when grades, phases, book moves, tags or the coach's sentences change.
+#: Stored reviews are then graded again from their own data when next read.
+GRADING_VERSION = 4
 #: Tactic tags on small slips are noise.
 TAG_MIN_LOSS = MISTAKE_MIN
 FIXABLE_MIN_FINDABILITY = 60
@@ -309,7 +311,7 @@ def analyze_and_store(
     )
     connection.commit()
 
-    depth = SHALLOW_DEPTH if depth_tier == "shallow" else FULL_DEPTH
+    depth = _depth(depth_tier)
     multipv = SHALLOW_MULTIPV if depth_tier == "shallow" else FULL_MULTIPV
     const_ver = constants_version()
     findability_constants = (
@@ -381,11 +383,7 @@ def analyze_and_store(
         if plies and policy_fn is not None and findability_constants is not None else None
     )
     for ply, graded in zip(plies, book, strict=True):
-        top_lines = [
-            {"uci": t.uci, "san": t.san, "eval_cp": t.eval_cp, "mate": t.mate,
-             "pv_san": list(t.pv_san)}
-            for t in (ply.volatility.top_lines or [])
-        ]
+        top_lines = [_line_json(line) for line in ply.volatility.top_lines or []]
         detail: dict[str, Any] = {
             "fen_before": ply.fen_before,
             "fen_after": ply.fen_after,
@@ -393,6 +391,7 @@ def analyze_and_store(
             "eval_cp": ply.eval_cp,
             "eval_after_cp": ply.review.eval_after_cp_white if ply.review else None,
             "top_lines": top_lines,
+            **_second_look(ply),
         }
         if ply.vol_advice is not None:
             detail["vol_advice"] = ply.vol_advice.as_dict()
@@ -457,6 +456,33 @@ def analyze_and_store(
     connection.commit()
     if on_progress:
         on_progress(1.0)
+    return out
+
+
+def _line_json(line: TopLine) -> dict[str, Any]:
+    return {
+        "uci": line.uci, "san": line.san, "eval_cp": line.eval_cp, "mate": line.mate,
+        "pv_san": list(line.pv_san),
+    }
+
+
+def _second_look(ply: PlyResult) -> dict[str, Any]:
+    """What the second look adds to a stored move, only where there is something."""
+
+    out: dict[str, Any] = {}
+    if ply.answer is not None:
+        out["answer"] = _line_json(ply.answer)
+    if ply.again is not None:
+        out["again"] = {"best": ply.again[0], "reply": ply.again[1]}
+        # Read once, for the report and the practice cards. A chance missed comes
+        # first: it is the move the player is asked to find.
+        out["tactics"] = [
+            {"kind": reason.kind, "line": list(reason.line)}
+            for reason in sorted(ply.review.why if ply.review else (), key=lambda r: r.kind != MISSED)
+            if reason.is_tactic
+        ]
+    if ply.positions is not None:
+        out["positions"] = ply.positions
     return out
 
 
@@ -593,6 +619,7 @@ def regrade_review(
         if ply.review is not None:
             detail = json.loads(row["detail"])
             detail["eval_after_cp"] = ply.review.eval_after_cp_white
+            detail.update(_second_look(ply))
             connection.execute(
                 "UPDATE review_moves SET detail = ? WHERE review_id = ? AND ply = ?",
                 (json.dumps(detail), review_id, row["ply"]),
@@ -621,14 +648,8 @@ def _stored_ply(row: Any) -> Any | None:
             detail["fen_before"]
         ).legal_moves:
             return None
-        lines = [
-            TopLine(
-                uci=str(line["uci"]), san=str(line.get("san") or line["uci"]),
-                pv_san=list(line.get("pv_san") or []), eval_cp=int(line["eval_cp"]),
-                mate=line.get("mate"),
-            )
-            for line in detail.get("top_lines") or []
-        ]
+        lines = [_stored_line(line) for line in detail.get("top_lines") or []]
+        again = detail.get("again")
         return PlyResult(
             ply=int(row["ply"]), san=str(row["san"]),
             fen_before=str(detail["fen_before"]),
@@ -638,9 +659,20 @@ def _stored_ply(row: Any) -> Any | None:
                 score=row["volatility"], raw_cp=None, local_raw_cp=None,
                 best_eval_cp=int(detail["eval_cp"]), top_lines=lines,
             ),
+            answer=_stored_line(detail["answer"]) if detail.get("answer") else None,
+            again=(again["best"], again["reply"]) if again else None,
+            positions=detail.get("positions"),
         )
     except (KeyError, TypeError, ValueError):
         return None
+
+
+def _stored_line(line: dict[str, Any]) -> TopLine:
+    return TopLine(
+        uci=str(line["uci"]), san=str(line.get("san") or line["uci"]),
+        pv_san=list(line.get("pv_san") or []), eval_cp=int(line["eval_cp"]),
+        mate=line.get("mate"),
+    )
 
 
 def move_notes(rows: Sequence[Any]) -> list[dict[str, Any] | None]:
@@ -660,15 +692,16 @@ def move_notes(rows: Sequence[Any]) -> list[dict[str, Any] | None]:
         loss = float(row["delta_w"]) / 100.0
         before = float(row["win_prob"])
         after = max(0.0, before - loss)
-        next_ply = plies[index + 1] if index + 1 < len(plies) else None
+        note = coach_note(
+            plies, index, str(row["classification"]), before, after,
+            json.loads(row["tactic_tags"] or "[]"),
+        )
         out.append({
             "accuracy": 100.0 if row["is_book"] else move_accuracy(loss),
             "expected_points_before": before,
             "expected_points_after": after,
-            "coach": coach_line(
-                ply, next_ply, str(row["classification"]), before, after,
-                json.loads(row["tactic_tags"] or "[]"),
-            ),
+            "coach": note.text,
+            "shows": note.shows,
         })
     return out
 
@@ -750,6 +783,63 @@ def ensure_graded(connection: Any, review_ids: Sequence[str]) -> int:
         if row is not None and int(row["grading_version"] or 0) < GRADING_VERSION:
             done += int(regrade_review(connection, review_id))
     return done
+
+
+def _unexplained(connection: Any, review_id: str) -> list[int]:
+    """Moves of a finished review that lost enough for a second look and had none."""
+
+    review = connection.execute(
+        "SELECT depth_tier FROM reviews WHERE review_id = ? AND status = 'complete'", (review_id,)
+    ).fetchone()
+    return [] if review is None else [int(row["ply"]) for row in connection.execute(
+        "SELECT ply FROM review_moves WHERE review_id = ? AND delta_w >= ? AND NOT is_book "
+        "AND detail NOT LIKE '%\"again\"%' ORDER BY ply",
+        (review_id, wanted(_depth(review["depth_tier"])).least),
+    )]
+
+
+def _depth(tier: str) -> int:
+    return SHALLOW_DEPTH if tier == "shallow" else FULL_DEPTH
+
+
+def lacks_second_look(connection: Any, review_id: str) -> bool:
+    """Whether a review was made before there was a second look at its mistakes."""
+
+    return bool(_unexplained(connection, review_id))
+
+
+def add_second_look(connection: Any, review_id: str, engines: Sequence[Any]) -> bool:
+    """Give an older review the second look it lacks. Returns whether it changed.
+
+    Best effort: the review stands without it, the coach only has less to say.
+    """
+
+    waiting = set(_unexplained(connection, review_id))
+    if not waiting:
+        return False
+    rows = connection.execute(
+        "SELECT r.*, v.depth_tier FROM review_moves r JOIN reviews v ON v.review_id = r.review_id "
+        "WHERE r.review_id = ? ORDER BY r.ply", (review_id,)
+    ).fetchall()
+    plies = [_stored_ply(row) for row in rows]
+    if any(ply is None for ply in plies):
+        return False
+    losses = [float(row["delta_w"]) if row["ply"] in waiting else None for row in rows]
+    try:
+        look_again(plies, losses, engines, wanted(_depth(rows[0]["depth_tier"])))
+    except (RuntimeError, OSError, ValueError, chess.engine.EngineError):
+        logger.warning("no second look at review %s", review_id, exc_info=True)
+        return False
+    for row, ply in zip(rows, plies, strict=True):
+        if row["ply"] in waiting:
+            connection.execute(
+                "UPDATE review_moves SET detail = ? WHERE review_id = ? AND ply = ?",
+                (json.dumps({**json.loads(row["detail"]), **_second_look(ply)}), review_id, row["ply"]),
+            )
+    # The key moments and the summary quote the coach.
+    regrade_review(connection, review_id)
+    connection.commit()
+    return True
 
 
 def summarize_review(connection: Any, review_id: str) -> dict[str, Any]:

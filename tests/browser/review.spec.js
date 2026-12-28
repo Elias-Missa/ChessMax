@@ -177,3 +177,113 @@ test("a review can be shared with somebody who has no account", async ({ page, b
   await visitor.reload();
   await expect(visitor.locator("#reviewFormStatus")).toHaveText("This link no longer works.");
 });
+
+test.describe("what a coach sentence can show", () => {
+  // The service worker would fetch the example past the page's own requests.
+  test.use({ serviceWorkers: "block" });
+  test.describe.configure({ timeout: 45000 });
+
+  /** Open the example review with something else to show under one of its moves. */
+  async function openWith(page, index, shows) {
+    await page.route("**/static/vol/sample.json", async (route) => {
+      const data = await (await route.fetch()).json();
+      data.report.plies[index].review.shows = shows;
+      await route.fulfill({ json: data });
+    });
+    await page.goto("/game-review?example");
+    await page.locator("#moveList .move-cell").nth(index).click();
+  }
+  /** Black takes the bishop on f3, and White takes back: moves 8 and 9 of the example. */
+  const TAKES = {
+    kind: "line", fen: "rn1qkbnr/ppp2ppp/3p4/4P3/4P3/5b2/PPP2PPP/RNBQKB1R w KQkq - 0 5",
+    line: ["Qxf3", "dxe5", "Bc4"],
+  };
+  const at = (page, square) => page.locator("#volBoard").evaluate((node, name) => {
+    const board = node.querySelector("cg-board");
+    const piece = [...board.querySelectorAll("piece")].find((p) => p.cgKey === name);
+    return piece ? piece.className.split(" ").slice(0, 2).join(" ") : null;
+  }, square);
+
+  test("the moves behind a reason are played on the large board, and the game comes back", async ({ page }) => {
+    await openWith(page, 7, TAKES);
+    const shown = page.locator("#reviewShows");
+    const evaluation = await page.locator("#evalLabel").textContent();
+    await shown.getByRole("button", { name: "Show the moves" }).click();
+    await expect(shown.locator("[data-step]")).toHaveText(["5.Qxf3", "dxe5", "6.Bc4"]);
+    await expect(shown.locator("[data-step='2']")).toHaveAttribute("aria-current", "", { timeout: 6000 });
+    expect(await at(page, "c4")).toBe("white bishop");
+    await expect(page.locator("#evalLabel")).toHaveText("—"); // it belongs to the game's position
+
+    await shown.locator("[data-step='0']").press("Enter");
+    expect(await at(page, "c4")).toBeNull();
+    await shown.getByRole("button", { name: "Back to the game" }).click();
+    await expect(shown.getByRole("button", { name: "Show the moves" })).toBeFocused();
+    expect(await at(page, "f3")).toBe("black bishop");
+    await expect(page.locator("#evalLabel")).toHaveText(evaluation);
+
+    // Going on in the game stops the moves.
+    await shown.getByRole("button", { name: "Show the moves" }).click();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator("#reviewMoveSan")).toHaveText("5.Qxf3");
+    await page.waitForTimeout(1200);
+    await expect(page.locator("#evalLabel")).not.toHaveText("—");
+  });
+
+  for (const [name, size] of [["a window", { width: 1440, height: 900 }], ["a phone", { width: 390, height: 844 }]]) {
+    test(`without a short reason two positions are compared, in ${name}`, async ({ page }) => {
+      await page.setViewportSize(size);
+      // Black moved, and the example is seen from Black's side.
+      await openWith(page, 7, {
+        kind: "positions", moves: 4,
+        better: { fen: "r2qkbnr/ppp2ppp/2np4/4P3/4P1b1/2N2N2/PPP2PPP/R1BQKB1R b KQkq - 2 5", line: ["Nc6", "Nc3"], chance: 0.43 },
+        played: { fen: "rn1qkbnr/ppp2ppp/3p4/4P3/4P3/5Q2/PPP2PPP/RNB1KB1R b KQkq - 0 5", line: ["Bxf3", "Qxf3"], chance: 0.16 },
+      });
+      const shown = page.locator("#reviewShows");
+      await shown.getByRole("button", { name: "Compare two positions" }).click();
+      await expect(shown).toContainText("Which would you rather play as Black?");
+      await expect(shown.locator("cg-board")).toHaveCount(2);
+      await expect(shown).not.toContainText("%");
+      const boards = await shown.locator("cg-board").evaluateAll((all) => all.map((b) => b.getBoundingClientRect()));
+      expect(boards[0].top).toBe(boards[1].top); // side by side, and large enough to read
+      for (const board of boards) expect(board.width).toBeGreaterThan(130);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+
+      await shown.locator("[data-pick=played]").press("Enter");
+      await expect(shown).toContainText("The other one is better.");
+      await expect(shown.locator("[data-pick=better]")).toContainText("After Nc6: 43%");
+      await expect(shown.locator("[data-pick=played]")).toContainText("After Bxf3: 16%");
+      await shown.locator("[data-step]").first().click();
+      expect(await at(page, "c6")).toBe("black knight");
+      await expect(page.locator("#volBoard")).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => page.evaluate(() => { // and not under the menu
+        const edge = (id) => document.getElementById(id).getBoundingClientRect();
+        return edge("volBoard").top - edge("game-review-subnav").bottom;
+      })).toBeGreaterThanOrEqual(0);
+      await shown.locator("[data-pick=played]").click(); // now it opens the position itself
+      await expect(shown.locator("[aria-current]")).toHaveText("5.Qxf3");
+      expect(await at(page, "f3")).toBe("white queen");
+      await shown.getByRole("button", { name: "Back to the game" }).click();
+      expect(await at(page, "c6")).toBeNull();
+    });
+  }
+});
+
+test("an older full review gets the reasons it lacks", async ({ page }) => {
+  const { game_id: game } = await (await page.request.post("/test/game")).json();
+  let asked = 0;
+  await page.route("**/api/review", (route) => { asked += 1; return route.fulfill({ json: { review_id: game } }); });
+  await page.route("**/api/review/*", async (route) => {
+    const stored = await (await route.fetch()).json();
+    stored.depth_tier = "full";
+    stored.lacks_second_look = !asked;
+    stored.busy = asked === 1;
+    if (asked) asked += 1;
+    if (asked > 2) stored.moves[2].note.coach = "It leaves the pawn on e5 undefended.";
+    await route.fulfill({ json: stored });
+  });
+  await page.goto(`/game-review?game=${encodeURIComponent(game)}&ply=3`);
+  await expect(page.locator("#reviewMoveCoach")).toContainText("Nf3 was better"); // readable while it waits
+  await expect(page.locator("#gameStatus")).toHaveText("Looking for the reasons behind the mistakes…");
+  await expect(page.locator("#reviewMoveCoach")).toHaveText("It leaves the pawn on e5 undefended.");
+  await expect(page.locator("#gameStatus")).toHaveText("");
+});

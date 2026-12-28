@@ -278,7 +278,10 @@ def test_a_tactic_is_read_from_the_engine_lines_and_not_from_its_name() -> None:
             "ply": ply, "is_user_move": mine, "san": pv[0], "delta_w": loss, "win_prob": 0.5,
             "phase": "middlegame", "volatility": 50, "clock_remaining": 60, "time_spent": 3,
             "is_book": 0, "tactic_tags": None, "findability": None,
-            "detail": json.dumps({"fen_before": fen, "top_lines": [{"uci": "a1a2", "san": pv[0], "pv_san": pv}]}),
+            "detail": json.dumps({
+                "fen_before": fen, "move_uci": "a1a2",
+                "top_lines": [{"uci": "a1a2", "san": pv[0], "pv_san": pv}],
+            }),
         }
 
     hanging = "3qk3/8/8/8/8/8/3R4/4K3 {} - - 0 1"

@@ -128,7 +128,7 @@ const reset = (m) => Object.assign(s, {
 });
 
 async function explain(m, answer, praise = "") {
-  const line = (moves) => escapeHtml(sanText(sanLine(chessAt(m.fen), moves.slice(0, 4))));
+  const line = (moves) => escapeHtml(sanText(sanLine(chessAt(m.fen), moves)));
   feedback.className = "feedback";
   feedback.innerHTML = `<p>${escapeHtml([praise, answer.says].filter(Boolean).join(" "))}</p>
     <p class="hint">You played ${escapeHtml(m.played_san)}${pace(m)}.${m.usual_seconds == null ? ""
@@ -153,7 +153,7 @@ feedback.addEventListener("click", (event) => {
 
 async function replay(line) {
   const { visit, chess } = s;
-  await playLine(chess, line.slice(0, 4), {
+  await playLine(chess, line, {
     still: () => visit === s.visit && chess === s.chess && s.stage === "why" && isShowing("debrief"),
     onStep: (move) => { s.lastMove = lastOf(uciOf(move)); s.shapes = []; },
   });

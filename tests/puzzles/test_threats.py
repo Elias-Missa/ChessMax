@@ -143,10 +143,12 @@ def test_older_mistakes_are_sorted_from_their_stored_review(
             "INSERT INTO reviews (review_id, user_id, game_id, user_color, depth_tier, status, progress) "
             "VALUES ('r', 1, 'chesscom:u1', 'black', 'quick', 'complete', 1)"
         )
-        for number, fen, line in (
-            (first, SCHOLAR, ["g6"]), (first + 1, after(SCHOLAR, "g8f6"), ["Qxf7#"]),
+        for number, fen, move, line in (
+            (first, SCHOLAR, "g8f6", ["g6"]), (first + 1, after(SCHOLAR, "g8f6"), "h5f7", ["Qxf7#"]),
         ):
-            detail = {"fen_before": fen, "top_lines": [{"san": line[0], "pv_san": line}]}
+            detail = {
+                "fen_before": fen, "move_uci": move, "top_lines": [{"san": line[0], "pv_san": line}],
+            }
             connection.execute(
                 "INSERT INTO review_moves (review_id, ply, san, is_user_move, phase, detail) "
                 "VALUES ('r', ?, 'x', 0, 'opening', ?)",

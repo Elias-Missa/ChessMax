@@ -32,7 +32,7 @@ from core.evaluation import win_prob_cp
 from core.grading import INACCURACY_MIN, MISTAKE_MIN, is_blunder
 from server import when
 from server.findings import (
-    CRITICAL_VOLATILITY, MOVE_WINDOWS, QUIET_VOLATILITY, WINNING_WIN_PROB, Game,
+    CRITICAL_VOLATILITY, MOVE_WINDOWS, QUIET_VOLATILITY, WINNING_WIN_PROB, Game, Move,
     build_findings, by_id, daypart, leaks, read_moves, strengths,
 )
 from server.game_shape import game_shape, lost_on_time
@@ -258,9 +258,10 @@ def performance_rating(
 def build_game_facts(
     game_rows: list[Any],
     moves_by_review: dict[str, list[Any]],
-    zone: tzinfo = timezone.utc,
+    zone: tzinfo,
+    read: dict[str, list[Move]],
 ) -> list[dict[str, Any]]:
-    """One rich row per analyzed game.
+    """One rich row per analyzed game. ``read`` holds its moves (``read_moves``).
 
     This is the client's filtering substrate: every dashboard aggregate that can
     be recomputed at game granularity is derived from these rows, so the
@@ -428,9 +429,7 @@ def build_game_facts(
         theirs = castle_side(opp_moves)
         moment = when.parse(row["played_at"])
         hour = moment.astimezone(zone).hour if moment else None
-        slide = (
-            slide_start(read_moves(all_moves, color)) if outcome == "loss" else None
-        )
+        slide = slide_start(read[rid]) if outcome == "loss" else None
 
         # What kind of position was this? The centre the middlegame was played
         # in and the endgame it turned into are the two axes a study plan can
@@ -1372,12 +1371,18 @@ def compute_pro_metrics(
     pairs each fact row with its parsed moves for whoever needs both.
     """
 
-    facts = build_game_facts(game_rows, moves_by_review, zone)
+    read = {
+        str(row["review_id"]): read_moves(
+            moves_by_review.get(str(row["review_id"]), []), row["user_color"] or "white"
+        )
+        for row in game_rows
+    }
+    facts = build_game_facts(game_rows, moves_by_review, zone, read)
     controls = {str(row["review_id"]): row["time_control"] for row in game_rows}
     games = [
         Game(
             fact=fact,
-            moves=read_moves(moves_by_review.get(fact["review_id"], []), fact["user_color"]),
+            moves=read[fact["review_id"]],
             low_clock=low_clock_seconds(controls.get(fact["review_id"])),
         )
         for fact in facts

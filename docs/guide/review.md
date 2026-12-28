@@ -7,8 +7,22 @@
 - **Who moved is read from the position**, never from the ply number: a game may start from a set-up position with Black to move.
 - Phases come from the board (`core/phases.py`) and never go backwards. Openings and book moves come from the Lichess list (`core/openings.py`, `core/constants/openings.tsv`), by position, so move order does not matter.
 - `core/clocks.py` reads the clocks; time spent adds the increment back.
-- `core/coach.py` writes one sentence per bad move, only from the board and stored lines. `server/tactic_tags.py` names a tactic only when the main line plays it out.
-- **`GRADING_VERSION`** (`server/reviews.py`) is stored on each review. Raise it when a grading rule changes: `ensure_graded` then grades old reviews again from stored numbers, without an engine.
+- `server/tactic_tags.py` names a tactic only when the main line plays it out.
+- **`GRADING_VERSION`** (`server/reviews.py`) is stored on each review. Raise it when a grading rule or the coach's reading of a line changes: `ensure_graded` then grades old reviews again from stored numbers, without an engine.
+
+## Why a move was a mistake
+
+`core/coach.py` writes the sentence under a move, only from the board and from engine lines. What was measured is in [`measurement.md`](measurement.md).
+
+- **A mistake gets a reason only when its lines prove one** (`reasons`): a mate the engine shows, a piece that falls at once, or a gain that both looks show. The gain has to be worth a third of the loss, and must not be there after the other move too. Everything else reads "Nf3 was better, but not for one short reason."
+- **A line is read only at its quiet points** (`core/lines.py`), where nobody is in check and the next move takes nothing. The earliest gain that stays to the end counts. An engine's line stops where its search did, often in the middle of an exchange, so its last position says little.
+- **The second look** (`chess_vol/second_look.py`) searches the better move and the answer to the move played once more each, and plays both on to a quiet end. Quick reviews do it at depth 12 for moves that lost 10 points or more, full ones at depth 16 from 5 points.
+- An even trade is no gain: what the move played only takes back is left out (`_evens_a_trade`), and a better move that takes back "would win back the knight".
+- **The moves shown end where the pieces named have fallen** (`Balance.until`, `proof`), so that the text and the board agree.
+- A weak king or a bad piece is never given as a reason. Of the positional signs that were tried, only losing the right to castle passed.
+- Without a reason, a full review compares: `detail.positions` holds where both moves lead after equally many moves. A pair is kept only when it is a mistake's worth apart.
+- **A tactic is a mate or two pawns' worth** (`MIN_GAIN`). The report, the practice cards and "Is this safe?" count from there, while a reason can be a single pawn. They read `detail.tactics`, which the second look stores, through `findings.tactics_of`.
+- An older review gets its second look when the game is opened, or comes up again in a sync or a report (`reviews.add_second_look`). `GET /api/review/{id}` has `lacks_second_look`, and `busy` while a job is still writing to it.
 
 ## Storage
 
@@ -26,10 +40,11 @@
 
 ## The page (`frontend/vol/`)
 
-`app.js` is the review, `board.js` the board and bars, `game.js` one shape for every game (stored, streamed or example), `editor.js`, `library.js`, `chart.js`, `arrows.js`, `explain.js`, `why.js`.
+`app.js` is the review, `board.js` the board and bars, `game.js` one shape for every game (stored, streamed or example), `shows.js` what a coach sentence can show, `editor.js`, `library.js`, `chart.js`, `arrows.js`, `explain.js`, `why.js`.
 
 - An open game keeps its address: `/game-review?game=ID&ply=N` (1-based, as stored). Links from other pages use it, or `ChessMax.openReview`.
 - A stored quick review is shown at once and replaced by the full one when it arrives. So `game` can change under a click handler: compare `gameId`, not the object.
+- `shows.js` plays the moves behind a sentence on the large board, or offers two positions to choose between, in random order. **While `isShowing()`, nothing about the game's own position may be painted**; `select` brings the game back.
 - `ChessMax.reviewPgn(pgn)` is the one PGN loader. It honours a `[FEN]` header.
 - **The findability panel scores the best move, not the move played.** The panel names that move and the board draws it in the same colour. `#findModeSelect` decides when it shows.
 - Findability is `null` when it does not apply (forced or decided positions, quick reviews, no human model). `0` means only an engine finds it.

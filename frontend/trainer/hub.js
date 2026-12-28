@@ -6,7 +6,7 @@ import { untilText } from "./practice.js";
 const MODES = [
   ["practice", "/training/practice", "Practice", "Everything you missed, back when it is due.", 10],
   ["debrief", "/training/debrief", "Debrief", "The moves that decided your last game, and why you played them.", 2],
-  ["safe", "/training/safe", "Is This Safe?", "A move from your games. Does it lose something? Decide before you play it.", 10],
+  ["safe", "/training/safe", "Is This Safe?", "A move is about to be played. Does it lose something? Look before you answer.", 10],
   ["mistakes", "/training/mistakes", "Your Mistakes", "Positions from your own games, as puzzles.", 10],
   ["threats", "/training/mistakes?tactics=allowed", "What Are They Threatening?", "Tactics that got through in your own games. Find them first, then stop them.", 10],
   ["plans", "/training/plans", "Middlegame Plans", "What to do with the pawns your openings give you, shown by masters.", 15],

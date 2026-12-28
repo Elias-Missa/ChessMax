@@ -14,6 +14,7 @@ import {
   streamedReview, waitForReview,
 } from "./game.js";
 import { showLibrary } from "./library.js";
+import { isShowing, offerShows, stopShowing } from "./shows.js";
 import { showWhy } from "./why.js";
 
 const { api, escapeHtml, play, readMove } = window.ChessMax;
@@ -52,6 +53,7 @@ function save(key, value) {
 
 window.__volShow = (name, query) => {
   const changed = tab !== name;
+  if (changed) stopShowing();
   tab = name;
   document.body.dataset.tab = name;
   for (const el of root.querySelectorAll("[data-for]")) el.classList.toggle("hidden", el.dataset.for !== name);
@@ -117,14 +119,16 @@ function update(next, side = color) {
   color = side;
   if (turned) board.orientation(color);
   paintGame();
-  if (retry) return;
+  if (retry || isShowing()) return;
   select(Math.max(0, Math.min(index, game.plies.length - 1)));
 }
 
 function progress(text) {
   return (done) => {
-    byId("reviewProgress").value = done;
-    say(`${text} ${percent(done)}`);
+    // Without a value the bar shows that something is going on, and no more.
+    if (done === null) byId("reviewProgress").removeAttribute("value");
+    else byId("reviewProgress").value = done;
+    say(done === null ? "Looking for the reasons behind the mistakes…" : `${text} ${percent(done)}`);
   };
 }
 
@@ -173,9 +177,11 @@ function reviewText(text, side) {
   return true;
 }
 
-/** Only the full analysis has the human side, so a quick one is replaced. */
+/** Only the full analysis has the human side, and an older one lacks the reasons. */
+const isPartial = () => game.tier !== "full" || game.lacksReasons;
+
 async function upgrade(signal) {
-  if (game.tier !== "full") {
+  if (isPartial()) {
     const full = await storedReview(game.pgn, color, "full", { signal, gameId: game.gameId, onProgress: progress("Quick result shown. Full analysis…") });
     signal.throwIfAborted();
     update(fromStored(full));
@@ -202,7 +208,7 @@ async function openStored(gameId, ply) {
     begin(fromStored(review), review.user_color === "black" ? "black" : "white");
     select(ply ? ply - 1 : 0);
     say("");
-    if (game.tier !== "full") void watch((mine) => upgrade(mine.signal));
+    if (isPartial()) void watch((mine) => upgrade(mine.signal));
   } catch (error) {
     byId("reviewFormStatus").textContent = error.message;
     say(error.message);
@@ -451,6 +457,7 @@ function paintCard(ply) {
     badge.textContent = style?.label || review.label;
   }
   byId("reviewMoveCoach").textContent = review?.coach || "";
+  offerShows(ply, color, leaveGame, () => select(index));
   byId("reviewMoveEval").textContent = ply.san.endsWith("#") ? "Checkmate" : evalText(ply.evalAfter, ply.mateAfter);
   byId("reviewMoveWin").textContent = review?.before == null ? "—" : `${percent(review.before)} → ${percent(review.after)}`;
   byId("reviewMoveAccuracy").textContent = review?.accuracy == null ? "—" : `${Math.round(review.accuracy)}%`;
@@ -510,9 +517,18 @@ function arrowsFor(ply) {
   return arrows;
 }
 
+/** The large board shows something else for a while, so nothing about the game's
+ * position may stay beside it. */
+function leaveGame() {
+  clearOverlays();
+  showEval(null, null);
+  showHumanEval(null);
+  showVolatility(null);
+}
+
 function paintOverlays() {
   const ply = game?.plies[index];
-  if (!ply || retry) { clearOverlays(); return; }
+  if (!ply || retry || isShowing()) { clearOverlays(); return; }
   drawArrows(arrowsFor(ply), orientation());
   const badge = byId("reviewBoardOverlay");
   if (ply.review) Look.renderBoardOverlay(badge, ply.review.label, ply.uci.slice(2, 4), orientation());
@@ -549,7 +565,7 @@ async function paintPieceValues(fen) {
       return;
     }
   }
-  if (game?.plies[index]?.fenAfter !== fen || retry || tab !== "game") return;
+  if (game?.plies[index]?.fenAfter !== fen || retry || isShowing() || tab !== "game") return;
   layer.classList.remove("hidden");
   layer.innerHTML = pieceValues.get(fen).pieces.map((piece) => {
     const at = Look.squareToOverlayPosition(piece.square, orientation());
@@ -565,6 +581,7 @@ async function paintPieceValues(fen) {
 function startRetry(at) {
   const ply = game.plies[at];
   if (index !== at) select(at);
+  stopShowing();
   retry = { index: at, done: false, missed: false };
   clearOverlays();
   root.classList.add("is-retrying"); // the summary names the answer
@@ -718,7 +735,7 @@ window.addEventListener("resize", () => {
   if (tab === "game" && game) { paintOverlays(); resizeChart(); }
 });
 
-const repaint = () => { if (game && index >= 0 && !retry) { paintCard(game.plies[index]); paintOverlays(); } };
+const repaint = () => { if (game && index >= 0 && !retry) select(index); };
 byId("findModeSelect").value = saved("cvb.findability.mode", "always");
 byId("findModeSelect").addEventListener("change", (event) => { save("cvb.findability.mode", event.target.value); repaint(); });
 byId("arrowToggleGame").checked = saved("chessmax.review.arrows", "1") === "1";

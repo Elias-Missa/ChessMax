@@ -152,6 +152,7 @@ def run_insights(
     window_days: int,
     time_class: str,
     engine: Any,
+    engines: list[Any] | None = None,
     analysis_fn: Callable[..., Any] | None = None,
     maia_topk_fn: Callable[[str], list[str] | None] | None = None,
     volatility_fn: Callable[[str], float | None] | None = None,
@@ -165,7 +166,10 @@ def run_insights(
     policy_fn: Callable[..., Any] | None = None,
     rated_only: bool = False,
 ) -> dict[str, Any]:
-    """Execute one immutable Insights run (shallow tier + Mistakes bridge)."""
+    """Execute one immutable Insights run (shallow tier + Mistakes bridge).
+
+    ``engines`` is a pool to walk each game on; it includes ``engine``.
+    """
 
     emit = on_event or (lambda _e, _p: None)
     cancelled = is_cancelled or (lambda: False)
@@ -275,7 +279,7 @@ def run_insights(
 
         result = review_games(
             connection, user_id=user_id, source=source, games=games, engine=engine,
-            on_game=after_game, is_cancelled=cancelled,
+            engines=engines, on_game=after_game, is_cancelled=cancelled,
         )
         review_ids = result.review_ids
         analyzed = len(result.new_ids)

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -18,6 +18,7 @@ from typing import Any
 from pipeline import ingest
 from server import game_identity
 from server.reviews import (
+    add_second_look,
     analyze_and_store,
     create_pending_review,
     find_review,
@@ -65,10 +66,14 @@ def review_games(
     source: str,
     games: ingest.Games,
     engine: Any,
+    engines: Sequence[Any] | None = None,
     on_game: Callable[[int, str, dict[str, Any], Reviewed], None] | None = None,
     is_cancelled: Callable[[], bool] = lambda: False,
 ) -> Reviewed:
-    """Quick-review every game that has no finished review yet."""
+    """Quick-review every game that has no finished review yet.
+
+    ``engines`` is a pool to walk each game on; it includes ``engine``.
+    """
 
     out = Reviewed()
     for index, (pgn, meta) in enumerate(games):
@@ -84,6 +89,7 @@ def review_games(
             if known is not None:
                 if known["user_color"] != color:
                     regrade_review(connection, str(known["review_id"]), user_color=color)
+                add_second_look(connection, str(known["review_id"]), engines or [engine])
                 out.review_ids.append(str(known["review_id"]))
             else:
                 rating = _int_or_none(meta.get("user_rating"))
@@ -93,7 +99,7 @@ def review_games(
                 )
                 analyze_and_store(
                     connection, review_id=review_id, pgn=pgn, user_color=color,
-                    depth_tier="shallow", engine=engine, user_rating=rating,
+                    depth_tier="shallow", engine=engine, engines=engines, user_rating=rating,
                 )
                 out.review_ids.append(review_id)
                 out.new_ids.append(review_id)

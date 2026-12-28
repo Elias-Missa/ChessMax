@@ -34,6 +34,8 @@ WAIT_DAYS = 7
 TALLY_DAYS = 60
 #: Winning chances outside this range before or after a mistake: it changed little.
 DECIDED = 0.10
+#: Half-moves of a line that are played, unless the review's sentence rests on more.
+SHOWN = 4
 
 REASONS = {
     "unseen": "I didn’t see it",
@@ -148,10 +150,29 @@ class _Moves:
         self.rows, self.moves = rows, moves
         self._notes: list[dict[str, Any] | None] | None = None
 
-    def says(self, index: int) -> str:
+    def note(self, index: int) -> dict[str, Any]:
         if self._notes is None:
             self._notes = move_notes(self.rows)
-        return str((self._notes[index] or {}).get("coach") or "")
+        return self._notes[index] or {}
+
+    def lines(self, index: int) -> tuple[list[str], list[str]]:
+        """The better move, and the best answer to the one played, each with what
+        follows. The answer counts even when the opponent missed it in the game."""
+
+        detail = json.loads(self.rows[index]["detail"])
+        again = detail.get("again")
+        if again:
+            return (
+                threats.line_uci(detail["fen_before"], {"pv_san": again["best"]}),
+                threats.answer_uci(detail, again["reply"]),
+            )
+        reply: list[str] = []
+        if index + 1 < len(self.rows) and self.moves[index + 1].ply == self.moves[index].ply + 1:
+            reply = next(iter(self.good(index + 1).values()), [])
+            whole = [self.moves[index].uci, *reply]
+            if len(threats.line_san(str(self.moves[index].fen), whole)) < len(whole):
+                reply = []
+        return next(iter(self.good(index).values())), reply
 
     def good(self, index: int) -> dict[str, list[str]]:
         """First moves as good as the best one, from the stored lines, with each line."""
@@ -192,20 +213,18 @@ def _moment(row: sqlite3.Row, moves: _Moves) -> dict[str, Any] | None:
 
 
 def _answer(moves: _Moves, index: int) -> dict[str, Any]:
-    best = next(iter(moves.good(index).values()))
-    move = moves.moves[index]
-    # Compare what the opponent could do, even if they missed it in the game.
-    punish = []
-    if index + 1 < len(moves.rows) and moves.moves[index + 1].ply == move.ply + 1:
-        reply = next(iter(moves.good(index + 1).values()), [])
-        candidate = [move.uci, *reply[:3]]
-        if reply and len(threats.line_san(move.fen, candidate)) == len(candidate):
-            punish = candidate
+    """What the review says about a move, and both lines as far as that needs them."""
+
+    move, note = moves.moves[index], moves.note(index)
+    best, reply = moves.lines(index)
+    proof = note.get("shows") or {}
+    needed = len(proof.get("line") or [])
+    of_best = bool(needed) and proof["fen"] == chess.Board(move.fen).fen()
     return {
-        "punish_uci": punish,
-        "best_uci": best[0], "best_san": moves.moves[index].best_san,
-        "line_uci": best[:len(threats.line_san(str(moves.moves[index].fen), best))],
-        "says": moves.says(index),
+        "punish_uci": [move.uci, *reply[: max(SHOWN - 1, 0 if of_best else needed)]] if reply else [],
+        "best_uci": best[0], "best_san": move.best_san,
+        "line_uci": best[: max(SHOWN, needed if of_best else 0)],
+        "says": note.get("coach") or "",
     }
 
 
@@ -262,7 +281,7 @@ def try_move(
             (int(right), int(shown), row["id"]),
         )
         if shown:
-            _keep(connection, user_id, row, played, next(iter(moves.good(index).values())))
+            _keep(connection, user_id, row, played, moves.lines(index)[0])
     return {"right": right, "answer": _answer(moves, index) if shown else None}
 
 

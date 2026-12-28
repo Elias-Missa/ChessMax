@@ -110,7 +110,7 @@ Styling traps, each paid for once:
 | `CHESS_TRAINER_DB` | `data/trainer.db` | SQLite file |
 | `STOCKFISH_PATH` | found automatically | Stockfish binary |
 | `CHESS_TRAINER_ENGINES` | half the cores, at most 3 | Stockfish processes for the trainer |
-| `CHESS_REVIEW_ENGINES` | half the cores, at most 6 | Stockfish processes for one review |
+| `CHESS_REVIEW_ENGINES` | half the cores, at most 6 | Stockfish processes for one review, and for the games of a report |
 | `LICHESS_API_TOKEN` | none | Sent to the Lichess opening explorer when it asks for one |
 | `CHESS_TRAINER_LC0` | `lc0` (or `data/lc0.exe`) | lc0 binary for Maia |
 | `CHESS_TRAINER_MAIA_WEIGHTS_DIR` | `data/maia_weights` | Maia weights |

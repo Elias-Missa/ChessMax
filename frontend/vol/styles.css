@@ -2003,6 +2003,36 @@ body[data-tab="game"] .board-stage {
 .review-move-coach { margin-top: 8px; }
 .review-move-coach:empty { display: none; }
 
+/* The moves behind a sentence, or two positions to choose between. */
+.review-shows { margin-top: 10px; }
+#vol-root .review-shows > .btn { padding: 8px 14px; }
+.review-shows p { margin-top: 10px; }
+.shows-line { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
+.shows-line button {
+  min-height: 34px;
+  padding: 4px 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-1);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.shows-line button:hover { background: var(--surface-3); }
+.shows-line button[aria-current] { background: rgba(129, 182, 76, 0.22); font-weight: 700; }
+.shows-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.shows-pair button {
+  min-width: 0;
+  padding: 6px;
+  background: var(--surface-2);
+  border: 2px solid var(--border-2);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.shows-pair button:hover { border-color: var(--border-3); }
+.shows-pair button[aria-pressed="true"] { border-color: var(--fg-2); }
+.shows-pair button.is-better { border-color: var(--green); }
+.shows-pair .cg-wrap { display: block; position: relative; width: 100%; aspect-ratio: 1; pointer-events: none; }
+.shows-pair [data-name] { display: block; margin-top: 6px; font-variant-numeric: tabular-nums; }
+
 .review-move-metrics {
   display: grid;
   grid-template-columns: repeat(4, auto);

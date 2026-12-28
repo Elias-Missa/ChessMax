@@ -11,8 +11,9 @@ const s = { q: null, chess: null, stage: "wait", lastMove: undefined, shapes: []
 el("view-safe").innerHTML = `
   <div class="card mode-header-card">
     <div class="mode-title-row"><h3>Is this safe?</h3><span class="streak-badge" id="safe-streak"></span></div>
-    <p class="mode-desc">The arrow is a move somebody played in one of your games. Does it lose material or allow mate?
-      Look at every capture, check and threat the other side has after it.</p>
+    <p class="mode-desc">The arrow is the move about to be played. Does it lose material or allow mate?
+      Look at every capture, check and threat the other side has after it. The moves come from your own games,
+      by either side, and from puzzle positions when there are none left.</p>
   </div>
   <div class="card">
     <p class="mode-status" id="safe-status" data-status aria-live="polite">Loading…</p>
@@ -150,7 +151,8 @@ async function finish(good, text, r) {
   feedback.innerHTML = `<p>${escapeHtml(r.says)}</p>${game
     ? `<p class="hint">${game.mine ? "You" : escapeHtml(game.opponent || "Your opponent")} played ${escapeHtml(q.move_san)}${
       game.mine ? ` against ${escapeHtml(game.opponent || "an opponent")}` : " against you"}.
-      <a href="/game-review?game=${encodeURIComponent(game.game_id)}&ply=${game.ply}">Open the game</a></p>` : ""}`;
+      <a href="/game-review?game=${encodeURIComponent(game.game_id)}&ply=${game.ply}">Open the game</a></p>`
+    : '<p class="hint">From a puzzle position, not from your games.</p>'}`;
   s.chess = chessAt(q.fen);
   play(s.chess, q.move_uci);
   s.lastMove = lastOf(q.move_uci);

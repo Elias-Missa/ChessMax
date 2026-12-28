@@ -26,7 +26,7 @@ One spaced-repetition queue for missed puzzles, mistakes from games, repertoire 
 
 ## Your own tactics (`server/threats.py`)
 
-Every mistake is in one set: `allowed` (the answer to it won material or mated), `missed` (the best move did) or `other`. The reading is the report's (`findings.tactic_of`), from stored engine lines; a mistake without a stored review is sorted by a short search when its set is opened. `/training/mistakes?tactics=allowed` opens one set.
+Every mistake is in one set: `allowed` (the answer to it won material or mated), `missed` (the best move did) or `other`. The reading is the report's (`findings.tactics_of`), from stored engine lines; a mistake without a stored review is sorted by a short search when its set is opened. `/training/mistakes?tactics=allowed` opens one set.
 
 **An allowed tactic is asked in two steps**: play it for the opponent, then play a move that stops it. Both must be right for the card to count, and `practice_cards.step` is `ASKING` during the first.
 
@@ -60,11 +60,11 @@ Each skill in the player's reviewed games, before their first drill of it and si
 
 ## Is this safe? (`server/safe_moves.py`)
 
-A move really played in the player's games, by either side: is it safe? `unsafe` is a mistake whose best answer won material or mated, and has to be proved by playing that answer; `safe` cost at most a good move's worth. Moves in between are never asked. Safe ones are chosen where something looks wrong, or the kind of move would give the answer away. Without games, an engine makes questions from the puzzle bank.
+A move really played in the player's games, by either side: is it safe? `unsafe` is a mistake whose best answer won material or mated, and has to be proved by playing that answer; `safe` cost at most a good move's worth. Moves in between are never asked. Safe ones are chosen where something looks wrong, or the kind of move would give the answer away. When no move from the games is left, an engine makes questions from the puzzle bank, and the page says which of the two it was.
 
 ## Debrief (`server/debrief.py`)
 
-Up to three moments of a game from the last seven days: find the better move, then say why the other one was played. The reasons are the player's own words, so they are shown as "you said" and never as a finding. Each named reason leads to one habit and one exercise (`ADVICE`), and no two share an exercise. "I didn't see it" leads to the player's own positions of the kind missed there, allowed or missed (`_unseen`), or to the puzzles while there are none. Before an answer, hide the original move and arrows. Afterwards, `punish_uci` shows the game move followed by a legal engine reply where available.
+Up to three moments of a game from the last seven days: find the better move, then say why the other one was played. The reasons are the player's own words, so they are shown as "you said" and never as a finding. Each named reason leads to one habit and one exercise (`ADVICE`), and no two share an exercise. "I didn't see it" leads to the player's own positions of the kind missed there, allowed or missed (`_unseen`), or to the puzzles while there are none. Before an answer, hide the original move and arrows. Afterwards, `punish_uci` shows the game move followed by the best reply, where one is known. Both lines come from the second look and go as far as the review's sentence needs.
 
 The king safety exercise is in `server/king_safety.py` and `frontend/today/lesson.js`. Keep example IDs stable because first answers are keyed to them. See [the personal training roadmap](../personal-training.md) for the measurement rules.
 

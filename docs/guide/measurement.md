@@ -26,6 +26,25 @@ Unmeasured constants are marked PLACEHOLDER in their JSON file.
 
 **Quick reviews are deep enough for blunders.** At depth 10 they found 23 of the 24 blunders of a full review (485 moves of 12 generated games). `--mode tiers` repeats that on real games.
 
+## Reasons for mistakes (`core/coach.py`, `chess_vol/second_look.py`)
+
+Measured on 408 mistakes and 144 harmless moves (at most 2 points lost) from quick reviews of 300 rapid games, most of whose players are rated 1460 to 1680. A reason *holds* when its first move, searched again to depth 17 and played to a quiet end, still wins what was claimed, give or take a pawn.
+
+| | Mistakes with a reason | Reasons that hold | Harmless moves that would get one |
+|---|---|---|---|
+| Before: first lines only, from two pawns | 35% | 88% of 145 | 8% |
+| First lines only, today's rule | 11% | 98% of 43 | 0% |
+| **Quick review with its second look** | **47%** | **93% of 191** | **3%** |
+| The same on 60 games not used to choose the rule (311 mistakes) | 50% | 95% of 161 | 5% of 199 |
+| Full review with its second look (69 mistakes) | 46% | 94% of 31 | not measured |
+
+- **More than about 60% is not to be had.** Even when both lines are searched deeply, 56% of the mistakes lose material or a mate within eight half-moves and 62% within ten, and the longer window also fits 14% of harmless moves. What is left is positional, or takes longer than anybody would call a reason.
+- **The old sentences named the wrong pieces in 97 of 128 cases**, because they added up pawns: a knight for a pawn was "two pawns". Now 776 of 776 named gains match the pieces on the board at the end of the moves shown.
+- Depth 12, 14 and 16 did equally well for the second look of a quick review, at 150, 270 and 640 ms a mistake. After a full review depth 16 found the most (12: 36%, 14: 42%, 16: 46%).
+- **Positional signs, against 1,720 harmless moves.** A sign that is k times as common on mistakes is there by chance about once in k. Losing the right to castle: 11.8 times, and 95% of the 37 cases both looks agreed on held, so it is a reason. Not used: twenty moves fewer (3.6), a reply that attacks something bigger (2.6), the bishop pair (2.6), several checks (2.5), doubled or isolated pawns (2.1).
+- **Two positions to compare**: after four half-moves the better one is ahead by a mistake's worth in 62% of 216 pairs. Only such pairs are shown.
+- Repeat it on your own games with `python -m chess_vol.calibrate_review --mode reasons --pgn games.pgn`. On 24 of these 300 games it gave 45%, 92% of 62 and 4% of 80.
+
 ## Contextual piece values (`core/piece_values.py`)
 
 **A piece is worth what the position loses without it.** Remove it, re-search, and the eval drop is that piece's value *in this position* — no hand-weighted mobility/king-safety sum (that is the classical eval, which took a decade to tune and cannot be validated). `core/piece_features.py` supplies the *explanation* ("outpost", "trapped", "protected_passer") but never the number. `compute_piece_values(board, engine, ...)` takes any `core.volatility.EngineLike`, so wrapping it in `server/position_cache.py:CachingEngine` makes every probe Zobrist-cached for free.

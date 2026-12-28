@@ -126,6 +126,12 @@ class FakeEngine:
     def call_count(self) -> int:
         return len(self.calls)
 
+    @property
+    def walked(self) -> int:
+        """Searches of the walk through a game. All others ask for one line only."""
+
+        return sum(multipv > 1 for _, _, multipv in self.calls)
+
 
 def evals_to_infos(
     evals: list[int | str],

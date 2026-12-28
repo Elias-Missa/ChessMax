@@ -1,7 +1,7 @@
 """Tactics from the player's own games: the ones missed and the ones allowed.
 
 A mistake is ``missed`` when the best move won material or mated, and ``allowed``
-when the answer to the move played did (``findings.tactic_of``, the same reading
+when the answer to the move played did (``findings.tactics_of``, the same reading
 the report uses). An allowed one asks two things: find it for the opponent, then
 play a move that stops it. Which question comes first depends on the board:
 
@@ -24,7 +24,7 @@ from typing import Any
 import chess
 
 from core.coach import does, is_tactic, read_line, taken_by
-from server.findings import tactic_of
+from server.findings import tactics_of
 
 logger = logging.getLogger("server.threats")
 
@@ -65,14 +65,20 @@ def line_san(fen: str, line: Sequence[str]) -> list[str]:
 
 
 def of_details(
-    detail: dict[str, Any], after: dict[str, Any] | None
+    detail: dict[str, Any], next_detail: dict[str, Any] | None
 ) -> tuple[str, list[str]]:
     """``(set, the opponent's line)`` from two neighbouring stored review moves."""
 
-    kind = tactic_of(detail, after) or OTHER
-    if kind != ALLOWED or after is None:
-        return kind, []
-    return kind, line_uci(after.get("fen_before"), (after.get("top_lines") or [{}])[0])
+    tactic = next(iter(tactics_of(detail, next_detail)), None)
+    if tactic is None or tactic.kind == MISSED:
+        return tactic.kind if tactic else OTHER, []
+    return ALLOWED, answer_uci(detail, tactic.line)
+
+
+def answer_uci(detail: dict[str, Any], line: Sequence[str]) -> list[str]:
+    """A line that answers a stored move, as UCI."""
+
+    return line_uci(after(detail["fen_before"], detail["move_uci"]), {"pv_san": line})
 
 
 def _search(fen: str, analyzer: AnalysisFn) -> list[str]:
@@ -208,17 +214,19 @@ def question(
     if row["tactic"] != ALLOWED or not row["threat"]:
         return None
     if row["standing"]:
-        form, fen, line = "threat", passed(row["fen"]), str(row["standing"]).split()
-        took = 0
+        form, line = "threat", str(row["standing"]).split()
+        fen = start = passed(row["fen"])
+        played = None
     else:
         form, line = "allows", str(row["threat"]).split()
-        fen = after(row["fen"], row["user_actual_move"])
-        took = taken(row["fen"], row["user_actual_move"])
+        fen, start = after(row["fen"], row["user_actual_move"]), row["fen"]
+        played = chess.Move.from_uci(row["user_actual_move"])
     sans = line_san(fen, line) if fen else []
     if not sans:
         return None
     return {
-        "form": form, "fen": fen, "line": line[:len(sans)], "says": does(chess.Board(fen), sans, took),
+        "form": form, "fen": fen, "line": line[:len(sans)],
+        "says": does(chess.Board(start), sans, played),
         "move_uci": row["user_actual_move"],
         "move_san": line_san(row["fen"], [row["user_actual_move"]])[0],
     }
@@ -252,6 +260,6 @@ def ask_payload(asked: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 __all__ = [
-    "ALLOWED", "MISSED", "OTHER", "SETS", "after", "ask_payload", "by_engine", "line_san", "line_uci",
+    "ALLOWED", "MISSED", "OTHER", "SETS", "after", "answer_uci", "ask_payload", "by_engine", "line_san", "line_uci",
     "of_details", "passed", "question", "sort_some", "sort_stored", "taken", "wins",
 ]

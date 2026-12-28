@@ -112,6 +112,29 @@ def test_from_the_better_move_to_the_takeaway(client, connection):
     assert [tuple(c) for c in cards] == [("a2a4", "review")] * 2
 
 
+def test_the_lines_go_as_far_as_the_sentence_needs(client, connection):
+    _game(connection, {3: 15})
+    row = connection.execute("SELECT detail FROM review_moves WHERE ply = 3").fetchone()
+    detail = json.loads(row["detail"])
+    detail.update(
+        fen_before="r1bqkbnr/pppp1pp1/2n4p/6N1/3pP3/8/PPP2PPP/RNBQKB1R w KQkq - 0 5",
+        move_uci="g5f7", eval_cp=110,
+        top_lines=[{"uci": "g5f3", "san": "Nf3", "eval_cp": 110, "pv_san": ["Nf3", "Bc5"]}],
+        again={
+            "best": ["Nf3", "Nf6", "e5", "Qe7", "Qe2"],
+            "reply": ["Kxf7", "Bc4+", "d5", "Bxd5+", "Kg6", "O-O", "Kh7"],
+        },
+    )
+    connection.execute(
+        "UPDATE review_moves SET classification = 'mistake', detail = ? WHERE ply = 3", (json.dumps(detail),))
+    connection.commit()
+    moment, = client.get("/api/debrief/game?game=g1").json()["moments"]
+    answer = client.post(f"/api/debrief/{moment['id']}/move", json={}).json()["answer"]
+    assert answer["says"].startswith("It lets Kxf7 win a knight for two pawns. Nf3 was better.")
+    assert answer["punish_uci"] == ["g5f7", "e8f7", "f1c4", "d7d5", "c4d5", "f7g6"], "the second pawn falls"
+    assert answer["line_uci"] == ["g5f3", "g8f6", "e4e5", "d8e7"]
+
+
 def test_not_sure_gives_no_advice(client, connection):
     _game(connection, {3: 30})
     moment = client.get("/api/debrief/game?game=g1").json()["moments"][0]["id"]

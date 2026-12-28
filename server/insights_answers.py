@@ -548,19 +548,16 @@ def _low(race: dict[str, Any]) -> str:
 def _time(report: _Report) -> dict[str, Any]:
     clock, rushed = by_id(report.findings, "clock"), by_id(report.findings, "rushed")
     spread = by_id(report.findings, "time_allocation")
-    words = {
-        "clock": "You run short of time", "rushed": "You move too fast",
-        "time_allocation": "You spend it in the wrong places",
-    }
+    words = {"clock": "You run short of time", "rushed": "You move too fast"}
     found = [f for f in (clock, rushed) if f]
     # Where the time goes has no measured cost, so it only speaks when the
     # findings that do have one are quiet.
     if _leak(found) is None and spread is not None:
         found = [*found, spread]
     tone, verdict, text, lead = _judge(
-        found, bad=lambda f: words[f["id"]],
-        maybe=lambda f: f"Maybe: {words[f['id']][0].lower()}{words[f['id']][1:]}",
-        good="Neither time trouble nor quick moves cost you more than they cost your opponents.",
+        found, bad=lambda f: words.get(f["id"], f["title"]),
+        maybe=lambda f: f"Maybe: {(said := words.get(f['id'], f['title']))[0].lower()}{said[1:]}",
+        good="Neither time trouble nor quick moves cost you more than expected.",
         quiet="Your use of the clock does not stand out from your opponents'.",
         few="These games have too few clock times to say.",
     )

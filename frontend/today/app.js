@@ -132,7 +132,7 @@ function paste(signal) {
     note.textContent = "Looking for a decision that changed your game…";
     try {
       const review = await storedReview(pgn, color, "shallow", {
-        signal, onProgress: (n) => { note.textContent = `Reviewing moves · ${Math.round(100 * n)}%`; },
+        signal, onProgress: (n) => { if (n !== null) note.textContent = `Reviewing moves · ${Math.round(100 * n)}%`; },
       });
       if (!signal.aborted) void window.__shellNavigate(`/training/debrief?game=${encodeURIComponent(review.game_id)}`);
     } catch (error) {

@@ -32,7 +32,7 @@ from server.insights_pro import (
 
 #: Raise this whenever a stored report would come out differently. A run made by
 #: an older version is measured again, from its stored reviews, when it is opened.
-METRICS_VERSION = 8
+METRICS_VERSION = 9
 
 PRACTICE_DELTA_W = MISTAKE_MIN
 PRACTICE_FINDABILITY_MIN = 60
@@ -712,6 +712,8 @@ def _compute_practice_flags(
             tactic, threat = threats.of_details(
                 detail, _parse_detail(answer["detail"]) if answer is not None else None
             )
+            # The second look has played the line on to a quiet end.
+            line = {**best, "pv_san": (detail.get("again") or {}).get("best") or best.get("pv_san")}
             played_cp = _eval_after(m, detail, meta["user_color"] == "white")
             items.append({
                 "review_id": rid,
@@ -725,7 +727,7 @@ def _compute_practice_flags(
                 "move_uci": detail.get("move_uci"),
                 "best_uci": best_uci,
                 "best_san": best.get("san"),
-                "line": threats.line_uci(detail.get("fen_before"), best),
+                "line": threats.line_uci(detail.get("fen_before"), line),
                 "tactic": tactic,
                 "threat": threat,
                 "eval_before_cp": detail.get("eval_cp"),

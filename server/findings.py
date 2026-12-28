@@ -26,11 +26,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
 from statistics import fmean, median
-from typing import Any
+from typing import Any, NamedTuple
 
 import chess
 
-from core.coach import LineFacts, is_tactic, read_line, taken_by
+from core.coach import ALLOWED, MISSED, is_tactic, read_line, taken_by
 from core.grading import MISTAKE_MIN, is_blunder
 from server.evidence import (
     CLEAR, EARLY, MAYBE, Estimate, compare_groups, compare_with_zero, jackknife, with_levels,
@@ -69,6 +69,9 @@ FIRST_MOVE_EDGE = 0.04
 #: Under this the opening itself is the trouble. PLACEHOLDER: a clear edge for
 #: the opponent, about a pawn.
 BEHIND = 0.42
+#: Times as long over a sharp move as over a quiet one, from which on a player can
+#: be said to slow down. PLACEHOLDER: less hardly shows in whole seconds.
+SLOWS_DOWN = 1.25
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,24 +130,41 @@ def is_rushed(game: Game, move: Move) -> bool:
     return usual is not None and move.spent is not None and move.spent < usual / 2
 
 
-def _line(detail: dict[str, Any], taken: int = 0) -> LineFacts | None:
-    lines = detail.get("top_lines") or []
-    fen, best = detail.get("fen_before"), (lines[0] or {}) if lines else {}
-    if not fen or not best.get("pv_san"):
-        return None
+class Tactic(NamedTuple):
+    #: ``core.coach.MISSED`` or ``ALLOWED``.
+    kind: str
+    #: In SAN, from the better move or from the answer to the move played.
+    line: tuple[str, ...]
+
+
+def tactics_of(detail: dict[str, Any], after: dict[str, Any] | None) -> list[Tactic]:
+    """The tactics behind a mistake, one missed first.
+
+    They cover every mistake; the named tags (fork, pin ...) are kept for the few
+    that are beyond doubt. ``detail`` and ``after`` are two neighbouring stored
+    moves. What the second look proved is stored (``reviews._second_look``); an
+    older review has only its short first lines to read.
+    """
+
+    if "tactics" in detail:
+        return [Tactic(t["kind"], tuple(t["line"])) for t in detail["tactics"]]
+    out = []
+    best = (detail.get("top_lines") or [{}])[0] or {}
+    if _wins(detail.get("fen_before"), best, 0):
+        out.append(Tactic(MISSED, tuple(best["pv_san"])))
+    reply = ((after or {}).get("top_lines") or [{}])[0] or {}
+    if after and _wins(after.get("fen_before"), reply, _taken(detail)):
+        out.append(Tactic(ALLOWED, tuple(reply["pv_san"])))
+    return out
+
+
+def _wins(fen: str | None, line: dict[str, Any], taken: int) -> bool:
+    if not fen or not line.get("pv_san"):
+        return False
     try:
-        return read_line(chess.Board(fen), best["pv_san"], taken)
+        return is_tactic(read_line(chess.Board(fen), line["pv_san"], taken))
     except ValueError:
-        return None
-
-
-def tactic_of(detail: dict[str, Any], after: dict[str, Any] | None) -> str | None:
-    """Read from the stored engine lines, so it covers every mistake. The named
-    tags (fork, pin ...) are kept for the few that are beyond doubt."""
-
-    if is_tactic(_line(detail)):
-        return "missed"
-    return "allowed" if after and is_tactic(_line(after, _taken(detail))) else None
+        return False
 
 
 def _taken(detail: dict[str, Any]) -> int:
@@ -187,11 +207,16 @@ def read_moves(rows: Sequence[Any], user_color: str) -> list[Move]:
         ))
         # A mistake is only understood with the answer to it, which is this row.
         if len(out) > 1 and out[-2].loss >= MISTAKE_MIN:
-            out[-2] = replace(out[-2], tactic=tactic_of(previous, detail))
+            out[-2] = _with_tactic(out[-2], previous, detail)
         previous = detail
     if out and out[-1].loss >= MISTAKE_MIN:
-        out[-1] = replace(out[-1], tactic=tactic_of(previous, None))
+        out[-1] = _with_tactic(out[-1], previous, None)
     return out
+
+
+def _with_tactic(move: Move, detail: dict[str, Any], after: dict[str, Any] | None) -> Move:
+    tactics = tactics_of(detail, after)
+    return replace(move, tactic=tactics[0].kind if tactics else None)
 
 
 # ── Checks on moves ──────────────────────────────────────────────────────────
@@ -203,7 +228,9 @@ class MoveCheck:
 
     ``rate`` checks ask "how well do you play *in* this situation" (loss per
     move there). The others ask "how much does this cost you a game", which also
-    counts how often you get into it - time trouble is mostly about that.
+    counts how often you get into it - time trouble is mostly about that. Doing
+    well there can mean never getting into it, so ``strength`` speaks of the cost
+    and not of a skill: nobody without a move in time trouble is good at it.
     """
 
     id: str
@@ -238,7 +265,7 @@ def move_checks(games: Sequence[Game]) -> list[MoveCheck]:
     checks = [
         MoveCheck(
             f"phase:{phase}", lambda g, i, p=phase: g.moves[i].phase == p,
-            f"The {phase} is your weakest phase", f"The {phase} is your strongest phase",
+            f"The {phase} costs you more than it should", f"You do well in the {phase}",
             f"in the {phase}", practice, "quality",
         )
         for phase, practice in (
@@ -266,22 +293,22 @@ def move_checks(games: Sequence[Game]) -> list[MoveCheck]:
         MoveCheck(
             "clock",
             lambda g, i: g.moves[i].clock is not None and g.moves[i].clock < g.low_clock,
-            "Time trouble costs you points", "Good in time trouble",
+            "Time trouble costs you points", "Time trouble costs you less than expected",
             "with under a tenth of your starting time left", "forced", "time", rate=False,
         ),
         MoveCheck(
             "rushed", lambda g, i: is_rushed(g, g.moves[i]),
-            "Moving too fast costs you points", "Your quick moves are good ones",
+            "Moving too fast costs you points", "Quick moves cost you less than expected",
             "on moves played in under half your usual time", "mistakes", "time", rate=False,
         ),
         MoveCheck(
             "tactics", lambda g, i: g.moves[i].tactic is not None,
-            "Tactics cost you more than they should", "Tactics cost you less than your opponents",
+            "Tactics cost you more than they should", "Tactics cost you less than expected",
             "on moves that miss or allow a tactic", "puzzles", "critical", rate=False,
         ),
         MoveCheck(
             "blunders", lambda g, i: is_blunder(g.moves[i].loss),
-            "Single big mistakes decide your games", "You rarely give a game away in one move",
+            "Big mistakes cost you more than they should", "Big mistakes cost you less than expected",
             "on outright blunders", "mistakes", "quality", rate=False,
         ),
         MoveCheck(
@@ -299,7 +326,7 @@ def move_checks(games: Sequence[Game]) -> list[MoveCheck]:
         MoveCheck(
             f"window:{label}",
             lambda g, i, a=low, b=high: a <= g.moves[i].number <= b,
-            f"Moves {label} are where your games break", f"You are at your best in moves {label}",
+            f"Moves {label} cost you more than they should", f"You do well in moves {label}",
             f"in moves {label}", "mistakes", "quality",
         )
         for label, low, high in MOVE_WINDOWS
@@ -316,7 +343,8 @@ def move_checks(games: Sequence[Game]) -> list[MoveCheck]:
     checks += [
         MoveCheck(
             f"tactic:{tag}", lambda g, i, t=tag: t in g.moves[i].tags,
-            f"You keep missing {tactic_label(tag)}", f"You see {tactic_label(tag)} well",
+            f"You keep missing {tactic_label(tag)}",
+            f"Missed {tactic_label(tag)} cost you less than expected",
             f"on missed {tactic_label(tag)}", "puzzles", "critical", rate=False,
         )
         for tag, n in seen.most_common() if n >= 6
@@ -721,10 +749,13 @@ def _time_check(games: Sequence[Game]) -> dict[str, Any] | None:
     if estimate is None:
         return None
     sharp, quiet = totals[0] / totals[1], totals[2] / totals[3]
+    if estimate.value > 0 and sharp < SLOWS_DOWN * quiet:
+        # Opponents who hurry the sharp moves make nobody a careful player.
+        return None
     return {
         "id": "time_allocation", "estimate": estimate, "sign": 1,
-        "titles": ("Sharp moves get too little of your time",
-                   "You spend your time where it matters"),
+        "titles": ("You slow down less for sharp moves than your opponents",
+                   "You slow down for sharp moves, more than your opponents"),
         "detail": (
             f"You take {sharp:.0f} seconds over sharp moves and {quiet:.0f} over quiet ones. Your "
             f"opponents take {totals[4] / totals[5]:.0f} and {totals[6] / totals[7]:.0f}."

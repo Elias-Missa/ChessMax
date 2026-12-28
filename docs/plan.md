@@ -8,7 +8,7 @@ Written on 28 December 2026. It rests on the code and its guides, a tour of ever
 
 ChessMax is good at finding what went wrong. It proves which tactic was missed, compares you with your opponents in the same games, and says how sure it is. The weak part is everything that should happen next:
 
-- It explains only about a third of mistakes.
+- It explained only about a third of mistakes. Step 1, which is now built, makes that about half.
 - It offers twelve exercises where you need one next step.
 - It trains the answer, not the thinking that led to the mistake.
 - It cannot yet show that practice worked.
@@ -37,11 +37,13 @@ Many apps already promise to analyse your games and build daily drills from them
 | Some praise does not hold up | Two of the eight findings marked "clear": "Good in time trouble" for a player with no move in time trouble, and "You spend your time where it matters" for 6 seconds on sharp moves and 6 on quiet ones |
 | Progress cannot be seen | The skills page shows one number per skill and no line over time |
 
+I measured this before step 1 was built. Step 1 deals with the first two rows and the sixth.
+
 ## The plan, in order
 
 | Step | What you get | Size |
 |---|---|---|
-| 1. Reasons you can trust | A true reason for about two mistakes in three, up from one in three | Small |
+| 1. Reasons you can trust | **Built.** A true reason for about half of the mistakes, up from a third | Medium |
 | 2. One button | The site decides what you do next | Large |
 | 3. Train the thinking | It finds where your thinking breaks | Medium |
 | 4. Training games | An opponent that leads you to your weak spot, and a rule that is checked | Medium |
@@ -50,19 +52,28 @@ Many apps already promise to analyse your games and build daily drills from them
 
 The sizes are my judgement from reading the code. Each step is useful on its own.
 
-### 1. Reasons you can trust
+### 1. Reasons you can trust (built)
 
-The practice cards, the puzzle feed and the tactics findings all build on the reason a mistake gets, so this comes first.
+The practice cards, the puzzle feed and the tactics findings all build on the reason a mistake gets, so this came first. What you get:
 
-- **Play each line to its quiet end.** Stored lines stop after eight half-moves (`core/volatility.py:258`). One that stops in the middle of an exchange reads as "wins nothing".
-- **Count a single pawn.** The coach ignores gains under two (`core/coach.py:30`).
-- **Name what was won**, such as "the exchange" or "a knight for a pawn" (`core/coach.py:98`).
-- **Say when there is no short reason.** Show the two positions side by side and ask which one you would rather play. A reason such as a weak king or a bad piece appears only after it has passed a test: clearly more common on mistakes than on harmless moves.
-- **Remove statements that are not true.** That means the two findings in the table above, and "Is This Safe?", which tells an account without games that the move comes from "one of your games".
+- **Every mistake is looked at twice.** A second search plays both lines, the better move and the answer to yours, on to a quiet end. A reason appears only when both looks show it.
+- **The sentence names what was won**, such as "a rook for a bishop", and a single pawn counts too.
+- **"Show the moves"** plays the proof on the large board.
+- **When there is no short reason, the site says so.** It shows you two positions, one after each move, and asks which one you would rather play.
+- **The untrue statements are gone**: the two findings in the table above, and the one in "Is This Safe?".
 
-What I expect: I played out 254 unexplained mistakes, and half of them lost material or allowed mate once the line was finished. That would lift the explained share from 36% to about two thirds. But 22% of harmless moves showed the same, so a lost pawn is not always the reason. The rule has to be strict enough to stay quiet on harmless moves.
+| My target | Result on the same games |
+|---|---|
+| At least 60% of mistakes have a reason | **Missed.** 47%, up from 35% |
+| Fewer than 10% of harmless moves would get one | 3%, down from 8% |
+| No sentence names the wrong pieces | All 776 that name a gain match the board. Before, 97 of 128 did not |
+| 19 of 20 reasons hold in a deeper search | **Just missed.** 93% of 191, up from 88% |
 
-*Done when*, on the same games, at least 60% of mistakes have a reason, the same rules fit fewer than 10% of harmless moves, no sentence names the wrong pieces, and 19 of 20 reasons picked at random hold up in a deeper search.
+I chose the rule on these games, which can flatter it. So I also tried it on 60 games it had never seen, from other players and a year older. It did as well there: 50% of 311 mistakes got a reason, 95% of 161 reasons held, and 5% of 199 harmless moves would get one.
+
+The 60% was a bad target. Half of the unexplained mistakes lost material once I finished their lines, so I expected two thirds. But many of those lines were not forced. Even a deep search finds lost material or a mate for only about six mistakes in ten, and a rule wide enough for all of them would also "explain" 14% of the harmless moves. I chose fewer reasons that are true.
+
+Of the positional reasons I tried, only one passed the test: losing the right to castle. A weak king, the bishop pair, weak pawns and passive pieces turn up too often on harmless moves as well.
 
 ### 2. One button
 
@@ -78,7 +89,7 @@ What changes:
 - New cards get a daily limit. There is none now.
 - The exercises stay as a library under "Choose yourself".
 - Four sections replace eight: **Today, Games, Openings, Progress**.
-- A new account answers three questions (rating, goal, minutes a day) and starts with its own last lost game. One game takes about 3 seconds to analyse, so the first lesson can begin while the rest loads. The full report took 17 minutes for 300 games on the computer I used, with one engine; Game Review already knows how to use several.
+- A new account answers three questions (rating, goal, minutes a day) and starts with its own last lost game. One game takes about 3 seconds to analyse, so the first lesson can begin while the rest loads. The full report took 17 minutes for 300 games on the four-core computer I used. Since step 1 it uses half of the cores instead of one, which made that 9 minutes.
 - From here on, every first try at an unseen position is stored with its skill, so that step 5 has a "before".
 
 *Done when* the first move is two taps from opening the app, half of the practice time goes to the focus, and only one place says what to do next.
@@ -170,12 +181,12 @@ With these amounts, a real change shows four times out of five. So first tries g
 
 ## How sure I am
 
-- The numbers come from one set of rapid games in the quick analysis that reports use. Your own will differ.
+- The numbers come from one set of rapid games in the quick analysis that reports use. Only those of step 1 were checked on a second set. Your own will differ.
 - The targets after "Done when" are my choice. Nobody has measured them.
 - Nobody can promise a rate of improvement. The best support I found for this kind of practice is a [study of 44,213 Chess.com players](https://www.psychologicalscience.org/journals/psychological-science/09567976261452568/): over six months, an hour of review, lessons or puzzles went with 3.6 times the rating gain of an hour of play. It observed players and did not assign them, so it shows a link and not a cause.
 - I read summaries of the studies, not the full papers.
 - Maia-3 could not be loaded where I worked, so "within reach" in step 2 and the opponent in step 4 are untested ideas.
-- The Python tests passed (1,328 passed, 4 skipped). I did not run the browser tests. This plan changes no code.
+- With step 1 built, all 70 browser tests pass, and so do the Python tests (1,371 passed, 4 skipped).
 
 ## Sources
 

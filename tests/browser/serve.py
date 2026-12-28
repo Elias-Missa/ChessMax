@@ -196,6 +196,8 @@ def add_game(
             (game, ply, san, ply % 2, "mistake" if loss else "best", loss, json.dumps({
                 "fen_before": fen, "fen_after": board.fen(), "move_uci": move.uci(), "eval_cp": 20,
                 "top_lines": [{"uci": first, "san": best[0], "eval_cp": 20, "pv_san": best}],
+                # Without it the app would look again, and grade these made-up numbers anew.
+                **({"again": {"best": best, "reply": ["Nf6"]}, "tactics": []} if loss else {}),
             })),
         )
     connection.commit()

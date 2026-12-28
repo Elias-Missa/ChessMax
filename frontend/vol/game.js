@@ -49,7 +49,7 @@ function ply(base, { evalCp, lines, vol, note, label, loss, evalAfter, advice, h
       label, loss, evalAfter,
       before: note?.expected_points_before ?? null,
       after: note?.expected_points_after ?? null,
-      accuracy: note?.accuracy ?? null, coach: note?.coach || "",
+      accuracy: note?.accuracy ?? null, coach: note?.coach || "", shows: note?.shows || null,
     } : null,
   };
 }
@@ -84,6 +84,7 @@ export function fromStored(review) {
   return {
     reviewId: review.review_id, gameId: review.game_id, color: review.user_color,
     shareToken: review.share_token || null, tier: review.depth_tier, pgn: review.pgn, summary: review.detail?.summary || null,
+    lacksReasons: Boolean(review.lacks_second_look),
     meta: {
       white: review.white_name || "White", black: review.black_name || "Black",
       whiteElo: review.white_rating, blackElo: review.black_rating, result: review.result || "*",
@@ -119,15 +120,17 @@ export function countLabels(plies) {
 
 const wait = (ms) => new Promise((done) => { setTimeout(done, ms); });
 
-/** Start (or find) a stored review and wait for it. `onProgress` gets 0 to 1. */
+/** Start (or find) a stored review and wait for it. `onProgress` gets 0 to 1, or null
+ * while an older one is given the reasons it lacks: nobody can say how far that is. */
 export async function storedReview(pgn, color, tier, { signal, onProgress, gameId }) {
   const started = await api("/api/review", {
     method: "POST", signal, body: { pgn, source: "pgn", user_color: color, depth_tier: tier, game_id: gameId },
   });
-  return waitForReview(started.review_id, { signal, onProgress });
+  return waitForReview(started.review_id, { signal, onProgress, settled: true });
 }
 
-export async function waitForReview(id, { signal, onProgress }) {
+/** A finished review can be read at once; `settled` waits until nothing is added to it. */
+export async function waitForReview(id, { signal, onProgress, settled = false }) {
   let failures = 0;
   for (;;) {
     let review = null;
@@ -139,9 +142,9 @@ export async function waitForReview(id, { signal, onProgress }) {
       failures += 1;
       if (error.name === "AbortError" || error.status === 404 || failures >= 5) throw error;
     }
-    if (review?.status === "complete") return review;
+    if (review?.status === "complete" && !(settled && review.busy)) return review;
     if (review?.status === "error") throw new Error("The analysis stopped with an error. Try again.");
-    if (review) onProgress(review.progress || 0);
+    if (review) onProgress(review.status === "complete" ? null : review.progress || 0);
     await wait(1000);
     signal.throwIfAborted();
   }

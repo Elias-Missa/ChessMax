@@ -4,7 +4,7 @@ The check a player should make before every move, asked on moves really played
 in the player's games, by either side. A move is
 
 * ``unsafe`` when it was a mistake and the best answer won material or mated
-  (``threats.of_details``, the reading the report uses);
+  (``findings.tactics_of``, the reading the report uses);
 * ``safe`` when it cost at most a "good" move's worth and the answer won nothing.
 
 Moves in between are left out: "bad but loses nothing" has no fair answer here.
@@ -28,6 +28,7 @@ import chess
 from core.coach import does
 from core.grading import GOOD_MAX, MISTAKE_MIN
 from server import threats
+from server.findings import tactics_of
 from server.position_bank import random_positions
 
 logger = logging.getLogger("server.safe_moves")
@@ -87,17 +88,20 @@ def from_review(rows: Sequence[sqlite3.Row]) -> list[dict[str, Any]]:
         uci = str(detail.get("move_uci") or "")
         if board is None or not uci or not after.get("top_lines"):
             continue
-        reply = threats.line_uci(after.get("fen_before"), after["top_lines"][0])
-        wins = threats.wins(str(after["fen_before"]), reply, threats.taken(board.fen(), uci))
         item = {
-            "ply": int(row["ply"]), "fen": board.fen(), "move": uci,
-            "reply": reply, "mine": bool(row["is_user_move"]),
+            "ply": int(row["ply"]), "fen": board.fen(), "move": uci, "mine": bool(row["is_user_move"]),
         }
         loss = float(row["delta_w"])
-        if wins and loss >= MISTAKE_MIN:
-            unsafe.append({**item, "safe": False})
-        elif not wins and loss <= GOOD_MAX and _looks_risky(board, chess.Move.from_uci(uci)):
-            safe.append({**item, "safe": True, "volatility": float(row["volatility"] or 0.0)})
+        if loss >= MISTAKE_MIN:
+            for tactic in tactics_of(detail, after):
+                if tactic.kind == threats.ALLOWED:
+                    reply = threats.answer_uci(detail, tactic.line)
+                    unsafe.append({**item, "reply": reply, "safe": False})
+        elif loss <= GOOD_MAX and _looks_risky(board, chess.Move.from_uci(uci)):
+            reply = threats.line_uci(after.get("fen_before"), after["top_lines"][0])
+            if not threats.wins(str(after["fen_before"]), reply, threats.taken(board.fen(), uci)):
+                volatility = float(row["volatility"] or 0.0)
+                safe.append({**item, "reply": reply, "safe": True, "volatility": volatility})
     safe.sort(key=lambda i: -i["volatility"])
     return unsafe + safe[:SAFE_PER_GAME]
 
@@ -312,7 +316,8 @@ def says(row: sqlite3.Row) -> str:
     if row["safe"]:
         lost = "Nothing is lost in the end." if sans and "x" in sans[0] else "Nothing is lost."
         return f"{lost} The best answer is {sans[0]}." if sans else lost
-    return does(after, sans, threats.taken(row["fen"], row["move"])) or f"The answer is {sans[0]}."
+    said = does(chess.Board(row["fen"]), sans, chess.Move.from_uci(row["move"]))
+    return said or f"The answer is {sans[0]}."
 
 
 def prove(

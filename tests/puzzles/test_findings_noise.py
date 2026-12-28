@@ -8,6 +8,7 @@ clock, same chances in every opening, phase and hour. Whatever the report calls
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -106,6 +107,39 @@ def test_being_paired_with_stronger_players_is_not_a_habit() -> None:
             f["level"] == CLEAR for f in findings if f["id"].startswith(("phase", "piece", "window"))
         )
     assert clear <= 2
+
+
+def _changed(change) -> dict[str, dict]:
+    """The findings, by id, when every move gets the fields of ``change(move)``."""
+
+    rng = random.Random(7)
+    games = []
+    for index in range(40):
+        game = make_game(rng, index)
+        games.append(replace(game, moves=[replace(m, **change(m)) for m in game.moves]))
+    return {f["id"]: f for f in build_findings(games)}
+
+
+def test_never_being_short_of_time_is_not_called_a_skill() -> None:
+    def change(move: Move) -> dict:
+        late = not move.mine and move.ply > 40
+        return {"clock": 5.0 if late else 100.0, "loss": 12.0 if late else move.loss}
+
+    found = _changed(change)["clock"]
+    assert (found["kind"], found["level"]) == ("strength", CLEAR)
+    assert found["title"] == "Time trouble costs you less than expected"
+
+
+@pytest.mark.parametrize(("seconds", "praised"), [(6.0, False), (12.0, True)])
+def test_opponents_who_hurry_sharp_moves_make_nobody_careful(seconds: float, praised: bool) -> None:
+    def change(move: Move) -> dict:
+        sharp = move.volatility >= 60
+        return {"spent": (seconds if move.mine else 3.0) if sharp else 6.0}
+
+    found = _changed(change).get("time_allocation")
+    assert (found is not None) == praised
+    if found:
+        assert found["title"] == "You slow down for sharp moves, more than your opponents"
 
 
 def test_five_straight_losses_are_not_certainty() -> None:

@@ -15,7 +15,7 @@
   #puzzles-root .eg-pick, #puzzles-root #eg-draw, #puzzles-root #eg-resign, #puzzles-root .puzzle-hero-toggle,
   #openings-root .op-mini, #openings-root .op-link, #openings-root [aria-pressed],
   #daily-root .dy-mini, #daily-root #dyPrevMonth, #daily-root #dyNextMonth,
-  #vol-root #turnWhite, #vol-root #turnBlack, #vol-root #reviewSample,
+  #vol-root #turnWhite, #vol-root #turnBlack, #vol-root #reviewSample, #vol-root .shows-line button,
   #insights-root button:not(.leak-board):not([class*="chart"]), #insights-root select,
   .sp-back, .sp-print, .sp-link, .sp-panel button, .sp-panel select {
     min-height: 2.5rem;

@@ -9,17 +9,20 @@ import secrets
 import os
 import sqlite3
 import threading
+from collections.abc import Callable
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
+from chess_vol.engine import Engine
 from core.findability import FindabilityConstants, band_for
 from server import db
 from server import game_identity
 from server.deps import current_user, get_connection
 from server.findability_features import ensure_fresh_findability, score_from_payload
 from server.reviews import (
+    add_second_look,
     analyze_and_store,
     annotated_pgn,
     create_pending_review,
@@ -28,6 +31,7 @@ from server.reviews import (
     find_review,
     get_review,
     known_game,
+    lacks_second_look,
     list_reviews,
     mark_review_error,
     move_notes,
@@ -37,6 +41,9 @@ from server.reviews import (
 )
 
 logger = logging.getLogger("server.reviews")
+
+#: Opens one review engine. Tests put a fake here.
+ENGINE_FACTORY: Callable[[], Any] = Engine
 
 
 def review_engine_count() -> int:
@@ -195,7 +202,6 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
                 )
                 return
 
-            from chess_vol.engine import Engine
             from chess_vol.findability_review import attach_findability
             from core.human import best_available_policy
 
@@ -206,7 +212,7 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
             # positions scales almost linearly and leaves each position's
             # numbers untouched.
             with contextlib.ExitStack() as stack:
-                pool = [stack.enter_context(Engine()) for _ in range(review_engine_count())]
+                pool = [stack.enter_context(ENGINE_FACTORY()) for _ in range(review_engine_count())]
                 policy = best_available_policy()
                 attach_fn = None
                 if depth_tier == "full" and policy is not None:
@@ -233,6 +239,31 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
             with jobs_lock:
                 active_reviews.discard(review_id)
 
+    def _run_second_look(review_id: str) -> None:
+        """The review is finished already, so without an engine it stays as it is."""
+
+        connection = db.connect(app.state.db_path)
+        try:
+            with contextlib.ExitStack() as stack:
+                pool = [stack.enter_context(ENGINE_FACTORY()) for _ in range(review_engine_count())]
+                add_second_look(connection, review_id, pool)
+        except Exception:  # noqa: BLE001
+            logger.warning("no second look at review %s", review_id, exc_info=True)
+        finally:
+            connection.close()
+            with jobs_lock:
+                active_reviews.discard(review_id)
+
+    def _start(review_id: str, job: Any, *args: Any) -> bool:
+        """Run a job on this review, unless one is running already."""
+
+        with jobs_lock:
+            if review_id in active_reviews:
+                return False
+            active_reviews.add(review_id)
+        threading.Thread(target=job, args=(review_id, *args), daemon=True).start()
+        return True
+
     def _ensure_job(
         review_id: str,
         *,
@@ -247,16 +278,7 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
         in SQLite but no live thread).
         """
 
-        with jobs_lock:
-            if review_id in active_reviews:
-                return False
-            active_reviews.add(review_id)
-        threading.Thread(
-            target=_run_job,
-            args=(review_id, pgn, user_color, depth_tier, user_rating),
-            daemon=True,
-        ).start()
-        return True
+        return _start(review_id, _run_job, pgn, user_color, depth_tier, user_rating)
 
     @router.post("/review")
     def start_review(
@@ -300,6 +322,8 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
                     regrade_review(
                         connection, str(existing["review_id"]), user_color=body.user_color
                     )
+                if lacks_second_look(connection, str(existing["review_id"])):
+                    _start(str(existing["review_id"]), _run_second_look)
                 return {
                     "review_id": existing["review_id"],
                     "cached": True,
@@ -341,6 +365,9 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
         connection: sqlite3.Connection = Depends(get_connection),
         user: sqlite3.Row = Depends(current_user),
     ) -> dict[str, object]:
+        # Asked before anything is read: once it says no, nothing more is written.
+        with jobs_lock:
+            busy = review_id in active_reviews
         row = get_review(connection, review_id, user_id=int(user["id"]))
         if row is None:
             raise HTTPException(status_code=404, detail="Review not found")
@@ -377,7 +404,11 @@ def build_reviews_router(app: FastAPI) -> APIRouter:
             "SELECT token FROM shared_games WHERE user_id = ? AND game_id = ?",
             (int(user["id"]), row["game_id"]),
         ).fetchone()
-        return {**payload, "share_token": None if shared is None else shared["token"]}
+        return {
+            **payload, "share_token": None if shared is None else shared["token"],
+            # A finished review can still be getting its second look.
+            "busy": busy, "lacks_second_look": not busy and lacks_second_look(connection, review_id),
+        }
 
     @router.post("/review/{review_id}/share")
     def share_review(

@@ -5,11 +5,15 @@ from __future__ import annotations
 import json
 import sqlite3
 from argparse import Namespace
+from types import SimpleNamespace
 
+import chess
+import chess.engine
 import pytest
 
 from chess_vol import calibrate_review as cal
 from chess_vol.config import K_SHALLOW
+from core.coach import Seen, reasons
 
 
 def test_agreement_counts_what_the_quick_pass_found_and_what_it_got_right() -> None:
@@ -33,6 +37,34 @@ def test_tags_are_checked_against_puzzle_themes() -> None:
     fork = ("4k3/8/8/8/2n5/8/8/K3Q3 b - - 0 1", ["c4d2"], {"fork"})
     counts = cal.tag_precision([fork, (*fork[:2], {"mateIn1"})])
     assert all(right <= given for given, right in counts.values())
+
+
+def _deep(start: str, sans: str, score: chess.engine.Score = chess.engine.Cp(0)) -> SimpleNamespace:
+    """An engine that knows one line, from where it starts."""
+
+    def analyse(board: chess.Board, **_) -> list[dict]:
+        if board.fen() != start:
+            return []
+        scratch, pv = board.copy(), []
+        for san in sans.split():
+            pv.append(scratch.push_san(san))
+        return [{"pv": pv, "score": chess.engine.PovScore(score, board.turn)}]
+
+    return SimpleNamespace(analyse=analyse)
+
+
+def test_a_reason_holds_while_a_deeper_search_leaves_it_within_a_pawn() -> None:
+    fen, line = "r3k3/8/8/1N6/8/7P/8/4K3 w - - 0 1", ("Nc7+", "Kd7", "Nxa8", "Kc8")
+    ply = SimpleNamespace(fen_before=fen, fen_after="r3k3/8/8/8/3N4/7P/8/4K3 b - - 1 1", move_uci="b5d4")
+    rook, = reasons(fen, "b5d4", Seen(best=line, again=(line, ()), best_cp=110), 40.0)
+    forked = "r3k3/2N5/8/8/8/7P/8/4K3 b - - 1 1"
+    assert cal.holds(_deep(forked, "Kd7 Nxa8 Kd6 Nb6 Kc5 Nd7+"), ply, None, rook)
+    # Deeper, the knight does not come out again: a rook for a knight, not a rook.
+    assert not cal.holds(_deep(forked, "Kd7 Nxa8 Kc6 Kd2 Kb7 Kd3 Kxa8 Kd4"), ply, None, rook)
+
+    mate, = reasons(fen, "b5d4", Seen(best=line, best_mate=3), 40.0)
+    assert cal.holds(_deep(forked, "Kd7", chess.engine.Mate(-2)), ply, None, mate)
+    assert not cal.holds(_deep(forked, "Kd7"), ply, None, mate)
 
 
 def _database(tmp_path, rows: list[tuple]) -> str:
