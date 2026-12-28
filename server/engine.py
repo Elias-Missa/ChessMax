@@ -23,6 +23,7 @@ import chess.engine
 
 from chess_vol.engine import EngineNotFoundError, _resolve_path as _vol_resolve_path
 from core.positions import check_searchable
+from server.closing import when_the_program_ends
 
 
 logger = logging.getLogger(__name__)
@@ -165,7 +166,9 @@ class SharedStockfishAnalyzer:
         with self._lock:
             if self._idle:
                 return self._idle.pop()
-            self._close_when_the_program_ends()
+            if not self._watching_exit:
+                self._watching_exit = True
+                when_the_program_ends(self.close, "stockfish-pool-exit")
         analyzer = StockfishAnalyzer(self._command)
         analyzer.__enter__()
         return analyzer
@@ -173,21 +176,6 @@ class SharedStockfishAnalyzer:
     def _give_back(self, analyzer: StockfishAnalyzer) -> None:
         with self._lock:
             self._idle.append(analyzer)
-
-    def _close_when_the_program_ends(self) -> None:
-        """``atexit`` is too late: Python joins python-chess's engine thread
-        first, and that thread only ends when its engine quits, so the process
-        would hang on exit forever."""
-
-        if self._watching_exit:
-            return
-        self._watching_exit = True
-
-        def watch() -> None:
-            threading.main_thread().join()
-            self.close()
-
-        threading.Thread(target=watch, name="stockfish-pool-exit", daemon=True).start()
 
     def close(self) -> None:
         with self._lock:

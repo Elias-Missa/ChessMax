@@ -27,7 +27,8 @@ One FastAPI app and one page (`frontend/index.html`) that help a player learn fr
 pip install -r requirements.lock          # exact versions; requirements.txt lists what is wanted
 npm install                               # chessground + chess.js, served from /vendor
 
-python -m pipeline.seed_demo              # first time: about 600 puzzles in data/trainer.db
+python -m pipeline.seed_demo              # first time: about 600 puzzles and the quiet positions in data/trainer.db
+python -m scripts.check_setup             # what works on this computer and what is missing
 uvicorn server.main:app --host 0.0.0.0 --port 8000
 
 pytest                                    # everything
@@ -48,7 +49,7 @@ ruff check --select F .                   # what CI checks
 - **Never compare centipawns.** Reason in winning chances (`win_prob_cp`). Losses are in points, 0-100, and the cut-offs live in `core/grading.py` alone.
 - **Missing is `null`, never `0`.** No engine, no Maia, no data: say so, do not show a number.
 - **A constant nobody measured is a PLACEHOLDER** and says so in the `_comment` beside it in `core/constants/*.json`. A measured one records the number that justifies it.
-- **Generated data is regenerated, not edited**: `opera.js`, `sample.json`, `famous.json`, `eval_positions.json`, `structure_games.json`, `idea_positions.json`.
+- **Generated data is regenerated, not edited**: `opera.js`, `sample.json`, `famous.json`, `eval_positions.json`, `structure_games.json`, `idea_positions.json`, `quiet_positions.json`, `elo_games.json`.
 - `core/` has no FastAPI and no route imports. `core/volatility.py` is the implementation; `chess_vol/volatility.py` only re-exports it.
 - **Whatever the page says about the player comes from `pro.findings`**, with its level of certainty. Whether a skill changed comes from `server/skills.py`, judged the same way.
 - Broad `except` blocks must log. A swallowed error once made the arena play the first legal move every time.

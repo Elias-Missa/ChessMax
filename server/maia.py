@@ -6,7 +6,6 @@ are Maia-3, one Elo-conditioned model (``core.human.Maia3Policy``).
 
 from __future__ import annotations
 
-import atexit
 import importlib.util
 import logging
 import math
@@ -21,6 +20,7 @@ from typing import Any
 import chess
 import chess.engine
 
+from server.closing import when_the_program_ends
 from server.engine import analyze
 
 logger = logging.getLogger(__name__)
@@ -300,9 +300,11 @@ def _sample_weakened(top_moves: list[dict[str, Any]], spread_cp: float) -> str:
 # reusing one process per rating makes moves near-instant after warmup.
 _PERSISTENT_LOCK = threading.Lock()
 _PERSISTENT_ENGINES: dict[int, chess.engine.SimpleEngine] = {}
+_watching_exit = False
 
 
 def _persistent_engine_locked(rating: int) -> chess.engine.SimpleEngine | None:
+    global _watching_exit
     engine = _PERSISTENT_ENGINES.get(rating)
     if engine is not None:
         return engine
@@ -310,6 +312,9 @@ def _persistent_engine_locked(rating: int) -> chess.engine.SimpleEngine | None:
     if weight_path is None:
         return None
     command = [_resolved_lc0_command(), f"--weights={weight_path}"]
+    if not _watching_exit:
+        _watching_exit = True
+        when_the_program_ends(_close_persistent_engines, "maia-exit")
     try:
         engine = chess.engine.SimpleEngine.popen_uci(command)
     except (chess.engine.EngineError, OSError, ValueError):
@@ -336,7 +341,14 @@ def _close_persistent_engines() -> None:
             _drop_persistent_engine_locked(rating)
 
 
-atexit.register(_close_persistent_engines)
+def net_policy(fen: str, rating: int, moves: list[chess.Move]) -> dict[chess.Move, float]:
+    """How likely the Maia-1 net of exactly ``rating`` is to play each move; empty
+    without that net. It has the shape of :data:`core.findability.PolicyFn`."""
+
+    with _PERSISTENT_LOCK:
+        engine = _persistent_engine_locked(rating)
+        policy = _policy_from_engine(engine, chess.Board(fen)) if engine else {}
+    return {move: policy.get(move.uci(), 0.0) for move in moves} if policy else {}
 
 
 _MAIA3_LOCK = threading.Lock()

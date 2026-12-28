@@ -66,6 +66,12 @@ Seed a demo database (first time only):
 python -m pipeline.seed_demo
 ```
 
+Check that everything works on this computer, engines and Maia included:
+
+```powershell
+python -m scripts.check_setup
+```
+
 Start the app (from the repo root):
 
 ```powershell
@@ -104,7 +110,7 @@ Both run on GitHub for every push.
 ## Not included
 
 - Stockfish, lc0 and the Maia weights: install them yourself. `/api/health` lists what is missing, and the site says so where it matters. Without Maia, a weakened Stockfish plays the opponents, and human-likeness scores stay empty.
-- Puzzles: `python -m pipeline.seed_demo` adds about 600. For the full Lichess set see `pipeline/download_data.py` and `pipeline/import_puzzles.py`.
+- Puzzles: `python -m pipeline.seed_demo` adds about 600 and a set of quiet positions, also to a database that is in use. More quiet positions: `pipeline/mine_quiet.py`. For the full Lichess set see `pipeline/download_data.py` and `pipeline/import_puzzles.py`.
 
 ## On a phone
 

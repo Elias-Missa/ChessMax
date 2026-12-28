@@ -1,13 +1,15 @@
 """Give a new database something to serve before the large puzzle import.
 
-A few hand-made positions, and the bundled Lichess puzzles that also follow a
-remembered mistake (``server/followups.py``). The full import skips the bundled
-ones, because they keep their Lichess id.
+A few hand-made positions, the bundled Lichess puzzles that also follow a
+remembered mistake (``server/followups.py``), and quiet positions from master
+games. The full import skips the bundled puzzles, because they keep their Lichess
+id. A database that already has positions keeps them and gets only what is new.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,7 +19,10 @@ import chess
 from pipeline.import_puzzles import (
     PuzzlePosition, default_db_path, ensure_source_ids, insert_positions,
 )
+from pipeline.mine_quiet import QuietPosition, insert_quiet_positions, load_existing_quiet_fens
 from server import db, followups
+
+QUIET = Path(__file__).resolve().parents[1] / "core" / "constants" / "quiet_positions.json"
 
 
 @dataclass(frozen=True)
@@ -183,6 +188,22 @@ def add_bundled_puzzles(connection: sqlite3.Connection) -> int:
     return added
 
 
+def add_bundled_quiet(connection: sqlite3.Connection) -> int:
+    """The quiet positions that come with the app. Harmless to repeat; returns how many were new."""
+
+    db.ensure_app_schema(connection)
+    known = load_existing_quiet_fens(connection)
+    added = insert_quiet_positions(connection, [
+        QuietPosition(
+            fen=e["fen"], side_to_move=e["fen"].split()[1], best_move=e["best"],
+            best_eval=e["cp"], rating=e["rating"],
+        )
+        for e in json.loads(QUIET.read_text(encoding="utf-8"))["positions"] if e["fen"] not in known
+    ])
+    connection.commit()
+    return added
+
+
 def _main() -> None:
     parser = argparse.ArgumentParser(description="Seed demo positions for local testing.")
     parser.add_argument(
@@ -194,10 +215,16 @@ def _main() -> None:
     args = parser.parse_args()
 
     with db.connect(args.db) as connection:
-        inserted = seed_demo_positions(connection)
+        # Seeding again would drop the answers given on the demo positions.
+        used = connection.execute("SELECT 1 FROM positions LIMIT 1").fetchone()
+        inserted = 0 if used else seed_demo_positions(connection)
         added = add_bundled_puzzles(connection)
+        quiet = add_bundled_quiet(connection)
 
-    print(f"Seeded {inserted} demo positions and {added} Lichess puzzles into {args.db}")
+    print(
+        f"Seeded {inserted} demo positions, {added} Lichess puzzles "
+        f"and {quiet} quiet positions into {args.db}"
+    )
 
 
 if __name__ == "__main__":

@@ -149,7 +149,7 @@ def build_duel_router(
 def include_duel_routers(app: FastAPI) -> None:
     from server import guess_elo, guess_eval
 
-    app.include_router(build_duel_router(guess_elo.KIND))
+    app.include_router(build_duel_router(guess_elo.KIND, ensure_pool=guess_elo.ensure_pool))
     app.include_router(
         build_duel_router(
             guess_eval.KIND,

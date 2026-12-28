@@ -108,8 +108,9 @@ def sample_quiet_position(
     analysis_fn: AnalysisFn | None = None,
     quiet_predicate: QuietPredicate = is_quiet_position,
     screen_fn: AnalysisFn | None = None,
+    window: tuple[int, int] | None = None,
 ) -> QuietPosition | None:
-    """Sample at most one quiet position from one randomly chosen window.
+    """Sample at most one quiet position from one window, a random one by default.
 
     The window is searched in a shuffled order and the first quiet position
     wins: the same uniform pick among the quiet ones, without searching the
@@ -119,7 +120,7 @@ def sample_quiet_position(
 
     rng = rng or random.Random()
     analysis_fn = analysis_fn or stockfish_analysis
-    start_move, end_move = rng.choice(MOVE_WINDOWS)
+    start_move, end_move = window or rng.choice(MOVE_WINDOWS)
     boards = [
         board
         for board in positions_in_move_window(game, range(start_move, end_move + 1))

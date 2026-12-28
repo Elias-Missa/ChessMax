@@ -2,15 +2,17 @@
 
 Players watch a game whose hidden rating they have to guess. The games are Maia
 self-play at a known rating, generated offline by
-``python -m scripts.generate_elo_games``. Matchmaking, scoring and the record are
+``python -m scripts.generate_elo_games``; a set comes with the app. Matchmaking, scoring and the record are
 shared with the other game in :mod:`server.duels`.
 """
 
 from __future__ import annotations
 
 import io
+import json
 import random
 import sqlite3
+from pathlib import Path
 
 import chess
 import chess.pgn
@@ -19,6 +21,7 @@ from server.duels import DuelKind
 
 GUESS_MIN = 600
 GUESS_MAX = 2600
+BUNDLED = Path(__file__).resolve().parents[1] / "core" / "constants" / "elo_games.json"
 
 
 def _visible(game: sqlite3.Row | None) -> dict[str, object]:
@@ -47,6 +50,36 @@ KIND = DuelKind(
         "python -m scripts.generate_elo_games."
     ),
 )
+
+
+def ensure_pool(conn: sqlite3.Connection) -> None:
+    """Load the bundled games when there are none. Games made here come first:
+    they may cover more ratings."""
+
+    if conn.execute("SELECT 1 FROM elo_games LIMIT 1").fetchone():
+        return
+    rows = []
+    for entry in json.loads(BUNDLED.read_text(encoding="utf-8"))["games"]:
+        game = _new_game()
+        node: chess.pgn.GameNode = game
+        for uci in entry["moves"].split():
+            node = node.add_variation(chess.Move.from_uci(uci))
+        rows.append((entry["elo"], _pgn(game), node.ply(), "bundled"))
+    conn.executemany("INSERT INTO elo_games (true_elo, pgn, plies, source) VALUES (?, ?, ?, ?)", rows)
+    conn.commit()
+
+
+def _new_game() -> chess.pgn.Game:
+    game = chess.pgn.Game()
+    game.headers["Event"] = "Guess the Elo Duel"
+    # The players' names must not give the rating away.
+    game.headers["White"] = "White"
+    game.headers["Black"] = "Black"
+    return game
+
+
+def _pgn(game: chess.pgn.Game) -> str:
+    return game.accept(chess.pgn.StringExporter(headers=True, variations=False, comments=False))
 
 
 def ratings_for(policy: object) -> tuple[int, ...]:
@@ -125,11 +158,7 @@ def generate_elo_game(
     from collections import deque
 
     board = chess.Board()
-    game = chess.pgn.Game()
-    game.headers["Event"] = "Guess the Elo Duel"
-    # The players' names must not give the rating away.
-    game.headers["White"] = "White"
-    game.headers["Black"] = "Black"
+    game = _new_game()
     node: chess.pgn.GameNode = game
     recent: deque = deque([board.board_fen()], maxlen=6)
     recent_from: deque = deque(maxlen=5)
@@ -154,9 +183,7 @@ def generate_elo_game(
         recent.append(board.board_fen())
         node = node.add_variation(move)
 
-    exporter = chess.pgn.StringExporter(headers=True, variations=False, comments=False)
-    pgn = game.accept(exporter)
-    return pgn, board.ply()
+    return _pgn(game), board.ply()
 
 
 def store_game(conn: sqlite3.Connection, true_elo: int, pgn: str, plies: int) -> int:
@@ -211,6 +238,6 @@ def game_moves_san(pgn: str) -> list[str]:
 
 
 __all__ = [
-    "GUESS_MAX", "GUESS_MIN", "KIND", "game_moves_san", "generate_and_store_pool",
+    "BUNDLED", "GUESS_MAX", "GUESS_MIN", "KIND", "ensure_pool", "game_moves_san", "generate_and_store_pool",
     "generate_elo_game", "ratings_for", "store_game",
 ]

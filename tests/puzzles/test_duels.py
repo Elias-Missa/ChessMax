@@ -275,10 +275,27 @@ def test_the_answer_stays_on_the_server_until_the_guess(tmp_path: Path, key: str
     assert (stats["played"], stats["rounds"]) == (0, 1)
 
 
-def test_an_empty_elo_pool_says_what_to_do(tmp_path: Path) -> None:
+def test_guess_the_elo_has_games_without_maia(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     connection = db.connect(tmp_path / "t.db")
     connection.execute("DELETE FROM elo_games")
     connection.commit()
-    response = client.post("/api/elo/solo")
-    assert response.status_code == 503 and "generate_elo_games" in response.json()["detail"]
+    for _ in range(2):  # The second round must not load them again.
+        duel = client.post("/api/elo/solo").json()["duel"]
+        client.post("/api/elo/guess", json={"duel_id": duel["duel_id"], "guess": 1500})
+
+    rows = connection.execute("SELECT true_elo, pgn, plies, source FROM elo_games").fetchall()
+    bundled = json.loads(guess_elo.BUNDLED.read_text(encoding="utf-8"))["games"]
+    assert len(rows) == len(bundled) and {row["source"] for row in rows} == {"bundled"}
+    assert {row["true_elo"] for row in rows} == set(range(1100, 2000, 100))
+    for row, game in zip(rows, bundled, strict=True):
+        assert len(guess_elo.game_moves_san(row["pgn"])) == row["plies"] == len(game["moves"].split()) >= 30
+        assert str(row["true_elo"]) not in row["pgn"]
+
+
+def test_games_made_here_are_not_mixed_with_the_bundled_ones(tmp_path: Path) -> None:
+    connection = db.connect(tmp_path / "t.db")
+    connection.execute("DELETE FROM elo_games")
+    guess_elo.store_game(connection, 2300, "1. e4 e5 *", 40)
+    guess_elo.ensure_pool(connection)
+    assert connection.execute("SELECT COUNT(*) FROM elo_games").fetchone()[0] == 1
