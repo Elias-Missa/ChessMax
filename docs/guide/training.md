@@ -54,7 +54,7 @@ Eval Hold and Defense Gym are one state machine. They judge by winning chances (
 
 ## Opponents
 
-`server/opponent.py` is the only place that asks for an opponent's move and unpacks `(move, engine name)`. The arena once treated that pair as a move and played the first legal one on the list. Maia runs at one node and samples its own probabilities (`server/maia.py`). Without lc0 a weakened Stockfish stands in, and the page says so.
+`server/opponent.py` is the only place that asks for an opponent's move and unpacks `(move, engine name)`. The arena once treated that pair as a move and played the first legal one on the list. Maia runs at one node and samples its own probabilities (`server/maia.py`). Opponents 1100-1900 are the Maia-1 nets through lc0; 2000-2600 (`MAIA3_RATINGS`) are Maia-3 asked at that Elo, sampled with the same floor. Without the model for a rung a weakened Stockfish stands in, and the page says so. The Endgame Arena ladder still uses the Maia-1 nets only.
 
 ## Endgame Arena (`core/endgame.py`, `server/endgame.py`)
 
