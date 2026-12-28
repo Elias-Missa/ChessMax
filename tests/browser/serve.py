@@ -27,7 +27,7 @@ from fastapi.routing import APIRoute  # noqa: E402
 
 from core import openings  # noqa: E402
 from pipeline.seed_demo import DEMO_POSITIONS, DemoPosition, seed_demo_positions  # noqa: E402
-from server import db, opening_cache, safe_moves  # noqa: E402
+from server import db, opening_cache, practice, safe_moves  # noqa: E402
 from server.reviews import GRADING_VERSION  # noqa: E402
 from server.deps import current_user, get_connection  # noqa: E402
 from server.main import create_app  # noqa: E402
@@ -95,27 +95,56 @@ MISTAKES = (
 )
 
 
+#: A knight fork missed in the game, with more of the engine's line than it takes.
+MISSED_FORK = (
+    "8/5Pkp/8/1p3P1P/4n3/1B6/8/5K2 b - - 0 47", "e4f6", "e4d2 f1e1 d2b3 e1d1 b5b4 d1c2",
+)
+
+
 def add_mistakes(
     connection: sqlite3.Connection = Depends(get_connection),
     user: sqlite3.Row = Depends(current_user),
 ) -> dict[str, int]:
     """Give the signed-in account the two mistakes, as a report would."""
 
+    return _add(connection, user, MISTAKES)
+
+
+def add_remembered(
+    connection: sqlite3.Connection = Depends(get_connection),
+    user: sqlite3.Row = Depends(current_user),
+) -> dict[str, int]:
+    """A missed and an allowed tactic, last answered three days ago and due now."""
+
+    added = _add(connection, user, (MISSED_FORK, MISTAKES[0]))
+    practice.sync_mistakes(connection, int(user["id"]))
+    connection.execute(
+        "UPDATE practice_cards SET reps = 1, stability = 3, difficulty = 5, last_correct = 1, "
+        "last_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days'), "
+        "due_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour') WHERE user_id = ?", (user["id"],),
+    )
+    connection.commit()
+    return added
+
+
+def _add(
+    connection: sqlite3.Connection, user: sqlite3.Row, mistakes: tuple[tuple[str, str, str], ...]
+) -> dict[str, int]:
     run = connection.execute(
         "INSERT INTO mistake_runs (user_id, chesscom_user, since_date) VALUES (?, 'x', '2026-01-01')",
         (user["id"],),
     ).lastrowid
-    for fen, played, best in MISTAKES:
+    for fen, played, line in mistakes:
         side = fen.split()[1]
         connection.execute(
             "INSERT INTO mistake_puzzles (user_id, run_id, bucket, fen, side_to_move, user_color, "
             "best_move, solution_moves, user_actual_move, eval_before_cp, eval_best_cp, "
             "eval_played_cp, ply_number, opponent) "
             "VALUES (?, ?, 'blunder', ?, ?, ?, ?, ?, ?, 0, 0, -9000, 1, 'a rival')",
-            (user["id"], run, fen, side, side, best, best, played),
+            (user["id"], run, fen, side, side, line.split()[0], line, played),
         )
     connection.commit()
-    return {"added": len(MISTAKES)}
+    return {"added": len(mistakes)}
 
 
 def add_safe_moves(
@@ -182,6 +211,7 @@ def main() -> None:
         seed_demo_positions(connection, POSITIONS)
         connection.close()
         app.router.routes.insert(0, APIRoute("/test/mistakes", add_mistakes, methods=["POST"]))
+        app.router.routes.insert(0, APIRoute("/test/remembered", add_remembered, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/test/game", add_game, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/test/safe", add_safe_moves, methods=["POST"]))
         opening_cache.FETCH_JSON = explorer

@@ -95,20 +95,20 @@ def by_engine(
 
     if wins(fen, best_line):
         return MISSED, []
-    after = _after(fen, move)
-    if chess.Board(after).is_game_over():
+    reached = after(fen, move)
+    if chess.Board(reached).is_game_over():
         return OTHER, []
-    reply = _search(after, analyzer)
-    return (ALLOWED, reply) if wins(after, reply, taken(fen, move)) else (OTHER, [])
+    reply = _search(reached, analyzer)
+    return (ALLOWED, reply) if wins(reached, reply, taken(fen, move)) else (OTHER, [])
 
 
-def _after(fen: str, move: str) -> str:
+def after(fen: str, move: str) -> str:
     board = chess.Board(fen)
     board.push_uci(move)
     return board.fen()
 
 
-def _passed(fen: str) -> str | None:
+def passed(fen: str) -> str | None:
     """The position with the turn passed over. ``None`` in check, where it cannot be."""
 
     board = chess.Board(fen)
@@ -208,11 +208,11 @@ def question(
     if row["tactic"] != ALLOWED or not row["threat"]:
         return None
     if row["standing"]:
-        form, fen, line = "threat", _passed(row["fen"]), str(row["standing"]).split()
+        form, fen, line = "threat", passed(row["fen"]), str(row["standing"]).split()
         took = 0
     else:
         form, line = "allows", str(row["threat"]).split()
-        fen = _after(row["fen"], row["user_actual_move"])
+        fen = after(row["fen"], row["user_actual_move"])
         took = taken(row["fen"], row["user_actual_move"])
     sans = line_san(fen, line) if fen else []
     if not sans:
@@ -233,9 +233,9 @@ def _work_out(connection: sqlite3.Connection, row: sqlite3.Row, analyzer: Analys
         )
     standing = None
     if kind == ALLOWED and threat:
-        passed = _passed(row["fen"])
-        line = _search(passed, analyzer) if passed else []
-        standing = " ".join(line) if line[:1] == threat[:1] and wins(passed, line) else ""
+        waiting = passed(row["fen"])
+        line = _search(waiting, analyzer) if waiting else []
+        standing = " ".join(line) if line[:1] == threat[:1] and wins(waiting, line) else ""
     _save(connection, row["id"], tactic=kind, threat=" ".join(threat) or None, standing=standing)
 
 
@@ -252,6 +252,6 @@ def ask_payload(asked: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 __all__ = [
-    "ALLOWED", "MISSED", "OTHER", "SETS", "ask_payload", "by_engine", "line_san", "line_uci",
-    "of_details", "question", "sort_some", "sort_stored", "taken", "wins",
+    "ALLOWED", "MISSED", "OTHER", "SETS", "after", "ask_payload", "by_engine", "line_san", "line_uci",
+    "of_details", "passed", "question", "sort_some", "sort_stored", "taken", "wins",
 ]

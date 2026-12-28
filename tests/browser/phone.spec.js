@@ -1,4 +1,4 @@
-const { test, expect } = require("./helpers");
+const { test, expect, move } = require("./helpers");
 
 // A finger on a small screen, upright and on its side.
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
@@ -59,6 +59,22 @@ test("a puzzle is played by tapping, and the bar at the bottom covers nothing", 
   expect(target, "no piece could be picked up by a tap").not.toBeNull();
   await page.touchscreen.tap(target.x + cell / 2, target.y + cell / 2);
   await expect(board.locator("square.last-move").first()).toBeVisible();
+});
+
+test("the next position brings the board back into view", async ({ page }) => {
+  await page.request.post("/test/remembered");
+  await page.goto("/training/mistakes?tactics=missed");
+  const view = page.locator("#view-mistakes");
+  const status = view.locator("[data-el=status]");
+  await expect(view.locator("[data-set=missed]")).toHaveCSS("column-gap", /[1-9]/);
+  await expect(status).toHaveText("Black to move. Find 2 moves.");
+  await move(page, "e4d2");
+  await expect(status).toHaveText("Right. Find the next move.");
+  await move(page, "d2b3");
+  await expect(status).toHaveText("Correct.");
+  await view.getByRole("button", { name: "Same idea, new position" }).click();
+  await expect(status).toContainText("A new position with the same idea.");
+  await expect(page.locator("#board")).toBeInViewport({ ratio: 1 });
 });
 
 test("More opens the sections that do not fit in the bar", async ({ page }) => {

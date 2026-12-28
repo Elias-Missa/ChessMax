@@ -1,7 +1,8 @@
-"""Seed a tiny demo position set for local UI smoke testing.
+"""Give a new database something to serve before the large puzzle import.
 
-The real app data comes from M2 and M3. This script is just a convenience so
-the M4 training UI has something to serve before large datasets are imported.
+A few hand-made positions, and the bundled Lichess puzzles that also follow a
+remembered mistake (``server/followups.py``). The full import skips the bundled
+ones, because they keep their Lichess id.
 """
 
 from __future__ import annotations
@@ -13,8 +14,10 @@ from pathlib import Path
 
 import chess
 
-from pipeline.import_puzzles import default_db_path
-from server import db
+from pipeline.import_puzzles import (
+    PuzzlePosition, default_db_path, ensure_source_ids, insert_positions,
+)
+from server import db, followups
 
 
 @dataclass(frozen=True)
@@ -162,6 +165,24 @@ def seed_demo_positions(
     return inserted
 
 
+def add_bundled_puzzles(connection: sqlite3.Connection) -> int:
+    """The puzzles that come with the app. Harmless to repeat; returns how many were new."""
+
+    db.ensure_app_schema(connection)
+    ensure_source_ids(connection)
+    added = insert_positions(connection, [
+        PuzzlePosition(
+            fen=e["fen"], side_to_move=e["fen"].split()[1], source="lichess_puzzle",
+            classification="tactical", opening_tag=None, best_move=e["line"].split()[0],
+            best_eval=0.0, solution_moves=e["line"], themes=e["themes"], rating=e["rating"],
+            rating_deviation=None, source_id=e["id"],
+        )
+        for entries in followups.bundled().values() for e in entries
+    ])
+    connection.commit()
+    return added
+
+
 def _main() -> None:
     parser = argparse.ArgumentParser(description="Seed demo positions for local testing.")
     parser.add_argument(
@@ -174,8 +195,9 @@ def _main() -> None:
 
     with db.connect(args.db) as connection:
         inserted = seed_demo_positions(connection)
+        added = add_bundled_puzzles(connection)
 
-    print(f"Seeded {inserted} demo positions into {args.db}")
+    print(f"Seeded {inserted} demo positions and {added} Lichess puzzles into {args.db}")
 
 
 if __name__ == "__main__":

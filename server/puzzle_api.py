@@ -12,7 +12,7 @@ import chess
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from server import db, practice, puzzle_rating
+from server import db, focus, ideas, practice, puzzle_rating
 from server.deps import current_user, get_connection
 from server.grading import AttemptOutcome, evaluate_attempt, reveal_answer
 from server.selection import select_next_position
@@ -82,6 +82,7 @@ def build_puzzle_router(app: FastAPI) -> APIRouter:
         connection.commit()
         if not outcome.solved:
             practice.add_failed_puzzle(connection, user_id, position, outcome.best_move_uci)
+        idea = focus.idea_of_puzzle(position)
         return {
             "status": outcome.status,
             "grade": outcome.grade,
@@ -104,6 +105,9 @@ def build_puzzle_router(app: FastAPI) -> APIRouter:
             "top_lines": outcome.top_lines,
             "refutation": outcome.refutation_san,
             "refutation_uci": outcome.refutation_uci,
+            "idea": ideas.IDEAS[idea].name if idea else None,
+            # Why the feed shows it more often. Filtered practice chooses its own theme.
+            "idea_in_games": 0 if practising or not idea else focus.in_games(connection, user_id, idea),
         }
 
     @router.get("/next")
@@ -119,6 +123,7 @@ def build_puzzle_router(app: FastAPI) -> APIRouter:
             selected_openings=db.parse_openings(user["selected_openings"]),
             ratings={k: round(v.rating) for k, v in puzzle_rating.load(connection, user).items()},
             exclude=exclude,
+            focus=focus.of(connection, int(user["id"])),
         )
         if position is None:
             if exclude is not None:

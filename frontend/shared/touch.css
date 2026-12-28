@@ -22,6 +22,7 @@
   }
   #openings-root .op-mini, #daily-root .dy-mini, #daily-root #dyPrevMonth, #daily-root #dyNextMonth { min-width: 2.5rem; }
   .shell-subnav a, .shell-logout, .shell-profile, #puzzles-root .set-row a { align-items: center; box-sizing: border-box; display: inline-flex; }
+  #puzzles-root .set-row a { gap: 0.3em; }
   .shell-user .hidden { display: none; }
   .shell-subnav { padding-block: 0.25rem; }
   summary { align-content: center; }

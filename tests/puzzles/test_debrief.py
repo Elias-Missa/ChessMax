@@ -119,10 +119,43 @@ def test_not_sure_gives_no_advice(client, connection):
     assert ending["advice"] is None
 
 
-def test_the_drills_it_sends_to_exist():
-    for reason, (_, route, _) in debrief.ADVICE.items():
-        assert reason in debrief.REASONS
-        assert f'"{route}"' in open("frontend/shell.js", encoding="utf-8").read(), route
+def test_the_drills_it_sends_to_exist_and_differ():
+    known = open("frontend/shell.js", encoding="utf-8").read()
+    routes = [route for _, route, _ in (*debrief.ADVICE.values(), *debrief._UNSEEN.values())]
+    assert set(debrief.ADVICE) == set(debrief.REASONS) - {"unsure"}
+    assert len(set(routes)) == len(routes), "a reason that changes nothing need not be asked"
+    for route in routes:
+        assert f'"{route.split("?")[0]}"' in known, route
+
+
+def test_what_was_not_seen_is_trained_on_the_players_own_mistakes(client, connection):
+    _game(connection, {3: 30, 5: 20})
+    # At ply 3 the best move was mate; the player's own set holds a position like it.
+    detail = json.loads(connection.execute(
+        "SELECT detail FROM review_moves WHERE ply = 3").fetchone()[0])
+    fen = "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"
+    detail.update(fen_before=fen, move_uci="g2g3", top_lines=[
+        {"uci": "a1a8", "san": "Ra8#", "eval_cp": 99000, "pv_san": ["Ra8#"]}])
+    connection.execute("UPDATE review_moves SET detail = ? WHERE ply = 3", (json.dumps(detail),))
+    connection.commit()
+
+    def say(reason):
+        ending = None
+        for moment in client.get("/api/debrief/game?game=g1").json()["moments"]:
+            ending = client.post(f"/api/debrief/{moment['id']}/reason", json={"reason": reason}).json()["ending"]
+        return ending["advice"]["route"]
+
+    assert say("unseen") == "/puzzles", "no position of that kind to practise yet"
+    connection.execute(
+        "INSERT INTO mistake_runs (id, user_id, chesscom_user, since_date) VALUES (1, 1, 'x', '2026-01-01')")
+    connection.execute(
+        "INSERT INTO mistake_puzzles (user_id, run_id, bucket, fen, side_to_move, user_color, best_move, "
+        "solution_moves, user_actual_move, eval_before_cp, eval_best_cp, eval_played_cp, ply_number) "
+        "VALUES (1, 1, 'missed_win', ?, 'w', 'w', 'a1a8', 'a1a8', 'g2g3', 0, 0, 0, 3)", (fen,))
+    connection.commit()
+    client.get("/api/practice/summary")
+    assert say("unseen") == "/training/mistakes?tactics=missed"
+    assert say("rushed") == "/training/safe"
 
 
 def test_another_players_game_is_not_found(client, connection):

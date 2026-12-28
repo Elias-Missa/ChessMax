@@ -29,6 +29,17 @@ export function untilText(iso) {
   return `in ${n} ${unit}${n === 1 ? "" : "s"}`;
 }
 
+/** Whose side of the board the player sits on. */
+const seat = ({ against, side_to_move: side }) => (against ? (side === "w" ? "black" : "white") : colorName(side));
+
+/** A new position after a remembered mistake. ``against``: the idea is the opponent's. */
+function followText({ against, side_to_move: side, last_move_uci: last, moves_to_find: n }) {
+  const [them, you] = side === "w" ? ["White", "Black"] : ["Black", "White"];
+  const count = n > 1 ? ` Find ${n} moves.` : "";
+  if (!against) return `A new position with the same idea. ${them} to move.${count}`;
+  return `${last ? `You are ${you} and have just moved. What does it allow?` : `You are ${you}. What can ${them} do here?`} Play ${them}'s move.${count}`;
+}
+
 function queueView(name, kinds, { tagline, about, empty }) {
   const s = { card: null, chess: null, locked: true, lastMove: undefined, shapes: [], result: null, early: false, asking: null, set: "" };
   const root = el(`view-${name}`);
@@ -79,11 +90,14 @@ function queueView(name, kinds, { tagline, about, empty }) {
     if (!s.chess) return null;
     // While the threat is asked, the player moves the opponent's pieces.
     return {
-      chess: s.chess, orientation: colorName(s.card.side_to_move),
+      chess: s.chess, orientation: seat(s.card),
       movable: s.locked ? null : colorName(s.chess.turn()),
       lastMove: s.lastMove, shapes: s.shapes,
     };
   }
+
+  /** On a phone the buttons are far below the board, and the next thing to do is on it. */
+  const toBoard = () => { if (isShowing(name)) window.scrollTo(0, 0); };
 
   function restart() {
     const { ask } = s.card;
@@ -101,6 +115,12 @@ function queueView(name, kinds, { tagline, about, empty }) {
       buttons();
       return;
     }
+    if (s.card.follow_up) {
+      s.lastMove = s.card.last_move_uci ? lastOf(s.card.last_move_uci) : undefined;
+      say(followText(s.card));
+      buttons();
+      return;
+    }
     const n = s.card.moves_to_find;
     say(`${s.card.side_to_move === "w" ? "White" : "Black"} to move. ${
       s.card.kind === "repertoire" ? "Play the move from your repertoire." : n > 1 ? `Find ${n} moves.` : "Find the move."}`);
@@ -110,9 +130,12 @@ function queueView(name, kinds, { tagline, about, empty }) {
   function buttons() {
     const done = Boolean(s.result);
     const missed = done && s.result.status !== "solved";
+    const follow = done && Boolean(s.result.follow_up);
     ui.next.classList.toggle("hidden", !done);
-    ui.skip.classList.toggle("hidden", !s.card || done);
-    ui.remove.classList.toggle("hidden", !s.card);
+    ui.next.textContent = follow ? "Same idea, new position" : "Next";
+    ui.skip.classList.toggle("hidden", !s.card || (done && !follow));
+    ui.skip.textContent = follow ? "Go to the next card" : "Skip for now";
+    ui.remove.classList.toggle("hidden", !s.card || Boolean(s.card.follow_up));
     ui.retry.classList.toggle("hidden", !missed);
     ui.replay.classList.toggle("hidden", !missed);
     ui.early.classList.toggle("hidden", Boolean(s.card));
@@ -127,6 +150,7 @@ function queueView(name, kinds, { tagline, about, empty }) {
     if (card) {
       ui.kind.textContent = card.title || KINDS[card.kind];
       restart();
+      toBoard();
     } else {
       const total = s.set ? summary.mistake_sets[s.set].total
         : chosen().reduce((sum, k) => sum + summary.by_kind[k].total, 0);
@@ -141,6 +165,15 @@ function queueView(name, kinds, { tagline, about, empty }) {
       buttons();
       ui.early.classList.toggle("hidden", !total);
     }
+    refresh();
+  }
+
+  /** Its own answer is recorded, so this is a question of its own, not a card. */
+  function follow(position) {
+    s.card = position;
+    ui.kind.textContent = "Same idea, new position";
+    restart();
+    toBoard();
     refresh();
   }
 
@@ -172,10 +205,11 @@ function queueView(name, kinds, { tagline, about, empty }) {
     const { card } = s;
     let r;
     try {
-      r = await api(`/api/practice/${card.card_id}/attempt`, { method: "POST", body: { move: uci } });
+      const path = card.follow_up ? `followup/${card.follow_up}` : card.card_id;
+      r = await api(`/api/practice/${path}/attempt`, { method: "POST", body: { move: uci } });
     } catch (error) {
       // The server starts a card from its first move, so the board does too.
-      await api(`/api/practice/next?${query()}`).catch(() => {});
+      await api(`/api/practice/${card.follow_up ? `followup/${card.follow_up}` : `next?${query()}`}`).catch(() => {});
       restart();
       say(error.message);
       refresh();
@@ -213,12 +247,13 @@ function queueView(name, kinds, { tagline, about, empty }) {
       lines.push(r.threat
         ? `Not ${escapeHtml(r.played_san)} (red). ${r.form === "threat" ? "They were threatening" : "It allows"} <strong>${escapeHtml(r.best_san)}</strong> (green). ${escapeHtml(r.says || "")}`
         : `You played ${escapeHtml(r.played_san)} (red). The move was <strong>${escapeHtml(r.best_san)}</strong> (green).`);
-      if (r.game_move_uci && ![r.best_uci, uci].includes(r.game_move_uci)) {
+      if (r.game_move_uci && !r.first_san && ![r.best_uci, uci].includes(r.game_move_uci)) {
         s.shapes.push(arrow(r.game_move_uci, "yellow"));
       }
     }
-    if (r.game_move_san && r.game_move_san !== r.played_san) {
-      lines.push(`In the game you played ${escapeHtml(r.game_move_san)}.`);
+    if (r.idea) lines.push(`The idea: ${escapeHtml(r.idea)}.`);
+    if (r.game_move_san && (r.first_san || r.game_move_san !== r.played_san)) {
+      lines.push(`In the game you played ${escapeHtml(r.game_move_san)}${r.first_san ? ` instead of ${escapeHtml(r.first_san)}` : ""}.`);
     }
     if (r.note) lines.push(escapeHtml(r.note));
     if (/^https:\/\//.test(r.game_url || "")) {
@@ -227,16 +262,20 @@ function queueView(name, kinds, { tagline, about, empty }) {
     say(solved ? "Correct." : "Missed.");
     ui.feedback.className = `feedback ${solved ? "pass" : "fail"}`;
     ui.feedback.innerHTML = lines.map((l) => `<p>${l}</p>`).join("")
-      + `<p class="hint">Back ${untilText(r.due_at)}.</p>`;
+      + (r.follow_up ? `<p>You remembered this one. Now see if you spot the idea on a board you have not seen.</p>` : "")
+      + (r.due_at ? `<p class="hint">Back ${untilText(r.due_at)}.</p>`
+        : r.queued ? `<p class="hint">It is in Practice now.</p>` : "");
     buttons();
   }
 
   const report = (work) => async () => {
     try { await work(); } catch (error) { say(error.message); }
   };
-  ui.next.addEventListener("click", report(next));
+  ui.next.addEventListener("click", report(async () => {
+    if (s.result.follow_up) follow(s.result.follow_up); else await next();
+  }));
   ui.skip.addEventListener("click", report(async () => {
-    await api(`/api/practice/${s.card.card_id}/skip`, { method: "POST" });
+    if (!s.result && !s.card.follow_up) await api(`/api/practice/${s.card.card_id}/skip`, { method: "POST" });
     await next();
   }));
   ui.remove.addEventListener("click", report(async () => {
@@ -257,12 +296,14 @@ function queueView(name, kinds, { tagline, about, empty }) {
     s.chess = chessAt(result.position);
     Object.assign(s, { locked: false, lastMove: undefined, shapes: [], retrying: result });
     say("Try it again.");
+    toBoard();
     refresh();
   });
   ui.replay.addEventListener("click", async () => {
     const { result } = s;
     s.chess = chessAt(result.position);
     Object.assign(s, { shapes: [], lastMove: undefined, locked: true });
+    toBoard();
     refresh();
     await playLine(s.chess, result.line_uci, {
       still: () => s.result === result && isShowing(name),
@@ -299,7 +340,8 @@ function queueView(name, kinds, { tagline, about, empty }) {
       if (set !== s.set) Object.assign(s, { set, card: null, chess: null, locked: true });
       s.retrying = null;
       if (ui.extra && name === "mistakes") await scanCard(ui.extra, next);
-      if (!s.card || s.result) await next(); else say(ui.status.textContent);
+      const waiting = s.card && (!s.result || s.result.follow_up);
+      if (waiting) say(ui.status.textContent); else await next();
     },
   });
 }

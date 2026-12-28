@@ -13,11 +13,16 @@ A mode with buttons passes them as `actions`: they stand directly under the boar
 - `/attempt` answers `continue`, `solved`, `failed` or `graded`. Only the first try is rated.
 - Ratings are Glicko-2 (`core/rating.py`), apart for tactics and quiet moves (`server/puzzle_rating.py`). `users.rating` is their certainty-weighted mean and is what the rest of the app reads.
 - Mix (`server/selection.py`): half tactical, half quiet; with openings chosen 40/20/40. Each bucket uses its own rating. Prefer positions outside the last 50 attempts. An exhausted bank can offer the least recent eligible one again. The existing 90-day rating window still applies.
+- **Part of the tactics follow what the player misses** (`server/focus.py`): at most half (`MOST`), less while little is known, and none without a miss. The rest stays random, so a fork is never a given and an idea nobody has tested still comes up. An idea weighs by its missed and allowed tactics from games plus its missed puzzles, each fading by half in 60 days, times how often it is missed on the first try. It counts puzzles answered without knowing the theme (`rated`), never filtered practice. The rating band is the same, and an idea without a fresh puzzle near the player's level gives a random one. On one real set of mistakes, pieces left to take went from 6% to 20% of the tactics. The three constants are PLACEHOLDERS.
+- `/next` never says that a puzzle was chosen for an idea. The result names it (`idea`) and counts the player's mistakes that had it (`idea_in_games`): a count, not a finding.
+- `python -m pipeline.seed_demo` adds the 594 bundled puzzles beside the demo positions, so a site without the full import has every idea. They keep their Lichess id and the import skips them.
 - `server/position_bank.py` probes exact row IDs for dense selections. Rare filters read stretches of a large bank from random places, and all of it only when those hold too few matches. Small banks sample eligible IDs directly. Never sort the whole table, or read it on every click.
 
 ## Practice queue (`server/practice.py`, `core/schedule.py`)
 
 One spaced-repetition queue for missed puzzles, mistakes from games, repertoire moves and flagged positions. A mode adds a card and reports the answer; it does not keep a schedule of its own. The schedule is FSRS-5 with its published weights, not fitted to chess; `practice_reviews` keeps every answer for a refit, and its `source` says where it was given: only `practice` counts as remembering. `muted` is a card the player removed from Practice, until a new miss or a new save; `retired` is a move no longer in the repertoire, and the Openings drill reads that alone. Cards export as text for Anki. "Your Mistakes" is the same queue limited to games.
+
+**A card asks for the whole line that wins, and no more.** `ideas.lesson_line` cuts an engine line where the mate or the material is there and stays. A line that wins nothing asks for one move, because its later moves are rarely the only good ones. So does one that needs more than `MAX_MOVES` (4). In one real set of 123 mistakes, 31 cards got longer. Anything as good as the listed move still ends the card as solved.
 
 ## Your own tactics (`server/threats.py`)
 
@@ -32,13 +37,22 @@ A report keeps up to 40 positions of each set (`PRACTICE_SET`).
 
 **An even trade is not a tactic.** `core/coach.py` counts what the previous move took (`taken_by`), so taking back wins nothing. Before that, 18 of 173 "allowed tactics" in one real report were trades.
 
+## Ideas, and a new position after a remembered mistake (`server/ideas.py`, `server/followups.py`)
+
+- `ideas.idea_of` names what a line does (`IDEAS`: a fork, a piece left to take, mate on the back rank and so on). The line has to win material or mate, and the shape has to be on the board; otherwise the answer is `None` and the page names nothing. On 4,224 Lichess puzzles it named 3,686, and 86% of those names were among the puzzle's own themes. In one real set, 52 of 79 missed or allowed tactics got a name.
+- `mistake_puzzles.idea` keeps it: the player's own idea in a `missed` tactic, the opponent's in an `allowed` one. `''` means there is none, null that nobody looked yet.
+- **When a card from the player's games is answered right after at least 12 hours, a new position with the same idea follows**, at most one a day for each idea. It comes from the puzzle bank, else from `idea_positions.json` (40 for each idea). A Lichess theme only narrows the search: the line has to pass `idea_of`. Boards the player was already asked about are left out, whatever move order led to them.
+- After an allowed tactic the new board is seen from the side it happens to (`against`).
+- `idea_followups` keeps every one shown, with the result. It is never rated and does not count as remembering. A miss goes into Practice. No page says anything about these results yet; `pro.findings` would have to, with its level of certainty.
+- `idea_positions.json` is generated: `python -m scripts.generate_idea_positions --cache some/folder`. Stockfish has to agree that each move asked for is the only good one.
+
 ## Is this safe? (`server/safe_moves.py`)
 
 A move really played in the player's games, by either side: is it safe? `unsafe` is a mistake whose best answer won material or mated, and has to be proved by playing that answer; `safe` cost at most a good move's worth. Moves in between are never asked. Safe ones are chosen where something looks wrong, or the kind of move would give the answer away. Without games, an engine makes questions from the puzzle bank.
 
 ## Debrief (`server/debrief.py`)
 
-Up to three moments of a game from the last seven days: find the better move, then say why the other one was played. The reasons are the player's own words, so they are shown as "you said" and never as a finding. Each named reason leads to one habit and one exercise (`ADVICE`). Before an answer, hide the original move and arrows. Afterwards, `punish_uci` shows the game move followed by a legal engine reply where available.
+Up to three moments of a game from the last seven days: find the better move, then say why the other one was played. The reasons are the player's own words, so they are shown as "you said" and never as a finding. Each named reason leads to one habit and one exercise (`ADVICE`), and no two share an exercise. "I didn't see it" leads to the player's own positions of the kind missed there, allowed or missed (`_unseen`), or to the puzzles while there are none. Before an answer, hide the original move and arrows. Afterwards, `punish_uci` shows the game move followed by a legal engine reply where available.
 
 The king safety exercise is in `server/king_safety.py` and `frontend/today/lesson.js`. Keep example IDs stable because first answers are keyed to them. See [the personal training roadmap](../personal-training.md) for the measurement rules.
 
