@@ -27,11 +27,12 @@ from pathlib import Path
 from typing import Any, TextIO
 
 import chess
+import chess.engine
 import chess.pgn
 
 from pipeline.import_puzzles import default_db_path, ensure_positions_schema
 from pipeline.io_utils import open_text_source
-from server.engine import StockfishAnalyzer, analyze, is_quiet_position
+from server.engine import StockfishAnalyzer, analyze, is_quiet_position, resolve_engine_command
 
 logger = logging.getLogger(__name__)
 
@@ -227,11 +228,20 @@ def mine_quiet_positions(
     return inserted
 
 
-# One Stockfish per worker process, opened by ``_init_worker``.
+# One Stockfish per worker process, opened with its first game. Not in the pool's
+# initializer: a pool replaces a worker whose initializer fails, for ever.
 _WORKER: dict[str, Any] = {}
+
+# This many games failing in a row means the engines are broken, not the games.
+MAX_FAILURES_IN_A_ROW = 10
 
 
 def _init_worker(threads: int, hash_mb: int, depth: int, screen_depth: int) -> None:
+    _WORKER["settings"] = (threads, hash_mb, depth, screen_depth)
+
+
+def _open_worker_engine() -> None:
+    threads, hash_mb, depth, screen_depth = _WORKER["settings"]
     analyzer = StockfishAnalyzer(threads=threads, hash_mb=hash_mb).__enter__()
     _WORKER["analysis"] = analyzer_at_depth(analyzer, depth)
     _WORKER["screen"] = analyzer_at_depth(analyzer, screen_depth) if screen_depth else None
@@ -241,12 +251,19 @@ def _sample_in_worker(pgn_text: str, seed: int) -> QuietPosition | None:
     game = chess.pgn.read_game(io.StringIO(pgn_text))
     if game is None:
         return None
-    return sample_quiet_position(
-        game,
-        rng=random.Random(seed),
-        analysis_fn=_WORKER["analysis"],
-        screen_fn=_WORKER["screen"],
-    )
+    if "analysis" not in _WORKER:
+        _open_worker_engine()
+    try:
+        return sample_quiet_position(
+            game,
+            rng=random.Random(seed),
+            analysis_fn=_WORKER["analysis"],
+            screen_fn=_WORKER["screen"],
+        )
+    except chess.engine.EngineTerminatedError:
+        # A dead engine never answers again, so the next game opens a new one.
+        del _WORKER["analysis"]
+        raise
 
 
 def mine_quiet_positions_parallel(
@@ -269,6 +286,9 @@ def mine_quiet_positions_parallel(
     own Stockfish, sample them. At most two games per worker are in flight, so
     the stream is never read far ahead of the search. The pool is terminated,
     not joined: a worker holding an open engine never exits on its own.
+
+    Raises before reading a game when there is no Stockfish, and after
+    ``MAX_FAILURES_IN_A_ROW`` failed games, once what was found is saved.
     """
 
     if target_count < 1:
@@ -277,6 +297,7 @@ def mine_quiet_positions_parallel(
         raise ValueError("batch_size must be at least 1")
     if workers < 1:
         raise ValueError("workers must be at least 1")
+    resolve_engine_command()
 
     rng = rng or random.Random()
     ensure_positions_schema(connection)
@@ -290,9 +311,11 @@ def mine_quiet_positions_parallel(
     batch: list[QuietPosition] = []
     pending: list[AsyncResult[QuietPosition | None]] = []
     exhausted = False
+    failures = 0
+    broken: Exception | None = None
 
     with Pool(workers, initializer=_init_worker, initargs=(threads, hash_mb, depth, screen_depth)) as pool:
-        while initial_count + inserted + len(batch) < target_count:
+        while broken is None and initial_count + inserted + len(batch) < target_count:
             while not exhausted and len(pending) < workers * 2:
                 game = chess.pgn.read_game(pgn_file)
                 if game is None:
@@ -314,9 +337,13 @@ def mine_quiet_positions_parallel(
             for result in done:
                 try:
                     position = result.get()
-                except Exception:  # noqa: BLE001 — one bad game must not stop the run
+                except Exception as exc:  # noqa: BLE001 — one bad game must not stop the run
                     logger.exception("quiet sampling failed for one game")
+                    failures += 1
+                    if failures >= MAX_FAILURES_IN_A_ROW:
+                        broken = exc
                     continue
+                failures = 0
                 if position is None:
                     continue
                 if position.fen in existing_fens:
@@ -337,6 +364,10 @@ def mine_quiet_positions_parallel(
         remaining = target_count - initial_count - inserted
         inserted += insert_quiet_positions(connection, batch[:remaining])
     connection.commit()
+    if broken is not None:
+        raise RuntimeError(
+            f"stopped after {failures} failed games in a row, with {inserted} positions saved"
+        ) from broken
     return inserted
 
 

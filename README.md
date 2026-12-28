@@ -108,4 +108,9 @@ Both run on GitHub for every push.
 
 ## On a phone
 
-Open the site and choose "Add to Home Screen". This needs `https` or `localhost`.
+The phone needs nothing installed for the chess: Stockfish and Maia run on the computer that runs the site. That computer has to be on.
+
+- **Same Wi-Fi**: open `http://<the computer's address>:8000`. Installing the site and reminders need `https`, so they do not work this way.
+- **Anywhere, private**: install [Tailscale](https://tailscale.com) on the computer and the phone, sign in to both, and run `tailscale serve --bg 8000` on the computer. It prints an `https` address that only your own devices can open. Then choose "Add to Home Screen" on the phone.
+
+Do not open the port to the internet: see the open points under Accounts in [`docs/platform-review.md`](docs/platform-review.md).

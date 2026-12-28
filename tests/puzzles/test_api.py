@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any
 
 import chess
+import pytest
 from fastapi.testclient import TestClient
 
 from server import db
@@ -334,6 +335,18 @@ def test_playout_capabilities_endpoint(tmp_path: Path) -> None:
     assert payload["supported_ratings"] == [
         1100, 1300, 1500, 1700, 1900, 2000, 2100, 2200, 2300, 2400, 2500, 2600,
     ]
+
+
+def test_only_installed_opponents_above_1900_are_offered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = make_client(tmp_path)
+    offered = lambda: client.get("/api/playout/capabilities").json()["offered_ratings"]  # noqa: E731
+
+    monkeypatch.setattr("server.maia._maia3_installed", lambda: False)
+    assert offered() == [1100, 1300, 1500, 1700, 1900]
+    monkeypatch.setattr("server.maia._maia3_installed", lambda: True)
+    assert offered()[-1] == 2600
 
 
 def test_playout_start_move_end_roundtrip(tmp_path: Path) -> None:

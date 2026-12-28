@@ -61,10 +61,21 @@ FALLBACK_SPREAD_CP: dict[int, float] = {
 }
 
 
+def offered_ratings() -> list[int]:
+    """The opponents a player can choose here.
+
+    2000 and up only with Maia-3. Without it a Stockfish stand-in would take the
+    place of the 1900 net, which plays more like a person. Up to 1900 there is no
+    better choice to offer, so those stay and the page names the stand-in.
+    """
+
+    return list(MAIA_RATINGS if _maia3_installed() else MAIA1_RATINGS)
+
+
 def normalize_maia_rating(value: int) -> int:
     """Snap an arbitrary rating to the nearest supported Maia bucket."""
 
-    return min(MAIA_RATINGS, key=lambda candidate: abs(candidate - value))
+    return min(offered_ratings(), key=lambda candidate: abs(candidate - value))
 
 
 def _nearest_maia1_net(value: int) -> int:
@@ -106,7 +117,7 @@ def _command_exists(command: str) -> bool:
 
 
 def _maia3_installed() -> bool:
-    return importlib.util.find_spec("maia3") is not None
+    return all(importlib.util.find_spec(name) is not None for name in ("maia3", "torch"))
 
 
 def _has_maia_assets(rating: int) -> bool:
@@ -125,6 +136,7 @@ def maia_capabilities() -> dict[str, Any]:
         "available_ratings": available_ratings,
         "fallback_engine": "stockfish",
         "supported_ratings": list(MAIA_RATINGS),
+        "offered_ratings": offered_ratings(),
     }
 
 

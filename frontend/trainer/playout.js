@@ -1,8 +1,8 @@
 /* Play a position out against Maia, or replay a finished one. */
 
 import {
-  Chess, api, chessAt, colorName, delay, el, escapeHtml, lastOf, nearestRating, opponentName,
-  play, ratingOptions, refresh, registerView, REPLY_DELAY_MS, sanLine, sound, STAND_IN, user,
+  Chess, api, chessAt, colorName, delay, el, escapeHtml, fillRatings, lastOf, opponentName,
+  play, refresh, registerView, REPLY_DELAY_MS, sanLine, sound, STAND_IN,
 } from "./core.js";
 
 const s = {
@@ -27,7 +27,7 @@ registerView("playout", {
   },
   onMove,
   async enter(query) {
-    el("playout-rating").innerHTML = ratingOptions(nearestRating(user.rating));
+    fillRatings(el("playout-rating"));
     if (query.get("fen")) {
       el("playout-fen").value = query.get("fen");
       el("playout-new").open = true;

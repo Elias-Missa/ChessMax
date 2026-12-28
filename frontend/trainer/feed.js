@@ -2,7 +2,7 @@
 
 import {
   Chess, api, arrow, chessAt, circle, colorName, delay, el, escapeHtml, formatScore, isShowing,
-  lastOf, nearestRating, play, playLine, ratingOptions, refresh, registerView, REPLY_DELAY_MS,
+  fillRatings, lastOf, offerRatings, play, playLine, refresh, registerView, REPLY_DELAY_MS,
   sanLine, sanText, show, sound, uciOf, user,
 } from "./core.js";
 import { startPlayout } from "./playout.js";
@@ -321,7 +321,7 @@ async function replay() {
   });
 }
 
-el("maia-rating").innerHTML = ratingOptions(nearestRating(user.rating));
+fillRatings(el("maia-rating"));
 el("playout-button").addEventListener("click", async () => {
   try {
     await startPlayout({
@@ -362,9 +362,12 @@ el("openings").addEventListener("change", () => {
 });
 
 export async function loadUser() {
-  const [me, openings] = await Promise.all([api("/api/user"), api("/api/openings")]);
+  const [me, openings, opponents] = await Promise.all([
+    api("/api/user"), api("/api/openings"),
+    api("/api/playout/capabilities").catch(() => null), // the usual list stays
+  ]);
   user.rating = me.rating;
   renderRating(0);
-  el("maia-rating").value = nearestRating(user.rating);
+  offerRatings(opponents?.offered_ratings);
   for (const box of boxes()) box.checked = openings.selected.includes(box.value);
 }

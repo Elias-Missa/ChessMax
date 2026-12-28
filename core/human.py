@@ -23,12 +23,19 @@ without touching :mod:`core.findability`.
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import shutil
+import time
 from pathlib import Path
 
 import chess
+
+logger = logging.getLogger(__name__)
+
+# PLACEHOLDER, not measured: how long to leave Maia-3 alone after it failed to load.
+LOAD_RETRY_SECONDS = 300
 
 # The seven rating anchors findability samples (spec §3.1).
 RATING_GRID: tuple[int, ...] = (800, 1100, 1400, 1700, 2000, 2300, 2600)
@@ -366,6 +373,7 @@ class Maia3Policy:
         self._elo_max = elo_max
         self._engine: object | None = None
         self._lock = threading.Lock()
+        self._retry_at = 0.0
 
     @property
     def available(self) -> bool:
@@ -377,6 +385,22 @@ class Maia3Policy:
 
     def _load(self) -> None:
         self._engine = _load_maia3(self._model_name, self._device)
+
+    def _ready(self) -> bool:
+        """Load on first use. After a failure, wait before trying again: a move
+        must not start a download that just failed."""
+
+        with self._lock:
+            if self._engine is None and time.monotonic() >= self._retry_at:
+                try:
+                    self._load()
+                except Exception:  # noqa: BLE001 — missing backend -> engine-only, never raise
+                    self._retry_at = time.monotonic() + LOAD_RETRY_SECONDS
+                    logger.exception(
+                        "Maia-3 (%s) did not load; trying again in %d seconds",
+                        self._model_name, LOAD_RETRY_SECONDS,
+                    )
+            return self._engine is not None
 
     def __enter__(self) -> "Maia3Policy":
         if self._engine is None:
@@ -392,11 +416,8 @@ class Maia3Policy:
     def __call__(
         self, fen: str, rating: int, moves: list[chess.Move]
     ) -> dict[chess.Move, float]:
-        if self._engine is None:
-            try:
-                self._load()
-            except Exception:  # noqa: BLE001 — missing backend -> engine-only, never raise
-                return {}
+        if not self._ready():
+            return {}
         import torch
         from maia3.uci import get_legal_moves_mask
 
@@ -425,6 +446,7 @@ class Maia3Policy:
                     if mv is not None:
                         dist[mv] = float(probs[i])
         except Exception:  # noqa: BLE001 — degrade to engine-only, never raise
+            logger.exception("Maia-3 (%s) gave no moves", self._model_name)
             return {}
         return {move: float(dist.get(move, 0.0)) for move in moves}
 

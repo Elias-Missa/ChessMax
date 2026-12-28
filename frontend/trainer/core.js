@@ -12,9 +12,9 @@ export const {
 const { isPromotion, choosePromotion, readMove, announce } = window.ChessMax;
 
 export const REPLY_DELAY_MS = 450;
-// 1100-1900 are Maia-1 nets; 2000-2600 are Maia-3 at that Elo (server/maia.py).
-export const MAIA_RATINGS = [1100, 1300, 1500, 1700, 1900, 2000, 2100, 2200, 2300, 2400, 2500, 2600];
 export const user = { rating: 1500 };
+// Until the server says which opponents it has (server/maia.py:offered_ratings).
+let ratings = [1100, 1300, 1500, 1700, 1900];
 
 const root = document.getElementById("puzzles-root");
 const boardElement = document.getElementById("board");
@@ -36,12 +36,22 @@ export const el = (id) => document.getElementById(id);
 export const chessAt = (fen) => new Chess(fen);
 export const colorName = (letter) => (letter === "w" ? "white" : "black");
 export const isShowing = (name) => current === name;
-export const nearestRating = (rating) => MAIA_RATINGS.reduce(
-  (best, r) => (Math.abs(r - rating) < Math.abs(best - rating) ? r : best),
-);
-export const ratingOptions = (selected) => MAIA_RATINGS.map(
-  (r) => `<option value="${r}"${r === selected ? " selected" : ""}>${r}</option>`,
-).join("");
+
+/** Fill a list of opponents, starting at the one nearest the player. */
+export function fillRatings(select) {
+  const nearest = ratings.reduce(
+    (best, r) => (Math.abs(r - user.rating) < Math.abs(best - user.rating) ? r : best),
+  );
+  select.innerHTML = ratings.map(
+    (r) => `<option value="${r}"${r === nearest ? " selected" : ""}>${r}</option>`,
+  ).join("");
+}
+
+/** What this server offers, in every list of opponents on the page. */
+export function offerRatings(offered) {
+  if (offered?.length) ratings = offered;
+  root.querySelectorAll("select.maia-ratings").forEach(fillRatings);
+}
 
 export const board = Chessground(boardElement, {
   coordinates: true,

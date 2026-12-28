@@ -380,3 +380,28 @@ test("a master's moves are guessed in a pawn structure", async ({ page }) => {
   await expect(status).toContainText(`of ${questions} good moves`);
   await expect(button("Another game")).toBeVisible();
 });
+
+test("only opponents this computer has are offered", async ({ page }) => {
+  let offered = [1100, 1300, 1500, 1700, 1900];
+  await page.route("**/api/user", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), rating: 2210 } });
+  });
+  await page.route("**/api/playout/capabilities", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), offered_ratings: offered } });
+  });
+
+  const lists = { "/training/playout": "#playout-rating", "/training/eval-hold": "#view-evalhold select.maia-ratings" };
+  for (const [path, list] of Object.entries(lists)) {
+    offered = [1100, 1300, 1500, 1700, 1900];
+    await page.goto(path);
+    await expect(page.locator(list)).toHaveValue("1900");
+    await expect(page.locator(`${list} option`)).toHaveCount(5);
+
+    offered = [...offered, 2000, 2100, 2200, 2300];
+    await page.reload();
+    await expect(page.locator(list)).toHaveValue("2200");
+    await expect(page.locator(`${list} option`)).toHaveCount(9);
+  }
+});

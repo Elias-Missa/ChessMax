@@ -27,13 +27,50 @@ def fake_maia3(monkeypatch: pytest.MonkeyPatch) -> FakeMaia3:
     return fake
 
 
-def test_ratings_keep_maia1_and_add_maia3_rungs() -> None:
+def test_ratings_keep_maia1_and_add_maia3_rungs(fake_maia3: FakeMaia3) -> None:
     assert maia.MAIA1_RATINGS == (1100, 1300, 1500, 1700, 1900)
     assert maia.MAIA3_RATINGS == (2000, 2100, 2200, 2300, 2400, 2500, 2600)
     assert set(maia.FALLBACK_SPREAD_CP) == set(maia.MAIA_RATINGS)
     assert maia.normalize_maia_rating(2240) == 2200
     assert maia.normalize_maia_rating(3000) == 2600
     assert maia.normalize_maia_rating(1820) == 1900
+
+
+def test_without_maia3_a_strong_player_still_meets_the_1900_net(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(maia, "_maia3_installed", lambda: False)
+    monkeypatch.setattr(maia, "_has_maia_assets", lambda rating: rating == 1900)
+    monkeypatch.setattr(maia, "_best_move_maia", lambda fen, rating: f"net {rating}")
+
+    assert maia.normalize_maia_rating(2400) == 1900
+    assert maia.best_move(START_FEN, 2400) == ("net 1900", "maia")
+
+
+def test_maia3_that_does_not_load_says_why_and_is_left_alone_for_a_while(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from core import human
+
+    clock = [1000.0]
+    tries: list[str] = []
+
+    def no_network(name: str, device: str) -> object:
+        tries.append(name)
+        raise OSError("cannot reach the download")
+
+    monkeypatch.setattr(human, "_load_maia3", no_network)
+    monkeypatch.setattr(human.time, "monotonic", lambda: clock[0])
+    policy = human.Maia3Policy()
+    moves = list(chess.Board().legal_moves)
+
+    assert [policy(START_FEN, 2200, moves) for _ in range(3)] == [{}, {}, {}]
+    assert len(tries) == 1
+    assert "cannot reach the download" in caplog.text
+
+    clock[0] += human.LOAD_RETRY_SECONDS
+    assert policy(START_FEN, 2200, moves) == {}
+    assert len(tries) == 2
 
 
 def test_high_rating_plays_maia3_at_that_elo(fake_maia3: FakeMaia3) -> None:

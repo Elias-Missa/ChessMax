@@ -3,9 +3,11 @@ from io import StringIO
 from typing import Any
 
 import chess
+import chess.engine
 import chess.pgn
 import pytest
 
+from pipeline import mine_quiet
 from pipeline.mine_quiet import (
     MOVE_WINDOWS,
     game_passes_filters,
@@ -208,6 +210,72 @@ def test_parallel_workers_insert_quiet_positions() -> None:
     assert connection.execute(
         "SELECT source, classification FROM positions"
     ).fetchall() == [("pipeline_quiet", "quiet")]
+
+
+def test_parallel_mining_without_stockfish_says_so_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from chess_vol.engine import EngineNotFoundError
+
+    def missing() -> str:
+        raise EngineNotFoundError("no Stockfish")
+
+    monkeypatch.setattr(mine_quiet, "resolve_engine_command", missing)
+    pgn_file = StringIO(export_game(make_game(full_moves=30)))
+
+    with pytest.raises(EngineNotFoundError):
+        mine_quiet_positions_parallel(pgn_file, sqlite3.connect(":memory:"), workers=2)
+    assert pgn_file.tell() == 0
+
+
+def test_parallel_mining_stops_when_every_game_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Failed:
+        def ready(self) -> bool:
+            return True
+
+        def get(self) -> None:
+            raise OSError("engine will not start")
+
+    class FakePool:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def __enter__(self) -> "FakePool":
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            pass
+
+        def apply_async(self, *args: Any) -> Failed:
+            return Failed()
+
+    monkeypatch.setattr(mine_quiet, "resolve_engine_command", lambda: "stockfish")
+    monkeypatch.setattr(mine_quiet, "Pool", FakePool)
+    pgn_file = StringIO("\n\n".join([export_game(make_game(full_moves=30))] * 60))
+
+    with pytest.raises(RuntimeError, match="failed games in a row"):
+        mine_quiet_positions_parallel(pgn_file, sqlite3.connect(":memory:"), workers=2)
+    assert "[Event " in pgn_file.read()  # the rest was not read
+
+
+def test_a_dead_engine_is_opened_again_for_the_next_game(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[int] = []
+
+    def search(fen: str) -> dict[str, list[dict[str, int | str]]]:
+        if len(opened) == 1:
+            raise chess.engine.EngineTerminatedError("engine process died")
+        return quiet_analysis(fen)
+
+    def open_engine() -> None:
+        opened.append(1)
+        mine_quiet._WORKER.update(analysis=search, screen=None)
+
+    monkeypatch.setattr(mine_quiet, "_WORKER", {})
+    monkeypatch.setattr(mine_quiet, "_open_worker_engine", open_engine)
+    game = export_game(make_game(full_moves=30))
+
+    with pytest.raises(chess.engine.EngineTerminatedError):
+        mine_quiet._sample_in_worker(game, 1)
+    assert mine_quiet._sample_in_worker(game, 1) is not None
+    assert len(opened) == 2
 
 
 def test_sample_quiet_position_rejects_lopsided_positions() -> None:

@@ -914,7 +914,7 @@
               </div>
               <div id="playout-start" class="playout-start hidden">
                 <label for="maia-rating">Play it out against</label>
-                <select id="maia-rating"></select>
+                <select id="maia-rating" class="maia-ratings"></select>
                 <button id="playout-button" type="button" class="btn-secondary">Start</button>
               </div>
             </div>
@@ -1050,7 +1050,7 @@
               <form id="playout-form">
                 <label class="field-stack"><span>Position (FEN)</span><input id="playout-fen" type="text" required spellcheck="false" placeholder="Paste a FEN" /></label>
                 <label class="field-row"><span>You play</span><select id="playout-color"><option value="w">White</option><option value="b">Black</option></select></label>
-                <label class="field-row"><span>Opponent rating</span><select id="playout-rating"></select></label>
+                <label class="field-row"><span>Opponent rating</span><select id="playout-rating" class="maia-ratings"></select></label>
                 <button type="submit" class="btn-primary btn-wide">Start game</button>
               </form>
             </details>

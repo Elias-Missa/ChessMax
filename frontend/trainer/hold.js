@@ -1,8 +1,8 @@
 /* Eval Hold and Defense Gym: play N moves without letting the position slip. */
 
 import {
-  api, arrow, chessAt, colorName, delay, el, escapeHtml, formatScore, lastOf, nearestRating,
-  opponentName, play, ratingOptions, refresh, registerView, REPLY_DELAY_MS, sound, STAND_IN, user,
+  api, arrow, chessAt, colorName, delay, el, escapeHtml, formatScore, fillRatings, lastOf,
+  opponentName, play, refresh, registerView, REPLY_DELAY_MS, sound, STAND_IN,
 } from "./core.js";
 
 const MODES = {
@@ -37,7 +37,7 @@ for (const [mode, text] of Object.entries(MODES)) {
       <label class="field-row"><span>How strict</span><select data-el="strictness">${Object.keys(LEVEL_NAMES).map(
         (k) => `<option value="${k}"${k === "normal" ? " selected" : ""}>${LEVEL_NAMES[k]}</option>`).join("")}</select></label>
       <p class="hint" data-el="limit"></p>
-      <label class="field-row"><span>Opponent rating</span><select data-el="opponent">${ratingOptions(1500)}</select></label>
+      <label class="field-row"><span>Opponent rating</span><select class="maia-ratings" data-el="opponent"></select></label>
       <button type="submit" class="btn-primary btn-wide">${text.start}</button>
     </form>
     <div class="card hidden" data-el="live">
@@ -69,7 +69,7 @@ for (const [mode, text] of Object.entries(MODES)) {
     },
     onMove,
     enter() {
-      if (!s.active) ui.opponent.value = nearestRating(user.rating);
+      if (!s.active) fillRatings(ui.opponent);
       describeLimit();
       return loadTotals();
     },
