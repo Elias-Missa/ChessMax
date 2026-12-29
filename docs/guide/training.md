@@ -68,18 +68,40 @@ Up to three moments of a game from the last seven days: find the better move, th
 
 The king safety exercise is in `server/king_safety.py` and `frontend/today/lesson.js`. Keep example IDs stable because first answers are keyed to them. See [the personal training roadmap](../personal-training.md) for the measurement rules.
 
-## Endgame lessons (`core/lessons.py`, `server/lessons.py`, `frontend/trainer/lessons.js`)
+## Lessons and drills (`core/courses.py`, `server/lessons.py`, `server/lesson_drills.py`, `frontend/trainer/lessons.js`)
 
-A lesson has five parts: three boards, the idea, a tournament game, playing it out, three new boards. The server keeps the part (`lesson_runs.step`), so it can be left and gone on with.
+A lesson is three boards, the idea, and three new boards. In between, a structure and an ending also have a game to guess along with and a position to play out (`parts`). The server keeps the part (`lesson_runs.step`), so it can be left and gone on with.
 
-- `core/constants/lessons.json` is written by hand. `lesson_positions.json` is generated from the Syzygy tables and the Lichess broadcasts: `python -m scripts.generate_lesson_positions --tables … --games … --cache …`. **The generator stops at the first claim in the texts that the tables say is not true**, so run it after every change to a text's position or move.
-- **The two tests are comparable** because both draw from one pool of real positions, in an order that is the player's own and never repeats a board (`_next_question`). Three boards a side are too few to prove anything, and the page says so. What was missed after the lesson becomes a practice card; what was missed before does not.
+`core/courses.py` gives every lesson one form, whatever it is about:
+
+| Key | About | Texts by hand | Boards made by |
+|-----|-------|---------------|----------------|
+| `front` … | an ending | `lessons.json` | `generate_lesson_positions`, from the Syzygy tables and the Lichess broadcasts |
+| `plan-<structure>-<with or against>` | a pawn structure, one lesson for each side | `structures.json` (the plans), `plan_lessons.json` | `scan_broadcasts`, then `generate_plan_lessons`, from the broadcasts and Stockfish |
+| `attack-…`, `theme-…` | an attack on the king, a tactical idea | `attack_lessons.json` | `generate_attack_lessons`, from the Lichess puzzles and Stockfish |
+| `opening-<tag>-<colour>` | what an opening leads to | put together from the texts above | the same |
+
+- **A question knows its right moves, so no engine is needed.** One of three kinds: a `result` to keep, a list of `wrong` moves with the points they cost and the reply, or a `line` that is asked move by move (`status: continue`). The page never gets the answer before the last move.
+- **The endgame generator stops at the first claim that the tables say is not true.** For structures Stockfish has to agree with every move the side makes in an example, and with the move played in every question; at most a quarter of the moves on a board may be right. The step "not every time" shows a move of the same plan that loses 12 points or more.
+- **`core/patterns.py` decides what a board shows, not the puzzle's tag.** A lesson about the bishop on h7 only holds boards with a bishop on h7. All patterns are written for White going up the board; `seen_by_attacker` turns the board. In the reading the attacker is always White, so the texts can name squares. In `short`, squares stand in braces and are turned.
+- **"3.2 times as often" is measured** (the sacrifice on h7, in the French, for White): the share of an opening's puzzles that show the attack, against its share in all 417,000 puzzles that name an opening (`often`, `times`). "1 in 4 of the tournament games" is counted in 77,000 broadcast games of players rated 2200 or more.
+- **The two tests are comparable** because both draw from one pool, in an order that is the player's own and never repeats a board (`unseen`). Attacks and themes take boards from the player's openings first. Three boards a side are too few to prove anything, and the page says so. What was missed after the lesson becomes a practice card; what was missed before does not.
 - Either side can have the task in a test board, so the page takes the side from the board, not from the lesson.
-- **Playing it out** needs a judge: `app.state.tablebase_fn` (`server/tablebase.py`, the Lichess service; only the position is sent), then Stockfish, and the answer names which (`source`). Stockfish agreed with the tables on 99.9% of 1,997 moves. A move that gives the result away is answered and taken back (`slip`). The opponent holds out longest when lost, and in a draw takes the reply after which the fewest moves are right.
-- `later_board` puts a board of a finished lesson into the session after a night, once a day per lesson, as an ordinary new position. It is judged by the stored moves, without an engine.
-- The next lesson is the one whose ending the player's own games reached most (`game_endings`; raise `lessons.VERSION` when the shapes in `core/lessons.py` change), else the next in order.
+- **Playing it out** needs a judge. An ending: `app.state.tablebase_fn` (`server/tablebase.py`, the Lichess service; only the position is sent), then Stockfish, and the answer names which (`source`). Stockfish agreed with the tables on 99.9% of 1,997 moves. The opponent holds out longest when lost, and in a draw takes the reply after which the fewest moves are right. A structure (`play_on`): Stockfish, eight moves, and a move that costs more than `INACCURACY_MAX` points is a `slip`. A slip is answered and taken back.
+- **What fits the player** (`mine`): openings from three games or from the repertoire (`own_openings`, table `game_openings`; raise `OPENINGS_VERSION` when names change), structures their games reached (`plans.own_structures`) or that their openings lead to (`leads_to`), and attacks that come up more often in those openings. Each comes with its reason.
+- **A drill** (`/training/lessons?drill=<key>` or `drill=mine`) has no end: a missed board comes back after `BETWEEN` others, then boards never seen, then the one seen longest ago. An unfinished lesson keeps six boards back for its tests.
+- `later_board` puts a board of a finished lesson into the session after a night, once a day per lesson, as an ordinary new position of the lesson's skill.
+- The next lesson depends on the focus (`OF_FOCUS`): endings by what the player's games reached (`game_endings`; raise `lessons.VERSION` when the shapes in `core/lessons.py` change), structures and openings only when they fit the player, themes and attacks in order. The focus "what your opponent threatens" has none.
 
-Tests: `tests/core/test_lesson_texts.py`, `tests/puzzles/test_lessons.py`, `tests/browser/lessons.spec.js`. They play against real answers of the tables, kept in `tests/tablebase.json`.
+To make the boards again (the downloads are listed in `docs/credits.md`):
+
+```
+python -m scripts.scan_broadcasts --games PGN_FOLDER --out SCAN
+python -m scripts.generate_plan_lessons --scan SCAN --cache CACHE              # about 40 minutes on 4 cores; a second run with the same CACHE takes 6
+python -m scripts.generate_attack_lessons --puzzles PUZZLES.csv.zst --scan SCAN --cache CACHE   # after the one above
+```
+
+Tests: `tests/core/test_lesson_texts.py`, `tests/core/test_courses.py`, `tests/puzzles/test_lesson_courses.py`, `tests/puzzles/test_lessons.py`, `tests/browser/lessons.spec.js`. They play against real answers of the tables, kept in `tests/tablebase.json`.
 
 ## Middlegame plans (`core/structures.py`, `server/plans.py`)
 

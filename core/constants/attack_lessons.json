@@ -1,0 +1,488 @@
+{
+ "_comment": "Lessons about attacks on the king and tactical themes, written by hand. Every pattern is a function in core/patterns.py; scripts/generate_attack_lessons.py finds boards that show it, with the attacker as White in the reading, so squares can be named. The rules are general teaching, not measured.",
+ "attack": [
+  {
+   "key": "greek_gift",
+   "name": "Bishop takes on h7",
+   "goal": "Break open a castled king with the oldest sacrifice there is.",
+   "rule": "Before you take on h7, check three helpers: a knight that reaches g5, a queen that reaches the h-file, and no guard of h7 left.",
+   "short": "The bishop gives itself on {h7} to pull the king out.",
+   "steps": [
+    {
+     "pattern": "greek_gift.knight",
+     "text": "The bishop takes on h7 with check. If the king takes back, the knight jumps to g5 and the queen follows. Watch how the king runs out of squares."
+    },
+    {
+     "pattern": "greek_gift.queen",
+     "text": "Sometimes the queen goes in at once. The bishop has pulled the king to h7, and she arrives with check."
+    },
+    {
+     "pattern": "greek_gift.trick",
+     "text": "Look for this too. The bishop gives check, and behind it your queen sees theirs. The king takes, and you take the queen."
+    },
+    {
+     "pattern": "greek_gift",
+     "text": "Now you. What do you play?",
+     "after": "The king is pulled out in front of its pawns, and your pieces arrive with check."
+    }
+   ],
+   "careful": "The same sacrifice, and here it fails. A knight still guards h7, so it takes the bishop and the king never comes out. Count the guards of h7 first."
+  },
+  {
+   "key": "f7",
+   "name": "The weak square f7",
+   "goal": "Use the one square that only the king guards at the start.",
+   "rule": "Count attackers and guards of f7 in every open game. If you have one more, look at taking.",
+   "short": "Everything aims at {f7}, which only the king guards at the start.",
+   "steps": [
+    {
+     "pattern": "f7.bishop",
+     "text": "Before castling, only the king guards f7. A bishop that takes there pulls the king out or takes away its right to castle."
+    },
+    {
+     "pattern": "f7.knight",
+     "text": "A knight on f7 hits the queen and the rook in the corner at the same time."
+    },
+    {
+     "pattern": "f7.queen",
+     "text": "Now you. Two of your pieces look at f7. What do you play?",
+     "after": "The queen takes with help from another piece, so the king cannot take back."
+    }
+   ],
+   "careful": "Taking on f7 too early. Black takes back, White has a pawn for the piece, and nothing else arrives in time. One attacker is not enough: bring the second one first."
+  },
+  {
+   "key": "helper",
+   "name": "The queen and one helper",
+   "goal": "Mate next to the king with the queen and one more piece.",
+   "rule": "The queen mates on g7 or h7 as soon as one piece guards her there. Look for the helper first.",
+   "short": "The queen mates next to the king, guarded by one helper.",
+   "steps": [
+    {
+     "pattern": "helper.bishop",
+     "text": "Queen and bishop on one diagonal. The bishop guards the square, so the queen can stand right next to the king."
+    },
+    {
+     "pattern": "helper.knight",
+     "text": "A knight on g5 or f6 does the same work. It guards h7 and takes squares away from the king."
+    },
+    {
+     "pattern": "helper.pawn",
+     "text": "Even a pawn is enough. A pawn on f6 or h6 guards g7 and cannot be chased away easily."
+    },
+    {
+     "pattern": "helper",
+     "text": "Now you. Find the queen’s square and the piece that guards it.",
+     "after": "That is why trading the helper is the first thing a good defender does."
+    }
+   ]
+  },
+  {
+   "key": "h_file",
+   "name": "The open h-file",
+   "goal": "Turn an open file next to the king into mate.",
+   "rule": "With a rook on an open h-file, look at every check on h7 and h8, even one that gives the rook away.",
+   "short": "The h-file is open, and the rook and queen use it.",
+   "steps": [
+    {
+     "pattern": "h_file.mate",
+     "text": "Your h-pawn is gone, and that is good: the rook looks straight at the king. The queen joins it and there is no way out."
+    },
+    {
+     "pattern": "h_file.sacrifice",
+     "text": "The rook gives itself on the h-file to pull the king to it. Then the queen arrives with check."
+    },
+    {
+     "pattern": "h_file.sacrifice",
+     "text": "Now you. The file is yours. What do you play?",
+     "after": "An open file next to a king is worth more than a pawn."
+    }
+   ]
+  },
+  {
+   "key": "rook_lift",
+   "name": "The rook lift",
+   "goal": "Bring a rook into the attack without an open file.",
+   "rule": "When your pieces attack and you need one more, look for a rook that can go up and across.",
+   "short": "A rook goes up the board and across to the king.",
+   "steps": [
+    {
+     "pattern": "rook_lift.mate",
+     "text": "A rook does not need an open file. From the third, fourth or fifth rank it slides across to the king, over your own pawns."
+    },
+    {
+     "pattern": "rook_lift.after",
+     "text": "Now you. The rook is already up. What do you play?",
+     "after": "A rook that came up the board joined in from the side, where nobody looks for it."
+    }
+   ]
+  },
+  {
+   "key": "shelter",
+   "name": "Breaking the pawns in front of the king",
+   "goal": "Give a piece for the pawns that hide a king.",
+   "rule": "A piece for the pawns in front of the king is right when at least two more of your pieces can reach the king.",
+   "short": "A piece is given for a pawn right in front of the king.",
+   "steps": [
+    {
+     "pattern": "shelter.h6",
+     "text": "The pawn on h6 looks like a shield, but it is a target. A piece takes it and the pawn on g7 has to leave the king."
+    },
+    {
+     "pattern": "shelter.g7",
+     "text": "A piece takes on g7. The king has to step into the open, and the rest arrives with check."
+    },
+    {
+     "pattern": "shelter.g6",
+     "text": "A pawn on g6 is held up by its neighbours. Take it, and if they take back, lines to the king are open."
+    },
+    {
+     "pattern": "shelter.g7",
+     "text": "Now you. Which pawn is the king’s last cover?",
+     "after": "The piece is gone, but so is the cover."
+    }
+   ],
+   "careful": "A sacrifice with too few helpers. White takes a pawn in front of the king, Black takes back, and nothing follows. Count your attackers before you give a piece."
+  },
+  {
+   "key": "centre_king",
+   "name": "The king in the centre",
+   "goal": "Punish a king that did not castle in time.",
+   "rule": "If their king is still in the centre, open lines there, even if it costs a pawn or a piece.",
+   "short": "The king never castled, and the centre opens.",
+   "steps": [
+    {
+     "pattern": "centre_king.e6",
+     "text": "The king still stands on its first square. A piece is given for a pawn next to it, and the files in the centre open."
+    },
+    {
+     "pattern": "centre_king.file",
+     "text": "A rook on a centre file is aimed at the king. It can go in with check, even where it is taken, because the next piece follows."
+    },
+    {
+     "pattern": "centre_king.file",
+     "text": "Now you. The king has not castled. What do you play?",
+     "after": "Every open line in the centre leads to a king that stayed at home."
+    }
+   ]
+  },
+  {
+   "key": "pawn_storm",
+   "name": "Castled on opposite sides",
+   "goal": "Win the race when the kings stand on different wings.",
+   "rule": "On opposite sides, count moves, not pawns. The first open line to a king decides.",
+   "short": "The kings stand on different wings, and the attack comes first.",
+   "steps": [
+    {
+     "pattern": "pawn_storm.pawn",
+     "text": "You castled queenside, they castled kingside. Your pawns there are free to run. This one tears the shield open."
+    },
+    {
+     "pattern": "pawn_storm.piece",
+     "text": "When the pawns have done their work, a piece can finish it. It is given to open the last line."
+    },
+    {
+     "pattern": "pawn_storm",
+     "text": "Now you. You are first in the race. What do you play?",
+     "after": "In a race, a move that opens a line to the king is worth more than material."
+    }
+   ]
+  },
+  {
+   "key": "exchange",
+   "name": "The rook for a knight or bishop",
+   "goal": "Give a rook for a smaller piece and get more back.",
+   "rule": "Ask what the knight or bishop is holding together. If it is a lot, a rook can be a fair price.",
+   "short": "A rook is given for the knight or bishop that holds everything together.",
+   "steps": [
+    {
+     "pattern": "exchange.king",
+     "text": "This piece guards the king. The rook takes it, although it is worth less, and the king has lost its best defender."
+    },
+    {
+     "pattern": "exchange.c",
+     "text": "The same trade away from the king: the rook takes the piece on the c-file that held the position together."
+    },
+    {
+     "pattern": "exchange.king",
+     "text": "Now you. Which piece holds everything together?",
+     "after": "The rook is gone, and so is the guard."
+    }
+   ]
+  },
+  {
+   "key": "smothered",
+   "name": "The smothered mate",
+   "goal": "Mate with a knight when a king is shut in by its own pieces.",
+   "rule": "A king in the corner with its own pieces around it: look for a knight check that nothing can answer.",
+   "short": "The king is shut in by its own pieces, and a knight mates.",
+   "steps": [
+    {
+     "pattern": "smothered.queen",
+     "text": "The famous one. The queen gives herself next to the king, so a rook has to take. Now the king has no square left and the knight mates."
+    },
+    {
+     "pattern": "smothered.plain",
+     "text": "It also happens without a queen sacrifice. The king’s own pieces take every square away, and one knight check is enough."
+    },
+    {
+     "pattern": "smothered",
+     "text": "Now you. Which squares does the king still have?",
+     "after": "A knight’s check cannot be blocked. If the king cannot move and nobody can take the knight, it is mate."
+    }
+   ]
+  }
+ ],
+ "theme": [
+  {
+   "key": "fork",
+   "name": "The fork",
+   "goal": "Attack two things with one move.",
+   "rule": "Before every move, look for one that attacks two things, first of all with check.",
+   "short": "",
+   "steps": [
+    {
+     "pattern": "fork.knight",
+     "text": "A knight attacks in all directions and cannot be blocked. Look at which squares hit the king and another piece at once."
+    },
+    {
+     "pattern": "fork.queen",
+     "text": "The queen forks along lines. A check that also looks at a loose piece wins it."
+    },
+    {
+     "pattern": "fork.pawn",
+     "text": "A pawn is the cheapest fork of all. Two pieces side by side with one square in front are asking for it."
+    },
+    {
+     "pattern": "fork",
+     "text": "Now you. Find the move that does two jobs.",
+     "after": "They have one move, and you attacked two things."
+    }
+   ]
+  },
+  {
+   "key": "pin",
+   "name": "The pin",
+   "goal": "Win a piece that cannot move.",
+   "rule": "A pinned piece does not guard anything. Attack it again, or take what it seems to protect.",
+   "short": "",
+   "steps": [
+    {
+     "pattern": "pin.make",
+     "text": "A piece stands on the same line as its king. A bishop, rook or queen on that line holds it in place."
+    },
+    {
+     "pattern": "pin.use",
+     "text": "A pinned piece only looks like a guard. What it protects can be taken."
+    },
+    {
+     "pattern": "pin.attack",
+     "text": "A pinned piece cannot run away. Go for it with something cheap."
+    },
+    {
+     "pattern": "pin",
+     "text": "Now you. Which piece cannot move?",
+     "after": "The piece was on the board, but it could not take part."
+    }
+   ]
+  },
+  {
+   "key": "skewer",
+   "name": "The skewer",
+   "goal": "Chase a big piece away and take what stands behind it.",
+   "rule": "When two pieces stand on one line, attack the front one.",
+   "short": "",
+   "steps": [
+    {
+     "pattern": "skewer.king",
+     "text": "A skewer is a pin turned round. The king has to step off the line, and the piece behind it falls."
+    },
+    {
+     "pattern": "skewer.queen",
+     "text": "It works with any big piece in front. It runs, and you take what it was hiding."
+    },
+    {
+     "pattern": "skewer",
+     "text": "Now you. Which two pieces stand on one line?",
+     "after": "The front one had to go. The other one could not."
+    }
+   ]
+  },
+  {
+   "key": "discovered",
+   "name": "The discovered attack",
+   "goal": "Move one piece and attack with the one behind it.",
+   "rule": "When your own piece stands in the way of your rook, bishop or queen, look for the most violent move it can make.",
+   "short": "",
+   "steps": [
+    {
+     "pattern": "discovered.attack",
+     "text": "The front piece moves with a threat of its own, and the piece behind it attacks something else. Two threats, one move."
+    },
+    {
+     "pattern": "discovered.check",
+     "text": "If the line behind leads to the king, the front piece may go where it likes. They have to answer the check first."
+    },
+    {
+     "pattern": "discovered.double",
+     "text": "Both pieces give check. Now the king has to move, whatever else hangs."
+    },
+    {
+     "pattern": "discovered",
+     "text": "Now you. Which piece of yours stands in front of another?",
+     "after": "The move itself was only half of it."
+    }
+   ]
+  },
+  {
+   "key": "deflection",
+   "name": "Pull the defender away",
+   "goal": "Make a piece leave its work.",
+   "rule": "Name the piece that stops you. Then look for a move that forces it to go somewhere else.",
+   "short": "",
+   "steps": [
+    {
+     "pattern": "deflection.away",
+     "text": "One piece holds everything. Give it something it has to take, and its old work is left undone."
+    },
+    {
+     "pattern": "deflection.onto",
+     "text": "The other way round: pull the king or a piece onto a bad square, and the next move hits it there."
+    },
+    {
+     "pattern": "deflection",
+     "text": "Now you. Which piece is stopping you?",
+     "after": "The defender did what it had to, and could not do both."
+    }
+   ]
+  },
+  {
+   "key": "defender",
+   "name": "Take the defender",
+   "goal": "Win a piece by taking its guard.",
+   "rule": "If something is guarded once, look at the guard before you look for something else.",
+   "short": "",
+   "steps": [
+    {
+     "pattern": "defender.take",
+     "text": "A piece is guarded exactly once. Take the guard, and the piece is free."
+    },
+    {
+     "pattern": "defender",
+     "text": "Now you. What guards the piece you want?",
+     "after": "First the guard, then the prize."
+    }
+   ]
+  },
+  {
+   "key": "back_rank",
+   "name": "Mate on the back rank",
+   "goal": "Use a king that is shut in by its own pawns.",
+   "rule": "If their king has no way out through its pawns, look at every rook and queen check on the last rank. And give your own king a way out.",
+   "short": "",
+   "steps": [
+    {
+     "pattern": "back_rank.plain",
+     "text": "Three pawns in front of the king keep it in as well as they keep you out. One check on the last rank is enough."
+    },
+    {
+     "pattern": "back_rank.force",
+     "text": "One guard is left on the last rank. A sacrifice pulls it away or uses it up, and the second piece mates."
+    },
+    {
+     "pattern": "back_rank",
+     "text": "Now you. Who guards the last rank?",
+     "after": "Every time you see three pawns in front of a castled king, ask who guards the rank behind them."
+    }
+   ]
+  },
+  {
+   "key": "trapped",
+   "name": "The trapped piece",
+   "goal": "Win a piece that has no square left.",
+   "rule": "When a piece went far from home, count its safe squares. If there are none, attack it.",
+   "short": "",
+   "steps": [
+    {
+     "pattern": "trapped.queen",
+     "text": "The queen went for something and has no way home. Close the door first, or attack her at once."
+    },
+    {
+     "pattern": "trapped.piece",
+     "text": "It happens to every piece, most of all to bishops and knights at the edge of the board."
+    },
+    {
+     "pattern": "trapped",
+     "text": "Now you. Which piece has no safe square?",
+     "after": "It was lost a move ago. Now you collect it."
+    }
+   ]
+  },
+  {
+   "key": "in_between",
+   "name": "The in-between move",
+   "goal": "Do something better before you take back.",
+   "rule": "When you are about to take back, stop. Look for a check or a bigger threat first.",
+   "short": "",
+   "steps": [
+    {
+     "pattern": "in_between.check",
+     "text": "Everybody expects you to take back. A check comes first, and the piece you wanted is still there afterwards."
+    },
+    {
+     "pattern": "in_between.threat",
+     "text": "It does not have to be a check. A threat that is bigger than what you left standing works too."
+    },
+    {
+     "pattern": "in_between",
+     "text": "Now you. The natural move is to take back. Is there something better?",
+     "after": "The piece was not going anywhere. The check was only there now."
+    }
+   ]
+  },
+  {
+   "key": "quiet",
+   "name": "The quiet move",
+   "goal": "Find the winning move that takes nothing and checks nobody.",
+   "rule": "When no check and no capture works, look for the calm move that leaves them without a good answer.",
+   "short": "",
+   "steps": [
+    {
+     "pattern": "quiet.win",
+     "text": "No check and no capture, and still it wins. The threat is bigger than any move they have."
+    },
+    {
+     "pattern": "quiet.mate",
+     "text": "In an attack the calm move is the hardest to see. It takes the last square from the king."
+    },
+    {
+     "pattern": "quiet",
+     "text": "Now you. No check, no capture.",
+     "after": "They could play anything, and nothing helps."
+    }
+   ]
+  },
+  {
+   "key": "defence",
+   "name": "The only defence",
+   "goal": "Find the move that saves you.",
+   "rule": "Ask what they threaten before you ask what you want.",
+   "short": "",
+   "steps": [
+    {
+     "pattern": "defence.hold",
+     "text": "They threaten something and it is your move. One move meets it, and the rest lose."
+    },
+    {
+     "pattern": "defence.check",
+     "text": "In check you have few moves. Look at all of them, not at the first that comes to mind."
+    },
+    {
+     "pattern": "defence",
+     "text": "Now you. What do they want, and which move stops it?",
+     "after": "A good defence wins as many points as a good attack."
+    }
+   ]
+  }
+ ]
+}

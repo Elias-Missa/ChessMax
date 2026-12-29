@@ -75,6 +75,7 @@ export function homeView(root) {
       ui.actions.innerHTML = due || fresh
         ? `<a class="op-primary" href="/openings/practice">${due ? `Practise ${count(due, "move")}` : `Learn ${count(Math.min(fresh, 8), "new move")}`}</a>`
         : '<a class="op-ghost" href="/openings/practice?mode=all">Nothing is due. Practise anyway</a>';
+      ui.actions.innerHTML += '<a class="op-ghost" href="/training/lessons?kind=mine">Plans and attacks for these</a>';
     }
     ui.problem.classList.toggle("hidden", !data.problem);
     ui.problem.textContent = data.problem

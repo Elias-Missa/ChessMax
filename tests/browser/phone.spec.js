@@ -5,7 +5,7 @@ test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }
 
 const PAGES = [
   "/", "/?lesson=sample", "/?lesson=paste", "/puzzles", "/profile", "/session", "/openings", "/openings/build", "/openings/practice", "/openings/games", "/openings/import",
-  "/openings/opponent", "/training", "/training/practice", "/training/debrief", "/training/safe", "/training/plans", "/training/lessons", "/training/lessons?lesson=race", "/training/endgame",
+  "/openings/opponent", "/training", "/training/practice", "/training/debrief", "/training/safe", "/training/plans", "/training/lessons", "/training/lessons?lesson=race", "/training/lessons?lesson=plan-carlsbad-with", "/training/lessons?lesson=attack-f7", "/training/lessons?drill=theme-fork", "/training/endgame",
   "/training/guess-eval", "/training/playout", "/training/stats", "/game-review", "/game-review/editor", "/game-review/library",
   "/insights", "/duels/elo", "/duels/eval",
 ];

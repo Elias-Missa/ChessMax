@@ -1,0 +1,291 @@
+{
+ "_comment": "Texts of the lessons about pawn structures, written by hand. The plans themselves are in structures.json. Squares in braces are turned round when Black has the structure. Goals and rules are general teaching, not measured; the positions that go with them are made and checked by scripts/generate_plan_lessons.py.",
+ "structures": {
+  "hedgehog": {
+   "picture": "One side has pawns on {c4} and {e4} and more room. The other waits behind {b6}, {d6} and {e6}, and lives off two pawn breaks: {b5} and {d5}.",
+   "with": {
+    "name": "Against the Hedgehog: keep the lid on",
+    "goal": "Keep your extra room without letting the other side break out.",
+    "rule": "Before a plan of your own, check whether they can play one of their two pawn breaks."
+   },
+   "against": {
+    "name": "Hedgehog: wait, then break",
+    "goal": "Sit behind a small wall of pawns and strike at the right moment.",
+    "rule": "Get your pieces behind the break first. Then play it."
+   }
+  },
+  "maroczy": {
+   "picture": "The pawns on {c4} and {e4} hold back the freeing move {d5}. That gives one side room and leaves the other looking for trades or a break.",
+   "with": {
+    "name": "Maróczy bind: squeeze",
+    "goal": "Use two pawns to keep the other side short of room.",
+    "rule": "More room means fewer trades. Keep the pieces on and keep the breaks stopped."
+   },
+   "against": {
+    "name": "Under the bind: trade and break",
+    "goal": "Play well with little room against two strong pawns.",
+    "rule": "With little room, trade a piece or two. Then prepare a pawn break."
+   }
+  },
+  "dragon": {
+   "picture": "The bishop behind {g6} looks down the long diagonal. With the kings on opposite sides, it is a race: one side opens the h-file, the other the c-file.",
+   "with": {
+    "name": "Against the Dragon: open the h-file",
+    "goal": "Attack a castled king that hides behind a g-pawn and a bishop.",
+    "rule": "Make your centre safe, trade that bishop, open the h-file."
+   },
+   "against": {
+    "name": "Dragon: the c-file and the long diagonal",
+    "goal": "Get your own attack in first.",
+    "rule": "In a race, every move has to open a line or win time."
+   }
+  },
+  "najdorf_e5": {
+   "picture": "The pawn on {e5} takes space, but no pawn can guard {d5} any more. The game is about that square and the pawn on {d6} behind it.",
+   "with": {
+    "name": "Sicilian with e5: the hole in the centre",
+    "goal": "Win a square that no pawn can guard again.",
+    "rule": "Trade the pieces that guard the square. Keep the one that will stand on it."
+   },
+   "against": {
+    "name": "Sicilian with e5: free yourself",
+    "goal": "Live with a weak square and get play for it.",
+    "rule": "Look at every move whether your backward pawn can step forward safely."
+   }
+  },
+  "scheveningen": {
+   "picture": "The pawns on {d6} and {e6} guard {d5} and {e5}. It is solid but low, so the other side has room to attack the king.",
+   "with": {
+    "name": "Small Sicilian centre: storm the king",
+    "goal": "Attack a king behind a low, solid centre.",
+    "rule": "Push the pawn that hits the knight in front of their king."
+   },
+   "against": {
+    "name": "Small Sicilian centre: hit back",
+    "goal": "Stay solid, then strike when the attack comes.",
+    "rule": "Look for a break in the centre when they attack on the wing."
+   }
+  },
+  "benoni": {
+   "picture": "The pawn on {d5} gives one side the centre. The other has more pawns on the queenside, and the open e-file.",
+   "with": {
+    "name": "Benoni: break in the centre",
+    "goal": "Use your centre pawn before their queenside pawns run.",
+    "rule": "Slow down the queenside first. Then push in the centre."
+   },
+   "against": {
+    "name": "Benoni: run on the queenside",
+    "goal": "Turn an extra queenside pawn into real play.",
+    "rule": "Prepare the pawn push with a rook behind it, and keep the pressure on the e-file."
+   }
+  },
+  "kings_indian": {
+   "picture": "The centre is shut, so both sides play on the wings. Each pawn chain points to where its owner should attack.",
+   "with": {
+    "name": "Locked centre: play on the queenside",
+    "goal": "Open a file on your side before the attack on your king lands.",
+    "rule": "Play where your pawn chain points."
+   },
+   "against": {
+    "name": "Locked centre: attack the king",
+    "goal": "Build a pawn storm when the centre is shut.",
+    "rule": "Move the knight out of the way, then push the pawns in front of their king."
+   }
+  },
+  "advance_chain": {
+   "picture": "The pawns on {d4} and {e5} make a chain. The front takes room near the king; the base on {d4} is what holds it up.",
+   "with": {
+    "name": "Advanced chain: attack on the kingside",
+    "goal": "Use the room your far pawn takes from their king.",
+    "rule": "Keep the base of the chain safe, and the attack can go on."
+   },
+   "against": {
+    "name": "Advanced chain: hit the base",
+    "goal": "Take a chain of pawns apart.",
+    "rule": "Hit a chain where it starts. Without its base, the front pawn is weak."
+   }
+  },
+  "carlsbad": {
+   "picture": "The pawn on {d4} faces pawns on {c6} and {d5}. One side gets the half-open c-file, the other the half-open e-file.",
+   "with": {
+    "name": "Carlsbad: the minority attack",
+    "goal": "Make a weakness by attacking three pawns with two.",
+    "rule": "Push the b-pawn at the pawn that guards their centre. What is left behind is your target."
+   },
+   "against": {
+    "name": "Carlsbad: the e-file and the king",
+    "goal": "Get your own play going before the queenside opens.",
+    "rule": "A knight in the centre and rooks on the e-file give them something to worry about."
+   }
+  },
+  "stonewall": {
+   "picture": "Pawns on {d4}, {e3} and {f4} make a wall. It holds a knight on {e5}, and it can never again guard {e4}.",
+   "with": {
+    "name": "Stonewall: a knight, then the king",
+    "goal": "Attack from behind a wall of pawns.",
+    "rule": "First the knight to its strong square, then the heavy pieces to the king."
+   },
+   "against": {
+    "name": "Against the Stonewall: the hole in the wall",
+    "goal": "Use the square the wall can never guard again.",
+    "rule": "Put a knight on the square no pawn can reach."
+   }
+  },
+  "london": {
+   "picture": "The pawns on {d4} and {e3} are hard to shake. One side builds up quietly behind them, the other uses the time to get active.",
+   "with": {
+    "name": "London: from quiet to attack",
+    "goal": "Turn a calm setup into an attack.",
+    "rule": "A knight in the centre, backed by the f-pawn, is the start of the attack."
+   },
+   "against": {
+    "name": "Against the London: get active",
+    "goal": "Take the first step while they are still building.",
+    "rule": "Gain room on the queenside, and chase or trade the bishop outside their pawns."
+   }
+  },
+  "queens_gambit": {
+   "picture": "The pawns on {c4} and {d5} can take each other at any time. Who changes the centre, and when, decides what kind of game it becomes.",
+   "with": {
+    "name": "Queen’s Gambit: choose when to trade",
+    "goal": "Keep the pressure and pick the right moment to change the centre.",
+    "rule": "Before you trade in the centre, ask whose pieces the open lines help."
+   },
+   "against": {
+    "name": "Queen’s Gambit: free your game",
+    "goal": "Get your shut-in pieces into play.",
+    "rule": "Look for your freeing pawn break at every move."
+   }
+  },
+  "caro": {
+   "picture": "One pawn on {d4} stands against pawns on {c6} and {e6}. One side has room; the other has no weaknesses and waits for {c5}.",
+   "with": {
+    "name": "Solid centre: use your room",
+    "goal": "Keep a solid opponent tied up.",
+    "rule": "You have more room: keep pieces on, and break before they are settled."
+   },
+   "against": {
+    "name": "Solid centre: free yourself",
+    "goal": "Make a solid position active.",
+    "rule": "Trade a piece or two, then hit their centre pawn from the side."
+   }
+  },
+  "hanging_pawns": {
+   "picture": "The pawns on {c4} and {d4} have no neighbours. Side by side they control the centre. Alone, each of them is a target.",
+   "with": {
+    "name": "Hanging pawns: use them",
+    "goal": "Make two centre pawns a weapon and not a weakness.",
+    "rule": "Side by side they are strong. Push one only when it opens something for you."
+   },
+   "against": {
+    "name": "Against hanging pawns: make one step",
+    "goal": "Turn two proud pawns into two targets.",
+    "rule": "Press them until one has to step forward. Then it is weak."
+   }
+  },
+  "isolated_pawn": {
+   "picture": "The pawn on {d4} has no pawn beside it to guard it. It needs help from pieces, but it gives them open lines and room.",
+   "with": {
+    "name": "Isolated pawn: play for the attack",
+    "goal": "Win with a weak pawn by using the lines around it.",
+    "rule": "Keep the pieces on, and look at the pawn push at every move."
+   },
+   "against": {
+    "name": "Against the isolated pawn: block, trade, win",
+    "goal": "Beat a lone pawn step by step.",
+    "rule": "Block it first, trade light pieces second, attack it last."
+   }
+  },
+  "grunfeld_centre": {
+   "picture": "Pawns on {c3}, {d4} and {e4} fill the centre. One side wants to push them, the other to shoot them down.",
+   "with": {
+    "name": "Big centre: push it",
+    "goal": "Turn a big centre into an attack or a passed pawn.",
+    "rule": "A big centre is worth most when it moves. Prepare the push."
+   },
+   "against": {
+    "name": "Against the big centre: hit it",
+    "goal": "Give them the centre and then take it apart.",
+    "rule": "Aim everything at the middle pawn."
+   }
+  },
+  "far_e_pawn": {
+   "picture": "The pawn on {e5} stands far up without a d-pawn beside it. It takes {f6} away from a knight, and it needs guarding.",
+   "with": {
+    "name": "Far e-pawn: aim at the king",
+    "goal": "Use a far pawn to attack.",
+    "rule": "Guard the far pawn first. Then bring the pieces to the king."
+   },
+   "against": {
+    "name": "Against the far e-pawn: press it",
+    "goal": "Make a proud pawn a burden.",
+    "rule": "Tie their pieces to the far pawn, and get your own centre pawn ready to run."
+   }
+  },
+  "closed_spanish": {
+   "picture": "The pawns on {d4} and {e5} face each other, and nobody has to take. While that lasts, both sides improve their pieces.",
+   "with": {
+    "name": "Spanish centre: keep the tension",
+    "goal": "Improve your pieces while the centre waits.",
+    "rule": "Do not settle the centre until your worst piece stands well."
+   },
+   "against": {
+    "name": "Spanish centre: hold and strike back",
+    "goal": "Keep your centre and get counterplay.",
+    "rule": "Hold your own centre pawn, then press the one opposite."
+   }
+  },
+  "italian": {
+   "picture": "Both sides have kept their pawns back on {d3} and {d6}. The first to push the d-pawn with everything ready takes over the centre.",
+   "with": {
+    "name": "Quiet centre: prepare the push",
+    "goal": "Build up slowly and open the centre when it suits you.",
+    "rule": "Get your pieces behind the centre push. Then play it."
+   },
+   "against": {
+    "name": "Quiet centre: be first",
+    "goal": "Take the centre before they do.",
+    "rule": "When your centre pawn is safe, look at pushing the one beside it."
+   }
+  },
+  "closed_sicilian": {
+   "picture": "With pawns on {d3}, {e4} and {c5} the centre stays shut for now. Each side plays on the wing where it has more room.",
+   "with": {
+    "name": "Closed centre: go for the king",
+    "goal": "Attack with pawns while the centre is shut.",
+    "rule": "Push the f-pawn, and bring pieces behind it."
+   },
+   "against": {
+    "name": "Closed centre: run the b-pawn",
+    "goal": "Open lines on the queenside in time.",
+    "rule": "Every queenside move has to bring the open file closer."
+   }
+  },
+  "small_centre": {
+   "picture": "One pawn on {e4} against one on {d6}, with open lines on both sides of them. The pawn on {e4} gives a little more room.",
+   "with": {
+    "name": "More room in the centre",
+    "goal": "Use a little more room to get better pieces.",
+    "rule": "Find a square in their half that no pawn can hit, and put a knight there."
+   },
+   "against": {
+    "name": "Less room in the centre",
+    "goal": "Get level from a slightly smaller position.",
+    "rule": "Press their centre pawn, and free yourself with a break beside it."
+   }
+  },
+  "open_e_file": {
+   "picture": "The pawns on {d4} and {d5} are fixed and the e-file is open. The position is level, so small things count: the file and the squares on it.",
+   "with": {
+    "name": "Open e-file: be first",
+    "goal": "Get more from a level position.",
+    "rule": "Take the open file, and use the square your centre pawn guards."
+   },
+   "against": {
+    "name": "Open e-file: answer it",
+    "goal": "Hold a level position and take your chances.",
+    "rule": "Meet every rook on the open file, and look for the square your centre pawn guards."
+   }
+  }
+ }
+}

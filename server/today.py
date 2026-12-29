@@ -158,8 +158,8 @@ def look_back(connection: sqlite3.Connection, user_id: int) -> dict[str, Any] | 
     return lost or next(iter(debrief.waiting(connection, user_id, 1)), None)
 
 
-def lesson_today(connection: sqlite3.Connection, session: sqlite3.Row) -> str | None:
-    """The endgame lesson of this session: one a day, and in a short session every other
+def lesson_today(connection: sqlite3.Connection, session: sqlite3.Row, focus: str) -> str | None:
+    """The lesson of this session, for its focus: one a day, and in a short session every other
     day, or nothing would be left for the player's own positions."""
 
     last = connection.execute(
@@ -170,7 +170,7 @@ def lesson_today(connection: sqlite3.Connection, session: sqlite3.Row) -> str | 
         away = (date.fromisoformat(session["day"]) - date.fromisoformat(last["day"])).days
         if away < (2 if int(session["minutes"]) < SHORT else 1):
             return None
-    return lessons.next_key(connection, int(session["user_id"]))
+    return lessons.next_key(connection, int(session["user_id"]), focus)
 
 
 def add_look(connection: sqlite3.Connection, session: sqlite3.Row, game_id: str) -> None:
@@ -248,7 +248,7 @@ def _choose(
         if game is not None:
             return _add(connection, session, LOOK, LOOK, game["game_id"], None)
 
-    if focus == "endgame" and (key := lesson_today(connection, session)):
+    if key := lesson_today(connection, session, focus):
         return _add(connection, session, FOCUS, LESSON, key, focus)
 
     cards = _waiting_cards(connection, user_id, [i["ref"] for i in before if i["kind"] == LOOK])

@@ -23,7 +23,7 @@ from typing import Any, Literal
 import chess
 
 from core.grading import GOOD_MAX
-from core.lessons import question_at
+from core.courses import moves_known
 from core.schedule import RELEARN_AFTER, Memory, next_due, review
 from server import ideas, threats
 from server.evalcheck import check_eval_drop
@@ -403,7 +403,7 @@ def answer(
         accepted=str(card["accepted"] or "").split(), barred=game.get("game_move_uci"),
         # A repertoire card asks what *you* chose, so another good move is not it. And
         # where every right move is known, an engine has nothing to add.
-        exact=card["kind"] == REPERTOIRE or question_at(str(card["fen"])) is not None,
+        exact=card["kind"] == REPERTOIRE or moves_known(str(card["fen"])) is not None,
     )
     if played["status"] == "continue":
         with connection:

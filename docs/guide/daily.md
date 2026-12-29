@@ -19,7 +19,7 @@ One skill for two weeks (`chooser.LASTS`). There are five, and every mistake cou
 `today.next_item` decides one question at a time: the last game first (`look`), then focus and mixed so that each gets half of the time. A mixed question never says what it is about.
 
 - **The look back** is the latest waiting game. For somebody who has never practised here it is the last one they lost, however old, and the first sync reviews that game before the others.
-- **An endgame lesson** (`lesson`) opens the focus half while the focus is endgames: one a day, and every other day in a session shorter than `SHORT` minutes. Like the look back it has its own page (`/session/lesson`) and is closed by going on from it. "Not now" puts it off to the next day.
+- **A lesson** (`lesson`) opens the focus half when there is one for the focus (`lessons.OF_FOCUS`: endgames, quiet positions, openings, own chances): one a day, and every other day in a session shorter than `SHORT` minutes. Like the look back it has its own page (`/session/lesson`) and is closed by going on from it. "Not now" puts it off to the next day.
 - **New boards** (`followups.for_skill`) come from the puzzle bank or, for a small one, from the bundled set. Quiet ones need Stockfish.
 - **New cards** are limited to one a day for every `practice.MINUTES_A_NEW_CARD` minutes, in Practice too. The order is what there is to gain. "Practise ahead" goes past the limit.
 - **Time is counted on the page and capped on the server**: `stopwatch` runs only while the view is visible, and one question adds at most `MOST_SECONDS` (180), a look back or a lesson `MOST_LOOK_SECONDS`. Reading the answer counts with its question.

@@ -25,7 +25,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from core.lessons import question_at
+from core.courses import moves_known
 from server import focus, ideas, lessons, practice, puzzle_rating, threats
 from server.position_bank import random_positions
 from server.tries import board_of, note
@@ -169,8 +169,11 @@ def for_skill(
     user_id, seen, against = int(user["id"]), _seen(connection, int(user["id"])), skill == "allowed"
     ratings = puzzle_rating.load(connection, user)
     rating = ratings[puzzle_rating.TACTICAL].rating
-    found = None
-    if skill in ("allowed", "found"):
+    # What a lesson taught first: only a board of another day shows that it stayed.
+    found = lessons.later_board(connection, user_id, skill)
+    if found is not None:
+        idea = ""
+    elif skill in ("allowed", "found"):
         wanted = [idea] if idea else []
         wanted += [i for i in (_wanted(connection, user_id, against, rng), "fork", "hanging") if i]
         for idea in wanted:
@@ -178,8 +181,7 @@ def for_skill(
             if found is not None:
                 break
     elif skill in _THEME:
-        # What a lesson taught first: only a board of another day shows that it stayed.
-        idea, found = "", (lessons.later_board(connection, user_id) if skill == "endgame" else None) or _any(
+        idea, found = "", _any(
             connection, "classification = 'tactical' AND themes LIKE ?", [f"%{_THEME[skill]}%"], rating, seen, rng
         ) or _nearest(
             [e for entries in bundled().values() for e in entries if _THEME[skill] in e["themes"].split(",")],
@@ -320,7 +322,7 @@ def answer(
     if row["solved"] is not None:
         raise ValueError("This position is already answered.")
     line = str(row["line"]).split()
-    known = question_at(str(row["fen"])) if row["source"] == "lesson" else None
+    known = moves_known(str(row["fen"])) if row["source"] == "lesson" else None
     played = practice.play_line(
         str(row["fen"]), line, int(row["step"]), move_uci, analyzer,
         accepted=known["keeps"] if known else (), exact=known is not None,
@@ -343,12 +345,12 @@ def answer(
         )
     if not solved:
         practice.add_missed(
-            connection, user_id, f"lesson:{board_of(row['fen'])}" if known else str(row["ref"]), str(row["fen"]), line,
+            connection, user_id, f"lesson:{board_of(row['fen'])}" if row["source"] == "lesson" else str(row["ref"]), str(row["fen"]), line,
             "A new position with the idea of one of your mistakes" if row["card_id"] else "A new position you missed",
             accepted=known["keeps"] if known else (),
         )
     idea = ideas.IDEAS.get(row["idea"])
-    name = idea.name if idea else lessons.name_of(row["ref"]) if known else None
+    name = idea.name if idea else lessons.name_of(row["ref"]) if row["source"] == "lesson" else None
     return {**played, "idea": name, "queued": not solved}
 
 

@@ -161,7 +161,7 @@ With these amounts, a real change shows four times out of five. So first tries g
 | Is This Safe? | Judge a move before it is played | Kept, and home of the twins |
 | Forced Lines | Enter a whole line before moving | The calculation part of step 3 |
 | Eval Hold, Defense Gym, Play Out | Play on from a position | One "Play it out", from positions in your own games |
-| Endgame Arena, Middlegame Plans | Practise endings and typical plans | Kept, used when they are the focus. Endgames now begin with ten short lessons (built after step 2) |
+| Endgame Arena, Middlegame Plans | Practise endings and typical plans | Kept, used when they are the focus. Short lessons (built after step 2) now cover endings, pawn structures, attacks, tactics and the player’s openings |
 | Guess Eval | Judge who is better | Dropped from training; the Eval duel does the same |
 | Puzzles | Rated positions, aimed at ideas you miss | Kept as the source of new boards |
 | Openings | Build, practise and check a repertoire | Kept; each line leads on to the plan for its pawn structure and to a training game |

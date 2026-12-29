@@ -850,6 +850,25 @@ CREATE TABLE IF NOT EXISTS lesson_answers (
     UNIQUE (user_id, board)
 );
 
+-- Boards of a lesson's drill (server/lesson_drills.py). A board can come again.
+CREATE TABLE IF NOT EXISTS lesson_drills (
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    lesson      TEXT NOT NULL,
+    board       TEXT NOT NULL,
+    move        TEXT NOT NULL,
+    correct     INTEGER NOT NULL,
+    answered_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lesson_drills ON lesson_drills(user_id, lesson, id);
+
+-- The opening of a reviewed game, by core/openings.py (null: none it knows).
+CREATE TABLE IF NOT EXISTS game_openings (
+    game_id TEXT PRIMARY KEY,
+    name    TEXT,
+    version INTEGER NOT NULL
+);
+
 -- Which lessons' endings a reviewed game reached (null lesson: none).
 CREATE TABLE IF NOT EXISTS game_endings (
     game_id     TEXT NOT NULL,

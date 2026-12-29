@@ -20,13 +20,13 @@
         {"text": "Put the rooks behind the {c4} and {e4} pawns and stop {b5}.", "moves": ["Rc1", "Rd1", "Re1", "a4", "f3"]}]},
       "against": {"label": "the side under the bind", "plans": [
         {"text": "Trade a pair or two of light pieces. With less space, fewer pieces are easier to place.", "moves": ["Nxd4", "Nxe3", "Bxd4", "Bxf3", "Bxd5", "Nxd5"]},
-        {"text": "Take the dark squares: a knight on {c5}, held there by a pawn on {a5}.", "moves": ["Nc5", "Nd7", "a5", "Qa5", "Qb6"]},
+        {"text": "Take the {dark} squares: a knight on {c5}, held there by a pawn on {a5}.", "moves": ["Nc5", "Nd7", "a5", "Qa5", "Qb6"]},
         {"text": "Break the bind with {b5} or {f5} once the pieces are ready.", "moves": ["b5", "a6", "f5", "Rb8", "Rc8"]}]}
     },
     {
       "id": "dragon", "name": "Dragon", "own": ["e4"], "no_own": ["d"], "their": ["d6", "g6", "e7"], "no_their": ["c"],
       "with": {"label": "the side against the Dragon", "plans": [
-        {"text": "Go for the king: {h4} and {h5}, and trade the dark-squared bishop with a bishop on {h6}.", "moves": ["h4", "h5", "Bh6", "g4", "hxg6", "Bxg7"]},
+        {"text": "Go for the king: {h4} and {h5}, and trade the {dark}-squared bishop with a bishop on {h6}.", "moves": ["h4", "h5", "Bh6", "g4", "hxg6", "Bxg7"]},
         {"text": "Put a knight on {d5}. It hits {e7} and removes the knight that guards the king.", "moves": ["Nd5", "Nxf6"]},
         {"text": "Hold {e4} with {f3}, and only then start.", "moves": ["f3", "Be3", "Qd2", "Kb1", "Bb3"]}]},
       "against": {"label": "the Dragon side", "plans": [
@@ -105,10 +105,10 @@
       "with": {"label": "the Stonewall side", "plans": [
         {"text": "Put a knight on {e5}. The pawns on {d4} and {f4} hold it there.", "moves": ["Ne5", "Nf3", "Nd2", "Ndf3", "Nd3"]},
         {"text": "Attack the king: a rook by {f3} to {h3}, the queen to {h5}, or the g-pawn.", "moves": ["Rf3", "Rh3", "Qh5", "g4", "g5", "Bd3", "Qf3", "Rg3"]},
-        {"text": "Your dark-squared bishop is behind the pawns. Trade it, or walk it out by {d2} and {e1} to {h4}.", "moves": ["Bd2", "Be1", "Bh4", "Ba3", "b3", "Bb2"]}]},
+        {"text": "Your {dark}-squared bishop is behind the pawns. Trade it, or walk it out by {d2} and {e1} to {h4}.", "moves": ["Bd2", "Be1", "Bh4", "Ba3", "b3", "Bb2"]}]},
       "against": {"label": "the side against the Stonewall", "plans": [
         {"text": "{e4} can never be guarded by a pawn. Put a knight there.", "moves": ["Ne4", "Nf6", "Nd6", "Nd7"]},
-        {"text": "Trade the dark-squared bishops, then use the dark squares.", "moves": ["Ba6", "Bd6", "b6", "Bf5", "Bxd3", "Bb7"]},
+        {"text": "Trade the {light}-squared bishops, then use the {light} squares.", "moves": ["Ba6", "Bd6", "b6", "Bf5", "Bxd3", "Bb7"]},
         {"text": "Open the queenside with {c5}, or push {b5} when the c-file is closed.", "moves": ["c5", "cxd4", "b5", "c4", "a5", "Rc8", "f6"]}]}
     },
     {
@@ -130,7 +130,7 @@
         {"text": "Gain space with {c5} and {b4} when {d5} is locked.", "moves": ["c5", "b4", "a3", "Rc1", "Ne5"]}]},
       "against": {"label": "the side holding {d5}", "plans": [
         {"text": "Take on {c4} once the bishop has moved, so it has to move twice, and follow with {b5} or {c5}.", "moves": ["dxc4", "b5", "a6", "Bb7", "b6"]},
-        {"text": "Free the game with {c5} or {e5}. Without one of them your light-squared bishop stays shut in.", "moves": ["c5", "e5", "cxd4", "Nbd7"]},
+        {"text": "Free the game with {c5} or {e5}. Without one of them your {light}-squared bishop stays shut in.", "moves": ["c5", "e5", "cxd4", "Nbd7"]},
         {"text": "A knight on {e4} trades pieces and makes room.", "moves": ["Ne4", "Nxc3", "Bxc3", "Bxe7", "Qxe7", "Nd5"]}]}
     },
     {

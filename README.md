@@ -23,7 +23,7 @@ See the [personal training roadmap](docs/personal-training.md) for the practice 
 |------|------|
 | **Puzzles** | Tactical and quiet positions, rated separately |
 | **Your Mistakes** | Positions from your own games, as puzzles |
-| **Endgame Lessons** | Ten endings: the idea, a tournament game, playing it out, and a test before and after |
+| **Lessons** | Pawn structures for both sides, attacks on the king, tactics, endings, and what each opening leads to, first those that fit your openings. Each has a test before and after, and a drill |
 | **Endgame Arena** | Convert a win, hold a draw or save a loss against a human-like opponent |
 | **Forced Lines** | Enter the whole line, both sides, before anything is checked |
 | **Eval Hold** | Play several moves without letting the position slip |
@@ -110,7 +110,7 @@ Both run on GitHub for every push.
 
 ## Credits
 
-The games in the endgame lessons come from the Lichess broadcasts (CC BY-SA 4.0). See [`docs/credits.md`](docs/credits.md).
+The games in the lessons come from the Lichess broadcasts (CC BY-SA 4.0), and the attack and tactics boards from the Lichess puzzles (CC0). See [`docs/credits.md`](docs/credits.md).
 
 ## Not included
 

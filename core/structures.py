@@ -92,7 +92,11 @@ def main_structure(boards: Iterable[chess.Board], least: int = 6) -> Found | Non
     return best[0][0] if best and best[0][1] >= least else None
 
 
-def _worded(text: str, owner: chess.Color) -> str:
+def worded(text: str, owner: chess.Color) -> str:
+    """``{b5}`` and ``{dark}`` as they are on the board when ``owner`` has the structure."""
+
+    # On a turned board a dark square is a light one.
+    text = text.replace("{dark}", "dark" if owner else "light").replace("{light}", "light" if owner else "dark")
     return _SQUARE.sub(
         lambda m: f"{m[1]}{m[2]}{m[3] if owner else 9 - int(m[3])}", text
     )
@@ -105,8 +109,8 @@ def describe(key: str, side: Side, owner: chess.Color) -> dict[str, Any]:
     part = s[side]
     return {
         "id": key, "name": s["name"], "side": side,
-        "label": _worded(part["label"], owner),
-        "plans": [_worded(p["text"], owner) for p in part["plans"]],
+        "label": worded(part["label"], owner),
+        "plans": [worded(p["text"], owner) for p in part["plans"]],
     }
 
 
@@ -148,5 +152,5 @@ def plan_of(found: Found, side: Side, board: chess.Board, move: chess.Move) -> i
 
 
 __all__ = [
-    "Found", "SIDES", "Side", "describe", "find", "main_structure", "pawns", "plan_of", "structures",
+    "Found", "SIDES", "Side", "describe", "find", "main_structure", "pawns", "plan_of", "structures", "worded",
 ]

@@ -8,6 +8,7 @@ replaced.
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
@@ -68,10 +69,35 @@ def opening_at(board: chess.Board) -> Opening | None:
     return _load()[1].get(book_key(board))
 
 
+def all_openings() -> list[Opening]:
+    return list(_load()[1].values())
+
+
 def named_position(key: str) -> Opening | None:
     """The opening of a position given by its key (``core.repertoire.position_key``)."""
 
     return _load()[1].get(key)
+
+
+def family(name: str) -> str:
+    """``Sicilian Defense`` of ``Sicilian Defense: Najdorf Variation, English Attack``."""
+
+    return name.partition(":")[0].strip()
+
+
+def variation(name: str) -> str:
+    """``Sicilian Defense: Najdorf Variation`` of the same name."""
+
+    first, _, rest = name.partition(":")
+    return f"{first}: {rest.split(',')[0].strip()}" if rest else first
+
+
+def tag(name: str) -> str:
+    """The name as Lichess writes it on its puzzles: ``Sicilian_Defense_Najdorf_Variation``."""
+
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    kept = "".join(c for c in plain if c.isalnum() or c in " -_")
+    return "_".join(kept.split())
 
 
 def opening_for(moves: Iterable[str]) -> Opening | None:

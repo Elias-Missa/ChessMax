@@ -580,6 +580,16 @@
 #puzzles-root .lesson-parts .is-done { border-color: var(--accent); }
 #puzzles-root .lesson-parts [aria-current] { border-color: var(--accent); color: var(--text); font-weight: 700; }
 #puzzles-root .lesson-parts.hidden { display: none; }
+#puzzles-root .lesson-parts li.hidden { display: none; }
+#puzzles-root .lesson-kinds { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+#puzzles-root .lesson-kinds button { margin: 0; min-height: 40px; width: auto; }
+#puzzles-root .lesson-kinds [aria-pressed="true"] { background: rgba(255, 255, 255, 0.1); border-color: var(--accent); color: var(--text); font-weight: 700; }
+#puzzles-root #lesson-search { display: block; font-size: 0.9rem; }
+#puzzles-root #lesson-search.hidden { display: none; }
+#puzzles-root #lesson-search input { box-sizing: border-box; display: block; margin-top: 0.3rem; min-height: 40px; width: 100%; }
+#puzzles-root #lesson-about { font-size: 0.9rem; line-height: 1.45; margin: 0.8rem 0 0.6rem; }
+@media (max-width: 900px) { #puzzles-root.lesson-choosing .board-panel { display: none; } }
+#puzzles-root .lesson-drill { border-color: var(--accent); }
 #puzzles-root .lesson-text { font-size: 1.05rem; line-height: 1.55; }
 #puzzles-root .lesson-quote { border-left: 3px solid var(--border); font-style: italic; line-height: 1.5; margin: 1rem 0 0; padding-left: 0.9rem; }
 #puzzles-root .lesson-quote cite { color: var(--muted); display: block; font-size: 0.85rem; font-style: normal; margin-top: 0.35rem; }

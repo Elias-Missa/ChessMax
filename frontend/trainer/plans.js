@@ -84,9 +84,10 @@ function pick(at, looked) {
   if (!one) { say("No structures to show."); return; }
   describe(one);
   const { own } = one;
-  el("plans-own").innerHTML = own ? `<p class="hint">In your games: ${own.games}${looked ? ` of the last ${looked}` : ""}.
+  const learn = `<p><a href="/training/lessons?lesson=plan-${one.id}-${one.side}">Take the lesson on this first</a></p>`;
+  el("plans-own").innerHTML = learn + (own ? `<p class="hint">In your games: ${own.games}${looked ? ` of the last ${looked}` : ""}.
     ${own.won} won, ${own.drawn} drawn, ${own.lost} lost. ${own.examples.map((g) => (
-    `<a href="/game-review?game=${encodeURIComponent(g.game_id)}&ply=${g.ply}">vs ${escapeHtml(g.opponent || "?")}</a>`)).join(", ")}</p>` : "";
+    `<a href="/game-review?game=${encodeURIComponent(g.game_id)}&ply=${g.ply}">vs ${escapeHtml(g.opponent || "?")}</a>`)).join(", ")}</p>` : "");
   for (const card of el("plans-cards").children) {
     card.setAttribute("aria-current", card.dataset.at === String(at) ? "true" : "false");
   }

@@ -17,6 +17,7 @@ import chess
 import pytest
 from fastapi.testclient import TestClient
 
+from core import courses
 from core import lessons as texts
 from pipeline.seed_demo import add_bundled_puzzles, seed_demo_positions
 from server import db, lessons, tablebase, today
@@ -68,6 +69,10 @@ def begin(client: TestClient, key: str = "front") -> dict[str, Any]:
     return client.post(f"/api/lessons/{key}/open").json()
 
 
+def listed(client: TestClient, key: str) -> dict[str, Any]:
+    return next(one for one in client.get("/api/lessons").json()["lessons"] if one["key"] == key)
+
+
 def reply(client: TestClient, state: dict[str, Any], right: bool) -> dict[str, Any]:
     question = texts.question_at(state["question"]["fen"])
     assert question is not None
@@ -101,7 +106,7 @@ def test_a_lesson_compares_two_tests_on_boards_never_seen(client, connection) ->
     assert state["step"] == "done" and state["slips"] == 1
     assert (state["before"], state["after"]) == ({"asked": 3, "right": 1}, {"asked": 3, "right": 3})
     assert state["later"] == {"asked": 0, "right": 0}
-    one = client.get("/api/lessons").json()["lessons"][0]
+    one = listed(client, "front")
     assert one["done"] and one["after"]["right"] == 3
     # Taking it again asks other boards.
     _, again = take(client, "front", 0, 3)
@@ -145,7 +150,7 @@ def test_a_lesson_goes_on_where_it_was_left_and_steps_cannot_be_jumped(client) -
 
 def test_without_boards_left_there_is_no_test_and_no_made_up_result(client, monkeypatch) -> None:
     few = texts.questions("corner")[:2]
-    monkeypatch.setattr(texts, "questions", lambda key: few)
+    monkeypatch.setattr(courses, "questions", lambda key: few)
     state = begin(client, "corner")
     for _ in range(2):
         state = reply(client, state, True)["state"]
@@ -245,12 +250,12 @@ def own_game(connection: sqlite3.Connection, n: int, fen: str, moves: str, color
 
 
 def test_the_next_lesson_is_the_ending_the_players_own_games_reached(client, connection) -> None:
-    assert lessons.next_key(connection, 1) == "front"
+    assert lessons.next_key(connection, 1, "endgame") == "front"
     kings = "8/8/4k3/4P3/4K3/8/8/8 b - - 0 1"
     own_game(connection, 1, kings, "1... Kd7 2. Kf5 Ke7", color="black")
     own = lessons.own_games(connection, 1)
     assert own == {"opposition": [{"game_id": "g1", "ply": 2, "opponent": "me", "score": "drew"}]}
-    assert lessons.next_key(connection, 1) == "opposition"
+    assert lessons.next_key(connection, 1, "endgame") == "opposition"
     own_game(connection, 2, kings, "1... Kd7 2. Kf5 Ke7", color="white")  # the other side's task
     own = lessons.own_games(connection, 1)
     assert [g["game_id"] for g in own["opposition"]] == ["g1"] and [g["ply"] for g in own["front"]] == [1]
@@ -273,7 +278,7 @@ def test_an_endgame_focus_brings_one_lesson_a_day(client, connection) -> None:
     connection.execute("UPDATE daily_sessions SET day = '2026-01-10'")
     for day, minutes, wanted in (("2026-01-10", 25, None), ("2026-01-11", 25, "front"),
                                  ("2026-01-11", 10, None), ("2026-01-12", 10, "front")):
-        assert today.lesson_today(connection, {**session, "day": day, "minutes": minutes}) == wanted
+        assert today.lesson_today(connection, {**session, "day": day, "minutes": minutes}, "endgame") == wanted
 
 
 def test_a_finished_lesson_is_asked_again_another_day_without_saying_so(client, connection) -> None:
@@ -290,5 +295,5 @@ def test_a_finished_lesson_is_asked_again_another_day_without_saying_so(client, 
     assert question and question["lesson"] == "front" and "front" not in json.dumps(item)
     body = client.post(f"/api/today/items/{item['item']}/attempt", json={"move": question["keeps"][-1]}).json()
     assert body["status"] == "solved"
-    assert client.get("/api/lessons").json()["lessons"][0]["later"] == {"asked": 1, "right": 1}
+    assert listed(client, "front")["later"] == {"asked": 1, "right": 1}
     assert lessons.later_board(connection, 1) is None  # one a day

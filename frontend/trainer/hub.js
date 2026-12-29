@@ -10,7 +10,7 @@ const MODES = [
   ["mistakes", "/training/mistakes", "Your Mistakes", "Positions from your own games, as puzzles.", 10],
   ["threats", "/training/mistakes?tactics=allowed", "What Are They Threatening?", "Tactics that got through in your own games. Find them first, then stop them.", 10],
   ["plans", "/training/plans", "Middlegame Plans", "What to do with the pawns your openings give you, shown by masters.", 15],
-  ["lessons", "/training/lessons", "Endgame Lessons", "Ten endings that decide real games: learn one, then play it.", 10],
+  ["lessons", "/training/lessons", "Lessons", "Pawn structures, attacks, tactics and endings, first the ones your openings lead to.", 10],
   ["endgame", "/training/endgame", "Endgame Arena", "Hold draws, convert wins and save losses.", 15],
   ["forced", "/training/forced", "Forced Lines", "Calculate the whole line before you move.", 10],
   ["evalhold", "/training/eval-hold", "Eval Hold", "Play solid moves in a row without a slip.", 10],
