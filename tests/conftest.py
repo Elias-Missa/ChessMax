@@ -20,6 +20,7 @@ from server.engine import analyze
 from server.maia import best_move, maia_top_moves
 from server.modes import default_guess_actuals
 from server.replies import engine_reply
+from server.tablebase import lookup
 
 
 def _is_analysis(value: Any) -> bool:
@@ -49,6 +50,13 @@ def _is_policy(value: Any) -> bool:
     return value is None or (callable(value) and hasattr(value, "__enter__"))
 
 
+def _is_judgement(value: Any) -> bool:
+    return value is None or (
+        isinstance(value, dict) and value["result"] in (-1, 0, 1)
+        and all({"uci", "result", "distance"} <= move.keys() for move in value["moves"])
+    )
+
+
 CONTRACTS = {
     "analyze_fn": (analyze, _is_analysis),
     "playout_move_fn": (best_move, _is_reply),
@@ -56,6 +64,7 @@ CONTRACTS = {
     "maia_topk_fn": (maia_top_moves, _is_top_moves),
     "guess_actuals_fn": (default_guess_actuals, _is_actuals),
     "human_policy_fn": (best_available_policy, _is_policy),
+    "tablebase_fn": (lookup, _is_judgement),
 }
 
 

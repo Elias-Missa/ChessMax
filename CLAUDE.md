@@ -7,7 +7,7 @@ needs. **Before changing an area, read its guide:**
 |------|-------|
 | Game Review, stored reviews, sharing, Human Eval | [`docs/guide/review.md`](docs/guide/review.md) |
 | Progress: Insights, findings, drills, the film | [`docs/guide/insights.md`](docs/guide/insights.md) |
-| Puzzles, training modes, practice queue, debrief, middlegame plans, Endgame Arena, duels | [`docs/guide/training.md`](docs/guide/training.md) |
+| Puzzles, training modes, practice queue, debrief, endgame lessons, middlegame plans, Endgame Arena, duels | [`docs/guide/training.md`](docs/guide/training.md) |
 | Today: the focus and the session; reminders, mined repertoire | [`docs/guide/daily.md`](docs/guide/daily.md) |
 | Openings: repertoire, practice, import, opponent prep | [`docs/guide/openings.md`](docs/guide/openings.md) |
 | Findability, volatility, piece values, Dev tab: what was measured | [`docs/guide/measurement.md`](docs/guide/measurement.md) |
@@ -49,7 +49,7 @@ ruff check --select F .                   # what CI checks
 - **Never compare centipawns.** Reason in winning chances (`win_prob_cp`). Losses are in points, 0-100, and the cut-offs live in `core/grading.py` alone.
 - **Missing is `null`, never `0`.** No engine, no Maia, no data: say so, do not show a number.
 - **A constant nobody measured is a PLACEHOLDER** and says so in the `_comment` beside it in `core/constants/*.json`. A measured one records the number that justifies it.
-- **Generated data is regenerated, not edited**: `opera.js`, `sample.json`, `famous.json`, `eval_positions.json`, `structure_games.json`, `idea_positions.json`, `quiet_positions.json`, `elo_games.json`.
+- **Generated data is regenerated, not edited**: `opera.js`, `sample.json`, `famous.json`, `eval_positions.json`, `structure_games.json`, `idea_positions.json`, `quiet_positions.json`, `elo_games.json`, `lesson_positions.json`.
 - `core/` has no FastAPI and no route imports. `core/volatility.py` is the implementation; `chess_vol/volatility.py` only re-exports it.
 - **Whatever the page says about the player comes from `pro.findings`**, with its level of certainty. Whether a skill changed comes from `server/skills.py`, judged the same way.
 - **Only Today says what to do next** (`server/chooser.py`). Other pages may offer an exercise, never a rival recommendation.
@@ -59,7 +59,7 @@ ruff check --select F .                   # what CI checks
 
 - `server/engine.py` is the trainer's Stockfish: a small shared pool. `chess_vol/engine.py` is the review's: always a context manager, one engine reused through a search, and every search starts from a cleared table so a position always scores the same. They resolve paths differently; do not merge them blindly.
 - `server/maia.py` runs Maia through lc0 for opponents. `core/human.py` holds the Maia models behind findability and Human Eval (Maia-3, then Maia-2). All are optional.
-- **Routes reach engines through `app.state`** (`analyze_fn`, `playout_move_fn`, `reply_fn`, `guess_actuals_fn`, `maia_topk_fn`) or a module factory (`chess_vol.server.ENGINE_FACTORY`, `POLICY_FACTORY`, `server.piecevalues_api.ENGINE_FACTORY`, `server.opening_cache.FETCH_JSON`). Never call an import directly from a route, or it cannot be tested.
+- **Routes reach engines through `app.state`** (`analyze_fn`, `playout_move_fn`, `reply_fn`, `guess_actuals_fn`, `maia_topk_fn`, `tablebase_fn`) or a module factory (`chess_vol.server.ENGINE_FACTORY`, `POLICY_FACTORY`, `server.piecevalues_api.ENGINE_FACTORY`, `server.opening_cache.FETCH_JSON`, `server.tablebase.FETCH_JSON`). Never call an import directly from a route, or it cannot be tested.
 - **Stockfish crashes on an illegal position**, on every retry. Both engines refuse one through `core/positions.py:check_searchable`; a route that takes a FEN calls it too, so the player gets words instead of an error.
 - Tests put fakes there. `tests/conftest.py` checks that every fake fits the real function's signature and answer.
 
@@ -82,6 +82,7 @@ Plain JavaScript, no build step.
 - `shared/core.js` publishes `window.ChessMax`: `api`, `escapeHtml`, promotion, typed moves (`moveBox`), notation, preferences, `openReview`, `reviewPgn`. Use it before writing a helper.
 - Every page must work at 390 px without sideways scrolling, and every board by keyboard. `tests/browser/everyday.spec.js` checks the width.
 - **Every page must work on a phone, upright and on its side**: fields with letters of at least 16 px (Safari zooms in otherwise), nothing to tap under 32 px, a board that fits the screen. `shared/touch.css` does this for all sections, and `tests/browser/phone.spec.js` checks every page; add a new page to its list.
+- **Borrowed games and texts are named in `docs/credits.md`** and on the page that shows them.
 - `app/sw.js` makes the app installable. It asks the network first and keeps a copy for when there is none; answers from `/api` are never kept. It also shows the reminders.
 
 Styling traps, each paid for once:

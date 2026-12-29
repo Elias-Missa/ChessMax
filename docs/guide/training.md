@@ -68,6 +68,19 @@ Up to three moments of a game from the last seven days: find the better move, th
 
 The king safety exercise is in `server/king_safety.py` and `frontend/today/lesson.js`. Keep example IDs stable because first answers are keyed to them. See [the personal training roadmap](../personal-training.md) for the measurement rules.
 
+## Endgame lessons (`core/lessons.py`, `server/lessons.py`, `frontend/trainer/lessons.js`)
+
+A lesson has five parts: three boards, the idea, a tournament game, playing it out, three new boards. The server keeps the part (`lesson_runs.step`), so it can be left and gone on with.
+
+- `core/constants/lessons.json` is written by hand. `lesson_positions.json` is generated from the Syzygy tables and the Lichess broadcasts: `python -m scripts.generate_lesson_positions --tables … --games … --cache …`. **The generator stops at the first claim in the texts that the tables say is not true**, so run it after every change to a text's position or move.
+- **The two tests are comparable** because both draw from one pool of real positions, in an order that is the player's own and never repeats a board (`_next_question`). Three boards a side are too few to prove anything, and the page says so. What was missed after the lesson becomes a practice card; what was missed before does not.
+- Either side can have the task in a test board, so the page takes the side from the board, not from the lesson.
+- **Playing it out** needs a judge: `app.state.tablebase_fn` (`server/tablebase.py`, the Lichess service; only the position is sent), then Stockfish, and the answer names which (`source`). Stockfish agreed with the tables on 99.9% of 1,997 moves. A move that gives the result away is answered and taken back (`slip`). The opponent holds out longest when lost, and in a draw takes the reply after which the fewest moves are right.
+- `later_board` puts a board of a finished lesson into the session after a night, once a day per lesson, as an ordinary new position. It is judged by the stored moves, without an engine.
+- The next lesson is the one whose ending the player's own games reached most (`game_endings`; raise `lessons.VERSION` when the shapes in `core/lessons.py` change), else the next in order.
+
+Tests: `tests/core/test_lesson_texts.py`, `tests/puzzles/test_lessons.py`, `tests/browser/lessons.spec.js`. They play against real answers of the tables, kept in `tests/tablebase.json`.
+
 ## Middlegame plans (`core/structures.py`, `server/plans.py`)
 
 - `core/constants/structures.json` has the pawn structures, written for the owner playing White; `{b5}` in a text is turned round when Black owns it. The first match counts, so the list goes from special to general. The plans are general teaching, not measured.

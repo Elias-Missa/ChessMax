@@ -23,6 +23,7 @@ from typing import Any, Literal
 import chess
 
 from core.grading import GOOD_MAX
+from core.lessons import question_at
 from core.schedule import RELEARN_AFTER, Memory, next_due, review
 from server import ideas, threats
 from server.evalcheck import check_eval_drop
@@ -400,8 +401,9 @@ def answer(
     played = play_line(
         str(card["fen"]), line, step, move_uci, analyzer,
         accepted=str(card["accepted"] or "").split(), barred=game.get("game_move_uci"),
-        # A repertoire card asks what *you* chose, so another good move is not it.
-        exact=card["kind"] == REPERTOIRE,
+        # A repertoire card asks what *you* chose, so another good move is not it. And
+        # where every right move is known, an engine has nothing to add.
+        exact=card["kind"] == REPERTOIRE or question_at(str(card["fen"])) is not None,
     )
     if played["status"] == "continue":
         with connection:
@@ -711,12 +713,13 @@ def add_failed_puzzle(
 
 
 def add_missed(
-    connection: sqlite3.Connection, user_id: int, ref: str, fen: str, line: Sequence[str], title: str
+    connection: sqlite3.Connection, user_id: int, ref: str, fen: str, line: Sequence[str], title: str,
+    *, accepted: Sequence[str] = (),
 ) -> None:
     """Queue a puzzle as missed just now. Commits."""
 
     try:
-        card_id = add_card(connection, user_id, kind=PUZZLE, ref=ref, fen=fen, line=line, title=title)
+        card_id = add_card(connection, user_id, kind=PUZZLE, ref=ref, fen=fen, line=line, accepted=accepted, title=title)
     except ValueError:
         logger.warning("puzzle %s has an unplayable solution", ref)
         return

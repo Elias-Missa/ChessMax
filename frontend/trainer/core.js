@@ -69,6 +69,11 @@ export const board = Chessground(boardElement, {
   },
   movable: { free: false, events: { after: onBoardMove } },
 });
+// Chessground remembers where the board is until something scrolls. The text above it
+// changes with every question, and then a tap would land one rank off.
+for (const event of ["touchstart", "mousedown"]) {
+  document.addEventListener(event, () => board.state.dom.bounds.clear(), { capture: true, passive: true });
+}
 
 /** `view`: { tagline, position(), onMove(uci), enter(query), leave() }.
  *  `position()` returns null for an empty board, or

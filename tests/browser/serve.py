@@ -27,7 +27,7 @@ from fastapi.routing import APIRoute  # noqa: E402
 
 from core import openings  # noqa: E402
 from pipeline.seed_demo import DEMO_POSITIONS, DemoPosition, seed_demo_positions  # noqa: E402
-from server import db, opening_cache, practice, safe_moves  # noqa: E402
+from server import db, opening_cache, practice, safe_moves, tablebase  # noqa: E402
 from server.reviews import GRADING_VERSION  # noqa: E402
 from server.deps import current_user, get_connection  # noqa: E402
 from server.main import create_app  # noqa: E402
@@ -145,6 +145,16 @@ def _add(
         )
     connection.commit()
     return {"added": len(mistakes)}
+
+
+#: Real answers of the endgame tables, for the exercises that are played here.
+TABLES = json.loads((ROOT / "tests" / "tablebase.json").read_text())
+
+
+def tables(fen: str) -> dict:
+    if fen not in TABLES:
+        raise OSError("not recorded")
+    return TABLES[fen]
 
 
 def add_safe_moves(
@@ -265,6 +275,7 @@ def main() -> None:
         app.router.routes.insert(0, APIRoute("/test/skills", add_skills, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/test/safe", add_safe_moves, methods=["POST"]))
         opening_cache.FETCH_JSON = explorer
+        tablebase.FETCH_JSON = tables
         # Only the two moves above, or an engine would sometimes add its own.
         safe_moves.from_bank = lambda *_args, **_kwargs: None
         app.state.fetch_json = chesscom

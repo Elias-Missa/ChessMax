@@ -32,6 +32,7 @@ _RESULTS = {
     "safe": "SELECT COUNT(*), SUM(correct), MAX(answered_at) FROM safe_answers WHERE user_id = ?",
     "debrief": "SELECT COUNT(*), SUM(found), MAX(answered_at) FROM debrief_moments "
     "WHERE user_id = ? AND reason IS NOT NULL",
+    "lessons": "SELECT COUNT(*), SUM(correct), MAX(answered_at) FROM lesson_answers WHERE part = 'after' AND user_id = ?",
     "plans": "SELECT COUNT(*), SUM(good), MAX(answered_at) FROM plan_answers WHERE user_id = ?",
     "practice": "SELECT COUNT(*), SUM(remembered), MAX(answered_at) "
     "FROM practice_reviews WHERE user_id = ?",

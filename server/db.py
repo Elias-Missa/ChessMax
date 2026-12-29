@@ -604,8 +604,8 @@ CREATE TABLE IF NOT EXISTS session_items (
     session_id  INTEGER NOT NULL REFERENCES daily_sessions(id) ON DELETE CASCADE,
     user_id     INTEGER NOT NULL REFERENCES users(id),
     part        TEXT NOT NULL,               -- look|focus|mixed
-    kind        TEXT NOT NULL,               -- look|card|new
-    ref         TEXT NOT NULL,               -- a game, a practice card or an idea_followups row
+    kind        TEXT NOT NULL,               -- look|lesson|card|new
+    ref         TEXT NOT NULL,               -- a game, a lesson, a practice card or an idea_followups row
     skill       TEXT,
     seconds     INTEGER NOT NULL DEFAULT 0,
     correct     INTEGER,                     -- null until answered, and when it was skipped
@@ -824,6 +824,42 @@ CREATE TABLE IF NOT EXISTS skill_facts (
     stamp     TEXT NOT NULL,
     facts     TEXT NOT NULL
 );
+-- Endgame lessons (server/lessons.py). One row for every time a lesson was taken.
+CREATE TABLE IF NOT EXISTS lesson_runs (
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    lesson      TEXT NOT NULL,
+    step        TEXT NOT NULL,               -- before|idea|game|play|after|done
+    slips       INTEGER,                     -- moves taken back while playing it out; null: not played
+    started_at  TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_lesson_runs ON lesson_runs(user_id, lesson, id);
+
+-- The test before and after a lesson. Later boards are idea_followups with source 'lesson'.
+CREATE TABLE IF NOT EXISTS lesson_answers (
+    id          INTEGER PRIMARY KEY,
+    run_id      INTEGER NOT NULL REFERENCES lesson_runs(id) ON DELETE CASCADE,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    lesson      TEXT NOT NULL,
+    part        TEXT NOT NULL,               -- before|after
+    board       TEXT NOT NULL,
+    move        TEXT NOT NULL,
+    correct     INTEGER NOT NULL,
+    answered_at TEXT NOT NULL,
+    UNIQUE (user_id, board)
+);
+
+-- Which lessons' endings a reviewed game reached (null lesson: none).
+CREATE TABLE IF NOT EXISTS game_endings (
+    game_id     TEXT NOT NULL,
+    color       TEXT NOT NULL,
+    lesson      TEXT,
+    ply         INTEGER,
+    version     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_game_endings ON game_endings(game_id, color);
+
 -- Guesses in the master games of Middlegame plans.
 CREATE TABLE IF NOT EXISTS plan_answers (
     id          INTEGER PRIMARY KEY,

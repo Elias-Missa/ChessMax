@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from pipeline.seed_demo import add_bundled_puzzles, add_bundled_quiet, seed_demo_positions
-from server import chooser, db, followups, game_sync, practice, today
+from server import chooser, db, followups, game_sync, lessons, practice, today
 from server.main import create_app
 from server.tries import note
 
@@ -24,6 +24,13 @@ START = chess.STARTING_FEN
 FORK = "8/5Pkp/8/1p3P1P/4n3/1B6/8/5K2 b - - 0 47"
 ROOKS = "8/5pk1/6p1/8/8/6P1/r4PK1/3R4 w - - 0 40"
 MIDDLE = "r2q1rk1/pp2bppp/2n1bn2/3p4/3P4/2NBBN2/PP3PPP/R2Q1RK1 w - - 0 14"
+
+
+@pytest.fixture(autouse=True)
+def no_lessons(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These sessions are about boards. Lessons in them are in test_lessons.py."""
+
+    monkeypatch.setattr(lessons, "next_key", lambda *_: None)
 
 
 @pytest.fixture
@@ -234,7 +241,7 @@ def play(client: TestClient, connection: sqlite3.Connection, seconds: int, limit
             return asked
         asked.append(question)
         after = question["item"]
-        if question["kind"] == "look":
+        if question["kind"] in today.ELSEWHERE:
             client.post("/api/today/next", json={"after": after, "seconds": seconds})
             after = None
             continue

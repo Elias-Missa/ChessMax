@@ -1,0 +1,550 @@
+{
+ "_comment": "Endgame lessons, written by hand. Everything a text claims about a board is marked and checked against the endgame tables by scripts/generate_lesson_positions.py: `result` is for the side to move, `only` says that a single move keeps it, `wrong` is a move that throws it away, and every move of `moves` keeps the result. `ask` lets the player find the move first; `after` is said once they have. `drill.goal`: queen (a new queen and still winning), take (the last pawn won and still winning), hold (a draw, or `moves` own moves survived). Quotes are from J. R. Capablanca, Chess Fundamentals (1921), which is in the public domain. After a change, run the script again.",
+ "lessons": [
+  {
+   "key": "front",
+   "name": "King first, pawn second",
+   "goal": "Win with one extra pawn when the pawns are nearly gone.",
+   "rule": "Walk your king ahead of the pawn. Push the pawn only when the king cannot get further.",
+   "quote": "… advance the King as far as is compatible with the safety of the Pawn and never to advance the Pawn until it is essential to its own safety.",
+   "steps": [
+    {
+     "text": "A pawn cannot win alone. The king goes ahead and clears its road. With the king on one of the marked squares, two ranks in front of the pawn, White wins whoever is to move.",
+     "fen": "4k3/8/4K3/8/4P3/8/8/8 b - - 0 1",
+     "result": "loss",
+     "marks": [
+      "d6",
+      "e6",
+      "f6"
+     ]
+    },
+    {
+     "text": "So start with the king. The pawn stays at home for now.",
+     "fen": "8/4k3/8/8/8/4K3/4P3/8 w - - 0 1",
+     "result": "win",
+     "moves": "Ke4 Ke6"
+    },
+    {
+     "text": "The kings stand face to face and neither can go forward. Now the pawn is useful: one quiet step, and it is Black who has to give way.",
+     "fen": "8/8/4k3/8/4K3/8/4P3/8 w - - 0 1",
+     "result": "win",
+     "moves": "e3 Kf6 Kd5"
+    },
+    {
+     "ask": "White wins with one move only. Which one?",
+     "after": "The king steps onto a marked square. Pushing the pawn first would let Black’s king stand in front of it, and that is a draw.",
+     "fen": "8/5k2/8/3K4/4P3/8/8/8 w - - 0 1",
+     "result": "win",
+     "only": true,
+     "best": "Kd6",
+     "wrong": "e5"
+    },
+    {
+     "text": "With the king in front, the rest plays itself: step aside, and the pawn walks through.",
+     "fen": "4k3/8/4K3/4P3/8/8/8/8 w - - 0 1",
+     "result": "win",
+     "moves": "Kd6 Kd8 e6 Ke8 e7 Kf7 Kd7"
+    }
+   ],
+   "drill": {
+    "fen": "8/4k3/8/8/8/4K3/4P3/8 w - - 0 1",
+    "goal": "queen",
+    "text": "Win this. The other side defends as well as it can be done."
+   },
+   "game": {
+    "url": "uPBj6m5r/4yfWbM6v",
+    "note": "Sarana keeps the king in front and pushes only when it is needed."
+   }
+  },
+  {
+   "key": "opposition",
+   "name": "Hold the draw against a pawn",
+   "goal": "Save the game when you are a pawn down with only kings left.",
+   "rule": "Stay in front of the pawn. When you must go back, go straight back.",
+   "quote": "… many a beginner has lost identical positions from lack of proper knowledge.",
+   "steps": [
+    {
+     "text": "You are Black, a pawn down. As long as your king stands in front of the pawn, or in front of the other king, this is a draw.",
+     "fen": "8/8/4k3/4P3/4K3/8/8/8 b - - 0 1",
+     "result": "draw",
+     "moves": "Ke7 Kd5 Kd7"
+    },
+    {
+     "text": "That is called the opposition: the kings face each other with one square between them, and the one who does not have to move holds the ground.",
+     "fen": "8/3k4/8/3KP3/8/8/8/8 w - - 0 1",
+     "result": "draw",
+     "marks": [
+      "d6"
+     ]
+    },
+    {
+     "ask": "The pawn has just moved up. Only one move draws. Which one?",
+     "after": "Straight back. If White’s king steps to one side now, yours steps in front of it. Any other square loses.",
+     "fen": "8/4k3/4P3/3K4/8/8/8/8 b - - 0 1",
+     "result": "draw",
+     "only": true,
+     "best": "Ke8",
+     "wrong": "Kd8"
+    },
+    {
+     "text": "This is why it works. White’s king comes up, yours stands in front of it, the pawn goes one step too far, and there is no move left: stalemate.",
+     "fen": "4k3/8/4P3/3K4/8/8/8/8 w - - 0 1",
+     "result": "draw",
+     "moves": "Kd6 Kd8 e7+ Ke8 Ke6"
+    }
+   ],
+   "drill": {
+    "fen": "8/8/4k3/4P3/4K3/8/8/8 b - - 0 1",
+    "goal": "hold",
+    "moves": 12,
+    "text": "Hold this draw. Your opponent will try every trick there is."
+   },
+   "game": {
+    "url": "ERfUuWBM/HsI73KZ9",
+    "note": "Lazavik, a pawn down against Magnus Carlsen, answers every try from in front of the pawn."
+   }
+  },
+  {
+   "key": "third_rank",
+   "name": "Rook ending: hold the third rank",
+   "goal": "Draw a rook ending a pawn down.",
+   "rule": "Rook on the third rank until the pawn gets there. Then go far away and check from behind.",
+   "steps": [
+    {
+     "text": "You are Black. Your king is in front of the pawn, and your rook stands on your third rank. White’s king cannot get past it, so it finds no shelter from checks later.",
+     "fen": "4k3/7R/r7/3KP3/8/8/8/8 b - - 0 1",
+     "result": "draw",
+     "marks": [
+      "b6",
+      "c6",
+      "d6",
+      "e6",
+      "f6",
+      "g6",
+      "h6"
+     ]
+    },
+    {
+     "text": "There is nothing to do but wait. The rook moves along the rank until White has to try the pawn.",
+     "fen": "4k3/7R/r7/3KP3/8/8/8/8 b - - 0 1",
+     "result": "draw",
+     "moves": "Rb6 e6"
+    },
+    {
+     "text": "Now the pawn stands on the square the king wanted. That is the signal: go to the far end of the board at once.",
+     "fen": "4k3/7R/1r2P3/3K4/8/8/8/8 b - - 0 1",
+     "result": "draw",
+     "moves": "Rb1 Kd6"
+    },
+    {
+     "ask": "White threatens mate. What do you play?",
+     "after": "Checks from behind. The king has nowhere to hide, because the pawn is on the square that would have covered it.",
+     "fen": "4k3/7R/3KP3/8/8/8/8/1r6 b - - 0 1",
+     "result": "draw",
+     "best": "Rd1+",
+     "wrong": "Kd8"
+    },
+    {
+     "text": "It can go on for ever. If the king leaves the pawn, you take it.",
+     "fen": "4k3/7R/3KP3/8/8/8/8/1r6 b - - 0 1",
+     "result": "draw",
+     "moves": "Rd1+ Ke5 Re1+ Kf6 Rf1+"
+    }
+   ],
+   "drill": {
+    "fen": "4k3/7R/r7/3KP3/8/8/8/8 b - - 0 1",
+    "goal": "hold",
+    "moves": 12,
+    "text": "Hold this draw. When you have made 12 good moves, it is yours."
+   },
+   "game": {
+    "url": "AlyVP7Tj/3S4hpPIH",
+    "note": "Kraemer waits on the third rank, and goes behind the pawn the moment it steps up."
+   }
+  },
+  {
+   "key": "bridge",
+   "name": "Rook ending: build the bridge",
+   "goal": "Win with a rook and a pawn that is one step from queening.",
+   "rule": "Put your rook on the fourth rank, walk the king out, and block the last check with the rook.",
+   "quote": "… endings of one Rook and Pawns are about the most common sort of endings arising on the chess board. Yet though they do occur so often, few have mastered them thoroughly.",
+   "steps": [
+    {
+     "text": "The pawn is one step from the end, but your own king is in its way. If it comes out now, Black checks it from behind again and again.",
+     "fen": "6K1/3k2P1/8/8/8/8/6r1/4R3 w - - 0 1",
+     "result": "win"
+    },
+    {
+     "text": "First the rook goes to the fourth rank. It looks like nothing. It is the whole trick.",
+     "fen": "6K1/3k2P1/8/8/8/8/6r1/4R3 w - - 0 1",
+     "result": "win",
+     "moves": "Re4",
+     "marks": [
+      "e4"
+     ]
+    },
+    {
+     "text": "Now the king comes out, and walks down towards the rook while Black checks.",
+     "fen": "6K1/3k2P1/8/8/4R3/8/8/6r1 w - - 0 1",
+     "result": "win",
+     "moves": "Kf7 Rf1+ Kg6 Rg1+ Kf6 Rf1+ Kg5 Rg1+"
+    },
+    {
+     "ask": "Black gives one more check. How do you end it?",
+     "after": "The rook blocks, covered by the king. There are no more checks, and the pawn queens. That is the bridge.",
+     "fen": "8/3k2P1/8/6K1/4R3/8/8/6r1 w - - 0 1",
+     "result": "win",
+     "best": "Rg4",
+     "wrong": "Kh4"
+    }
+   ],
+   "drill": {
+    "fen": "6K1/3k2P1/8/8/8/8/6r1/4R3 w - - 0 1",
+    "goal": "queen",
+    "text": "Win this. Get the king out and the pawn home."
+   },
+   "game": {
+    "url": "UW782nyr/FS2wBnjj",
+    "note": "Nihal Sarin builds the bridge against Maxime Vachier-Lagrave, exactly as in the book.",
+    "ask": [
+     "Re4",
+     "Rg4"
+    ]
+   }
+  },
+  {
+   "key": "cut_off",
+   "name": "Rook ending: cut the king off",
+   "goal": "Win a rook ending when the other king is far from your pawn.",
+   "rule": "Use the rook as a wall. Two files between their king and your pawn win where one does not.",
+   "quote": "This position we have arrived at is won by White, because there are two files between the opposing King and the Pawn from which the King is cut off by the Rook …",
+   "steps": [
+    {
+     "text": "White’s rook is a wall: Black’s king cannot cross the marked files to reach the pawn. Two files lie between them, and White wins.",
+     "fen": "4r3/8/8/1k6/4P3/4K3/8/2R5 w - - 0 1",
+     "result": "win",
+     "marks": [
+      "c2",
+      "c3",
+      "c4",
+      "c5",
+      "c6",
+      "c7",
+      "c8",
+      "d2",
+      "d3",
+      "d4",
+      "d5",
+      "d6",
+      "d7",
+      "d8"
+     ]
+    },
+    {
+     "text": "Move the king and the wall one file closer and everything else stays the same. Now it is only a draw. One file decides the game.",
+     "fen": "4r3/8/8/2k5/4P3/4K3/8/3R4 w - - 0 1",
+     "result": "draw",
+     "marks": [
+      "d2",
+      "d3",
+      "d4",
+      "d5",
+      "d6",
+      "d7",
+      "d8"
+     ]
+    },
+    {
+     "ask": "The wall stands, and the pawn is still at home. One move wins. Which one?",
+     "after": "Push while the king is shut out. From the fourth rank the pawn is far enough up for the king to help it.",
+     "fen": "4r3/8/8/1k6/8/4PK2/8/2R5 w - - 0 1",
+     "result": "win",
+     "only": true,
+     "best": "e4",
+     "wrong": "Kf4"
+    },
+    {
+     "text": "With the wall in place, the king walks up beside the pawn. The checks do not hurt.",
+     "fen": "4r3/8/8/1k6/4P3/4K3/8/2R5 w - - 0 1",
+     "result": "win",
+     "moves": "Kf4 Rf8+ Kg5 Re8 Kf5 Rf8+ Kg6 Re8"
+    },
+    {
+     "ask": "Gukesh against Anand, December 2025. White is winning, but only one move does it. Can you find it?",
+     "after": "It challenges Black’s rook on the fourth rank, where that rook was holding the pawn back. In the game White chose another square, and in the end it was a draw.",
+     "fen": "8/8/5k2/R7/7r/KP6/8/8 w - - 0 60",
+     "result": "win",
+     "only": true,
+     "best": "Ra4",
+     "wrong": "Rd5"
+    }
+   ],
+   "drill": {
+    "fen": "4r3/8/8/1k6/4P3/4K3/8/2R5 w - - 0 1",
+    "goal": "queen",
+    "text": "Win this. It takes patience: keep the wall, bring the king, then the pawn."
+   },
+   "game": {
+    "url": "toUePmM1/V8j7Ba6y",
+    "note": "White’s king is far away on the other side. Firouzja uses that time, pawn first and king after."
+   }
+  },
+  {
+   "key": "rook_pawn",
+   "name": "Rook against a pawn",
+   "goal": "Stop the last pawn with your rook, when your king is still far away.",
+   "rule": "The rook alone is not enough. Bring your king first, or cut their king off on the fifth rank.",
+   "steps": [
+    {
+     "text": "Black’s king and pawn walk together. Your rook cannot stop both, so your king has to come. Every move counts.",
+     "fen": "8/K7/8/3kp3/8/8/8/7R w - - 0 1",
+     "result": "win",
+     "moves": "Kb6 e4 Kb5 Kd4 Kb4"
+    },
+    {
+     "ask": "Your king is far away. How do you win time?",
+     "after": "Along the fifth rank. Black’s king is cut off from the pawn’s road, and if the pawn runs alone, the rook catches it.",
+     "fen": "2K5/R7/6k1/6p1/8/8/8/8 w - - 0 1",
+     "result": "win",
+     "best": "Ra5",
+     "wrong": "Ra4"
+    },
+    {
+     "text": "See what happens when the pawn runs without its king. The rook goes behind it at the right moment, and the pawn falls.",
+     "fen": "2K5/8/6k1/R5p1/8/8/8/8 b - - 0 1",
+     "result": "loss",
+     "moves": "g4 Kd7 g3 Ra3 g2 Rg3+ Kf5 Rxg2"
+    },
+    {
+     "ask": "The fifth rank again? Look closely: only one move wins.",
+     "after": "The king. Here Rc5 is too slow, because Black’s king slips to h5 and walks around with the pawn.",
+     "fen": "K7/2R5/6k1/6p1/8/8/8/8 w - - 0 1",
+     "result": "win",
+     "only": true,
+     "best": "Kb7",
+     "wrong": "Rc5"
+    }
+   ],
+   "drill": {
+    "fen": "8/K7/8/3kp3/8/8/8/7R w - - 0 1",
+    "goal": "take",
+    "text": "Win the pawn and keep your rook."
+   },
+   "game": {
+    "url": "sbU3FoyU/JWYpaal9",
+    "note": "Navara’s king is far away. It comes back while the rook waits behind the pawn."
+   }
+  },
+  {
+   "key": "queen_pawn",
+   "name": "Queen against a pawn on the seventh",
+   "goal": "Win when both sides queen, but you were first.",
+   "rule": "Check until their king has to stand in front of its own pawn. Then bring your king one step closer.",
+   "steps": [
+    {
+     "text": "You have a queen, but the pawn is about to become one too. Your king must come to help, and there is no time for it yet.",
+     "fen": "6Q1/8/3K4/8/8/8/2kp4/8 w - - 0 1",
+     "result": "win"
+    },
+    {
+     "text": "Come closer with checks. The goal is one square: Black’s king in front of its own pawn.",
+     "fen": "6Q1/8/3K4/8/8/8/2kp4/8 w - - 0 1",
+     "result": "win",
+     "moves": "Qc4+ Kb2 Qd3 Kc1 Qc3+ Kd1",
+     "marks": [
+      "d1"
+     ]
+    },
+    {
+     "text": "Now the pawn cannot move, and that is the free move you needed. Bring the king closer, and begin again.",
+     "fen": "8/8/3K4/8/8/2Q5/3p4/3k4 w - - 0 1",
+     "result": "win",
+     "moves": "Kd5"
+    },
+    {
+     "ask": "The same again, further on. Where does the queen go to force Black’s king in front of its pawn?",
+     "after": "The king has to go in front of the pawn or lose it, and your own king gets another free move.",
+     "fen": "8/8/8/3K4/8/3Q4/3p4/2k5 w - - 0 1",
+     "result": "win",
+     "best": "Qc3+",
+     "wrong": "Qe2"
+    },
+    {
+     "text": "Two pawns are different. Against a bishop’s pawn, Black goes to the corner and offers you the pawn: take it, and it is stalemate. With your king this far away it is a draw.",
+     "fen": "8/8/3K4/8/8/1Q6/2p5/k7 w - - 0 1",
+     "result": "draw",
+     "stalemate": "Qxc2"
+    },
+    {
+     "text": "Against a rook’s pawn, Black’s king hides in front of it. You have to let it out or it is stalemate, so there is no free move for your king. Here too it has to be close already.",
+     "fen": "6Q1/8/3K4/8/8/8/pk6/8 w - - 0 1",
+     "result": "draw",
+     "moves": "Qg7+ Kb1 Qg6+ Kb2 Qf6+ Kb1"
+    }
+   ],
+   "drill": {
+    "fen": "6Q1/8/3K4/8/8/8/2kp4/8 w - - 0 1",
+    "goal": "take",
+    "text": "Win the pawn. Remember what the checks are for."
+   },
+   "game": {
+    "url": "CGCjnLm6/Q9oL4702",
+    "note": "Erigaisi queens first against Niemann, and brings the queen in with checks."
+   }
+  },
+  {
+   "key": "race",
+   "name": "Who queens first?",
+   "goal": "Know in your head who wins a race of two pawns.",
+   "rule": "Count before you push. Then look what the new queen does: a check, or a guard on the other pawn’s last square.",
+   "quote": "When two Pawns are free, or will be free, to advance to Queen, you can find out, by counting, which Pawn will be the first to succeed.",
+   "steps": [
+    {
+     "text": "Both pawns run and no king can stop them. White needs four moves, Black four as well, but White is to move. Being first is enough here.",
+     "fen": "8/8/8/p1k5/5K1P/8/8/8 w - - 0 1",
+     "result": "win",
+     "moves": "h5 a4 h6 a3 h7 a2 h8=Q"
+    },
+    {
+     "text": "Look why: the new queen on h8 looks down the long diagonal at a1, where Black wanted to queen.",
+     "fen": "7Q/8/8/2k5/5K2/8/p7/8 b - - 0 1",
+     "result": "loss",
+     "marks": [
+      "a1",
+      "b2",
+      "c3",
+      "d4",
+      "e5",
+      "f6",
+      "g7"
+     ]
+    },
+    {
+     "text": "Counting is not all. Here both sides queen, and it is a draw.",
+     "fen": "8/8/8/8/p5P1/8/8/1k3K2 w - - 0 1",
+     "result": "draw",
+     "moves": "g5 a3 g6 a2 g7 a1=Q g8=Q"
+    },
+    {
+     "ask": "Only one move wins. Which one?",
+     "after": "Black’s own king stands where its pawn wants to go, so White is just in time. One slow move, and it is not a win any more.",
+     "fen": "8/8/8/p6P/8/8/8/k6K w - - 0 1",
+     "result": "win",
+     "only": true,
+     "best": "h6",
+     "wrong": "Kg2"
+    },
+    {
+     "text": "And sometimes a king does two things at once. White’s king seems too far from both pawns. It walks down the diagonal, towards the one and towards the other, and saves the game.",
+     "fen": "7K/8/k1P5/7p/8/8/8/8 w - - 0 1",
+     "result": "draw",
+     "moves": "Kg7 h4 Kf6 Kb6 Ke5 h3 Kd6"
+    }
+   ],
+   "drill": {
+    "fen": "7K/8/k1P5/7p/8/8/8/8 w - - 0 1",
+    "goal": "hold",
+    "moves": 12,
+    "text": "Save this. It is Réti’s study from 1921, and it looks impossible."
+   },
+   "game": {
+    "url": "aq4Oqyux/x26R9eDp",
+    "note": "Lazavik counts, and is ahead by a single move."
+   }
+  },
+  {
+   "key": "outside",
+   "name": "The far pawn is bait",
+   "goal": "Win with pawns on both sides of the board.",
+   "rule": "Give up the far pawn to pull their king away. Your king takes the others.",
+   "quote": "… act immediately on the side where you have the superior forces.",
+   "steps": [
+    {
+     "text": "White has an extra pawn on the right. It will probably never queen. Its job is to call Black’s king away.",
+     "fen": "8/8/8/2p4k/2P4P/6K1/8/8 w - - 0 1",
+     "result": "win",
+     "marks": [
+      "h4"
+     ]
+    },
+    {
+     "text": "White gives it up. While Black’s king eats, White’s king is already on its way to the other side.",
+     "fen": "8/8/8/2p4k/2P4P/6K1/8/8 w - - 0 1",
+     "result": "win",
+     "moves": "Kf4 Kxh4 Ke5 Kg5 Kd5 Kf6 Kxc5"
+    },
+    {
+     "ask": "The bait is on f5. Do you defend it or go?",
+     "after": "Go. By the time Black has taken the pawn and come back, yours on the other side is running.",
+     "fen": "8/8/5k2/1p3P2/1P3K2/8/8/8 w - - 0 1",
+     "result": "win",
+     "best": "Ke4",
+     "wrong": "Kf3"
+    },
+    {
+     "text": "Take care: it has to be far enough away, and you need a pawn that can still win. With rook’s pawns at the other side, the same plan only draws.",
+     "fen": "8/8/8/p5k1/P5P1/6K1/8/8 w - - 0 1",
+     "result": "draw"
+    }
+   ],
+   "drill": {
+    "fen": "8/8/8/2p4k/2P4P/6K1/8/8 w - - 0 1",
+    "goal": "queen",
+    "text": "Win this. Think about which pawn you really need."
+   },
+   "game": {
+    "url": "sHPXppPm/zgVZrmmk",
+    "note": "Pultinevicius sends the far pawn ahead, so that Black’s king has to follow it."
+   }
+  },
+  {
+   "key": "corner",
+   "name": "The wrong corner",
+   "goal": "Draw a lost-looking ending against a bishop and a pawn.",
+   "rule": "If the bishop cannot cover the corner where the pawn queens, get your king there and stay.",
+   "quote": "It is the greatest weakness of the Bishop, that when the Rook’s Pawn Queens on a square of opposite colour and the opposing King is in front of the Pawn, the Bishop is absolutely worthless.",
+   "steps": [
+    {
+     "text": "You are Black, a bishop and a pawn down, and it is a draw. The pawn queens on a8, a light square. The bishop only ever touches dark ones.",
+     "fen": "8/8/2k5/P7/3K4/8/8/4B3 b - - 0 1",
+     "result": "draw",
+     "marks": [
+      "a8"
+     ]
+    },
+    {
+     "text": "So go to the corner. Nobody can chase you out of it: whatever White tries ends in stalemate.",
+     "fen": "8/8/2k5/P7/3K4/8/8/4B3 b - - 0 1",
+     "result": "draw",
+     "moves": "Kb7 Kc5 Ka8 Kb6 Kb8 a6 Ka8 Bg3"
+    },
+    {
+     "text": "With the other bishop the same position is lost. This one covers the corner.",
+     "fen": "k7/8/1K6/P7/8/8/8/5B2 w - - 0 1",
+     "result": "win",
+     "marks": [
+      "a8"
+     ]
+    },
+    {
+     "ask": "Which way does your king go?",
+     "after": "Towards the corner. One step the other way, and White’s king shuts the door. Remember it in a real game: a last piece can be given up for a pawn, if what is left is a rook’s pawn and the wrong bishop.",
+     "fen": "8/2k5/8/P1K5/8/8/8/4B3 b - - 0 1",
+     "result": "draw",
+     "best": "Kb7",
+     "wrong": "Kd7"
+    }
+   ],
+   "drill": {
+    "fen": "8/8/2k5/P7/3K4/8/8/4B3 b - - 0 1",
+    "goal": "hold",
+    "moves": 10,
+    "text": "Get to the corner and hold it."
+   },
+   "game": {
+    "url": "bJHdkIiG/kRzoj02Z",
+    "note": "Dardha is a bishop and a pawn down, and walks to the corner that the bishop cannot reach."
+   }
+  }
+ ]
+}

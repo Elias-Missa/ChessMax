@@ -2,7 +2,12 @@ const { test, expect, move } = require("./helpers");
 
 const PLAYER = { rating: 1300, goal: "endgame", minutes: 10 };
 const ASKED = /to move|What would you play\?|What does it allow\?/;
-const setup = (page) => page.request.post("/api/today/setup", { data: PLAYER });
+/** Endgames, with today's lesson put off: that has tests of its own (lessons.spec.js). */
+async function setup(page) {
+  await page.request.post("/api/today/setup", { data: PLAYER });
+  const { question } = await (await page.request.post("/api/today/next", { data: {} })).json();
+  await page.request.post("/api/today/next", { data: { after: question.item } });
+}
 const card = (page) => page.locator("#tdLesson");
 const status = (page) => page.locator("#view-session [data-el=status]");
 
@@ -54,7 +59,7 @@ test("the first move is two taps from opening the app, and an answer counts", as
 });
 
 test("a session begins with the last game and leads on from there", async ({ page }) => {
-  await setup(page);
+  await page.request.post("/api/today/setup", { data: { ...PLAYER, goal: "opening" } });
   await page.request.post("/test/game");
   await page.goto("/");
   await expect(card(page)).toContainText("First, your loss against a rival: the move that mattered.");

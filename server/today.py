@@ -23,20 +23,24 @@ import logging
 import random
 import sqlite3
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from server import chooser, debrief, followups, ideas, practice, threats
+from server import chooser, debrief, followups, ideas, lessons, practice, threats
 
 logger = logging.getLogger("server.today")
 
 AnalysisFn = Callable[..., Any]
 
 LOOK, FOCUS, MIXED = "look", "focus", "mixed"
-CARD, NEW = "card", "new"
+CARD, NEW, LESSON = "card", "new", "lesson"
+#: These have a page of their own, and are closed by going on from it.
+ELSEWHERE = (LOOK, LESSON)
 
 #: What a new player can choose, in minutes a day.
 LENGTHS = (10, 15, 25, 45)
+#: A session shorter than this has a lesson every other day only. PLACEHOLDER.
+SHORT = 15
 #: "Go on" adds this much.
 MORE_MINUTES = 5
 #: The most one question may add to the clock, and one look back on a game. The page
@@ -154,6 +158,21 @@ def look_back(connection: sqlite3.Connection, user_id: int) -> dict[str, Any] | 
     return lost or next(iter(debrief.waiting(connection, user_id, 1)), None)
 
 
+def lesson_today(connection: sqlite3.Connection, session: sqlite3.Row) -> str | None:
+    """The endgame lesson of this session: one a day, and in a short session every other
+    day, or nothing would be left for the player's own positions."""
+
+    last = connection.execute(
+        "SELECT s.day, i.session_id FROM session_items i JOIN daily_sessions s ON s.id = i.session_id "
+        "WHERE i.user_id = ? AND i.kind = ? ORDER BY i.id DESC LIMIT 1", (session["user_id"], LESSON),
+    ).fetchone()
+    if last is not None:
+        away = (date.fromisoformat(session["day"]) - date.fromisoformat(last["day"])).days
+        if away < (2 if int(session["minutes"]) < SHORT else 1):
+            return None
+    return lessons.next_key(connection, int(session["user_id"]))
+
+
 def add_look(connection: sqlite3.Connection, session: sqlite3.Row, game_id: str) -> None:
     """Look back on this game next."""
 
@@ -229,6 +248,9 @@ def _choose(
         if game is not None:
             return _add(connection, session, LOOK, LOOK, game["game_id"], None)
 
+    if focus == "endgame" and (key := lesson_today(connection, session)):
+        return _add(connection, session, FOCUS, LESSON, key, focus)
+
     cards = _waiting_cards(connection, user_id, [i["ref"] for i in before if i["kind"] == LOOK])
     left = practice.new_left(connection, user_id)
     done = clock(connection, session)
@@ -289,6 +311,8 @@ def _shown(
             (user_id, one["ref"]),
         ).fetchone()
         return None if done else {"kind": LOOK, "game_id": one["ref"]}
+    if one["kind"] == LESSON:
+        return {"kind": LESSON, "lesson": one["ref"]}
     if one["kind"] == NEW:
         row = followups.get(connection, user_id, int(one["ref"]))
         if row is None or row["solved"] is not None:
@@ -342,7 +366,7 @@ def answer(
 ) -> dict[str, Any]:
     """Play one move. ``ValueError`` when it is not legal, or already answered."""
 
-    if one["done_at"] is not None or one["kind"] == LOOK:
+    if one["done_at"] is not None or one["kind"] in ELSEWHERE:
         raise ValueError("This question is already answered.")
     if one["kind"] == NEW:
         row = followups.get(connection, user_id, int(one["ref"]))
@@ -389,7 +413,7 @@ def finish(
 
 
 def _spent(one: sqlite3.Row, seconds: float) -> int:
-    return max(0, min(MOST_LOOK_SECONDS if one["kind"] == LOOK else MOST_SECONDS, round(seconds)))
+    return max(0, min(MOST_LOOK_SECONDS if one["kind"] in ELSEWHERE else MOST_SECONDS, round(seconds)))
 
 
 def add_time(connection: sqlite3.Connection, one: sqlite3.Row, seconds: float) -> None:
@@ -422,7 +446,7 @@ def _complete(connection: sqlite3.Connection, session: sqlite3.Row) -> None:
 
     if connection.execute(
         "SELECT 1 FROM session_items WHERE session_id = ? "
-        "AND (correct IS NOT NULL OR kind = 'look' AND seconds > 0) LIMIT 1", (session["id"],),
+        "AND (correct IS NOT NULL OR kind IN ('look', 'lesson') AND seconds > 0) LIMIT 1", (session["id"],),
     ).fetchone():
         with connection:
             connection.execute(

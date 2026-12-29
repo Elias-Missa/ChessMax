@@ -85,6 +85,7 @@ const ROUTES = [
   row("/training/debrief", "puzzles", "debrief", "training"),
   row("/training/safe", "puzzles", "safe", "training"),
   row("/training/plans", "puzzles", "plans", "training"),
+  row("/training/lessons", "puzzles", "lessons", "training"),
   row("/training/endgame", "puzzles", "endgame", "training"),
   row("/training/forced", "puzzles", "forced", "training"),
   row("/training/eval-hold", "puzzles", "evalhold", "training"),
@@ -102,6 +103,7 @@ const ROUTES = [
   row("/duels/eval", "eval", "evalduels", "duels"),
   // The last game, looked back on as the first part of a session.
   row("/session/look", "puzzles", "debrief", "home"),
+  row("/session/lesson", "puzzles", "lessons", "home"),
   // Older addresses, kept so saved links still work.
   row("/daily", "home", "home", "home"),
   row("/daily/repertoire", "openings", "op-home", "openings"),

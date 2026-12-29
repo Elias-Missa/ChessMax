@@ -33,6 +33,12 @@ async function next() {
     );
     return { card: null, over: null };
   }
+  if (question?.kind === "lesson") {
+    void window.__shellNavigate(
+      `/session/lesson?lesson=${encodeURIComponent(question.lesson)}&item=${question.item}`, { replace: true },
+    );
+    return { card: null, over: null };
+  }
   if (!question) return { card: null, over: data.ending };
   show(data);
   watch.restart();

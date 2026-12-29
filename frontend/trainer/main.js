@@ -10,6 +10,7 @@ import "./practice.js";
 import "./session.js";
 import "./safe.js";
 import "./plans.js";
+import "./lessons.js";
 import "./debrief.js";
 import "./arena.js";
 import "./stats.js";

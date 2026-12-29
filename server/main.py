@@ -52,6 +52,7 @@ from server.training_api import build_training_router
 from server.profile_api import build_profile_router
 from server.skills_api import build_skills_router
 from server.debrief_api import build_debrief_router
+from server.lessons_api import build_lessons_router
 from server.plans_api import build_plans_router
 from server.reminders_api import build_reminders_router
 from server.safe_api import build_safe_router
@@ -63,6 +64,7 @@ from server.deps import current_user, get_connection
 from server.recovery import recover_database
 from server.replies import engine_reply
 from server.stats import load_stats
+from server.tablebase import lookup as lookup_ending
 
 from chess_vol.server import add_cors_middleware as add_vol_cors_middleware
 from chess_vol.server import api_router as vol_api_router
@@ -124,6 +126,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     app.state.guess_actuals_fn = default_guess_actuals
     app.state.maia_topk_fn = maia_top_moves
     app.state.human_policy_fn = best_available_policy
+    app.state.tablebase_fn = lookup_ending
 
     # Accounts: register / login / logout / me (sets the session cookie).
     app.include_router(build_auth_router(app))
@@ -144,6 +147,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     # Pawn structures, their plans, and master games to guess along with.
     app.include_router(build_plans_router())
+
+    # Endgame lessons: a test, the idea, a tournament game, playing it, the test again.
+    app.include_router(build_lessons_router(app))
 
     # Shared spaced-repetition queue, and puzzles filtered by theme or rating.
     app.include_router(build_practice_router(app))

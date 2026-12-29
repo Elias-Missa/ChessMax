@@ -19,9 +19,10 @@ One skill for two weeks (`chooser.LASTS`). There are five, and every mistake cou
 `today.next_item` decides one question at a time: the last game first (`look`), then focus and mixed so that each gets half of the time. A mixed question never says what it is about.
 
 - **The look back** is the latest waiting game. For somebody who has never practised here it is the last one they lost, however old, and the first sync reviews that game before the others.
+- **An endgame lesson** (`lesson`) opens the focus half while the focus is endgames: one a day, and every other day in a session shorter than `SHORT` minutes. Like the look back it has its own page (`/session/lesson`) and is closed by going on from it. "Not now" puts it off to the next day.
 - **New boards** (`followups.for_skill`) come from the puzzle bank or, for a small one, from the bundled set. Quiet ones need Stockfish.
 - **New cards** are limited to one a day for every `practice.MINUTES_A_NEW_CARD` minutes, in Practice too. The order is what there is to gain. "Practise ahead" goes past the limit.
-- **Time is counted on the page and capped on the server**: `stopwatch` runs only while the view is visible, and one question adds at most `MOST_SECONDS` (180), a look back `MOST_LOOK_SECONDS`. Reading the answer counts with its question.
+- **Time is counted on the page and capped on the server**: `stopwatch` runs only while the view is visible, and one question adds at most `MOST_SECONDS` (180), a look back or a lesson `MOST_LOOK_SECONDS`. Reading the answer counts with its question.
 - A day counts when its minutes are full and something was answered. "Five more minutes" adds to the day; it never takes the day back.
 - `first_tries` keeps the first answer to every board, from the session and the exercises, with its skill. Nothing reads it yet; it is the "before" for showing later whether practice helped. `pro.findings` or `server/skills.py` would have to judge it.
 - Tables: `daily_sessions` (one row a day), `session_items`, `focuses`, `first_tries`. `daily_phase_runs` holds days from before and is not written.
