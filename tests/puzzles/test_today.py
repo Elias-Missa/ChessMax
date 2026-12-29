@@ -268,7 +268,7 @@ def test_a_session_gives_half_of_its_time_to_the_focus_and_ends_on_time(client, 
     others = {r[0] for r in connection.execute("SELECT skill FROM session_items WHERE part = 'mixed'")}
     assert "endgame" not in others and len(others) >= 2
     # No board twice, and none says how many moves there are.
-    assert len({q["fen"] for q in asked}) == len(asked)
+    assert len({q.get("fen") or (q["kind"], q["ref"]) for q in asked}) == len(asked)
     assert all(q["moves_to_find"] is None for q in asked if q["kind"] == "new")
 
     end = client.post("/api/today/next", json={}).json()

@@ -604,8 +604,8 @@ CREATE TABLE IF NOT EXISTS session_items (
     session_id  INTEGER NOT NULL REFERENCES daily_sessions(id) ON DELETE CASCADE,
     user_id     INTEGER NOT NULL REFERENCES users(id),
     part        TEXT NOT NULL,               -- look|focus|mixed
-    kind        TEXT NOT NULL,               -- look|lesson|card|new
-    ref         TEXT NOT NULL,               -- a game, a lesson, a practice card or an idea_followups row
+    kind        TEXT NOT NULL,               -- look|lesson|card|new|twin|think
+    ref         TEXT NOT NULL,               -- a game, a lesson, or a row of the table for that kind
     skill       TEXT,
     seconds     INTEGER NOT NULL DEFAULT 0,
     correct     INTEGER,                     -- null until answered, and when it was skipped
@@ -632,7 +632,7 @@ CREATE TABLE IF NOT EXISTS first_tries (
     id          INTEGER PRIMARY KEY,
     user_id     INTEGER NOT NULL REFERENCES users(id),
     skill       TEXT NOT NULL,               -- key of skills.SKILLS
-    source      TEXT NOT NULL,               -- session|followup|feed|safe|forced
+    source      TEXT NOT NULL,               -- one of server/tries.py:SOURCES
     board       TEXT NOT NULL,               -- pieces, side to move and castling
     rating      INTEGER,
     correct     INTEGER NOT NULL,
@@ -777,6 +777,70 @@ CREATE TABLE IF NOT EXISTS safe_answers (
 );
 CREATE INDEX IF NOT EXISTS idx_safe_answers ON safe_answers(user_id, id);
 CREATE INDEX IF NOT EXISTS idx_safe_answers_move ON safe_answers(safe_move_id);
+
+-- Twins (server/twins.py): one move on two boards that differ by the other side's
+-- last move. It wins after ``works_last`` and loses after ``fails_last``. ``ref`` is
+-- "game:ply", or "lichess:" and the puzzle. Lines are UCI and begin with ``move``.
+CREATE TABLE IF NOT EXISTS twins (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    ref        TEXT NOT NULL,
+    game_id    TEXT,
+    ply        INTEGER,
+    mine       INTEGER,                      -- whether the player had the tactic
+    rating     INTEGER,
+    before_fen TEXT NOT NULL,
+    move       TEXT NOT NULL,
+    works_last TEXT NOT NULL,
+    works_fen  TEXT NOT NULL,
+    works_line TEXT NOT NULL,
+    fails_last TEXT NOT NULL,
+    fails_fen  TEXT NOT NULL,
+    fails_line TEXT NOT NULL,
+    replies    TEXT NOT NULL,                -- the answers that refute it
+    side       TEXT,                         -- works|fails: the board asked about; null: not yet
+    UNIQUE (user_id, ref)
+);
+CREATE TABLE IF NOT EXISTS twin_games (
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    game_id    TEXT NOT NULL,
+    PRIMARY KEY (user_id, game_id)
+);
+CREATE TABLE IF NOT EXISTS twin_answers (
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    twin_id     INTEGER NOT NULL REFERENCES twins(id) ON DELETE CASCADE,
+    side        TEXT NOT NULL,
+    said_works  INTEGER NOT NULL,
+    correct     INTEGER NOT NULL,
+    asks_proof  INTEGER NOT NULL,
+    proved      INTEGER,                     -- null: not asked, or not given yet
+    seconds     REAL,
+    first       INTEGER NOT NULL,            -- 1 for the first answer to this pair
+    answered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_twin_answers ON twin_answers(user_id, id);
+CREATE INDEX IF NOT EXISTS idx_twin_answers_twin ON twin_answers(twin_id, id);
+
+-- Show your thinking (server/thinking.py): one row for every board shown.
+CREATE TABLE IF NOT EXISTS thinking (
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    ref         TEXT NOT NULL,               -- a board of thinking_positions.json
+    kind        TEXT NOT NULL,               -- found|allowed|quiet
+    fen         TEXT NOT NULL,
+    listed      TEXT,                        -- the moves the player looked at, UCI
+    chosen      TEXT,
+    reply       TEXT,                        -- the answer they expected
+    sure        TEXT,                        -- guess|likely|sure
+    right       INTEGER,                     -- null until answered
+    on_list     INTEGER,                     -- whether a right move was listed
+    expected    INTEGER,                     -- null: no single answer had to be expected
+    cause       TEXT,                        -- unseen|reply|judged; null without a mistake
+    seconds     REAL,
+    answered_at TIMESTAMP,
+    UNIQUE (user_id, ref)
+);
 
 -- Preserve the first answer and the date used to group later games.
 CREATE TABLE IF NOT EXISTS safety_checks (

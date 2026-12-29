@@ -39,6 +39,13 @@ async function next() {
     );
     return { card: null, over: null };
   }
+  if (question?.kind === "twin" || question?.kind === "think") {
+    const name = question.kind === "twin" ? "twin" : "board";
+    void window.__shellNavigate(
+      `/session/${question.kind}?${name}=${question.ref}&item=${question.item}`, { replace: true },
+    );
+    return { card: null, over: null };
+  }
   if (!question) return { card: null, over: data.ending };
   show(data);
   watch.restart();
@@ -56,6 +63,7 @@ function end(host, over) {
       <p>${minutes(over.seconds)} minutes. ${asked ? `${right} of ${asked} right${fresh ? `, ${found} of ${fresh} on boards you had never seen` : ""}.` : ""}</p>
       <p class="session-rule"><span>For your next game</span>${escapeHtml(over.rule)}</p>
       ${over.because ? `<p class="hint">Because you said: ${escapeHtml(over.because)}.</p>` : ""}
+      ${over.thinking ? `<p class="hint">Because this is where your thinking usually breaks: ${escapeHtml(over.thinking)}.</p>` : ""}
       <p class="hint">${streak.current > 1 ? `${streak.current} days in a row.` : "What you missed comes back in the next days."}</p>
       <a class="btn-primary btn-wide" href="/">Back to Today</a>
       <button type="button" class="btn-ghost btn-wide" data-more>Five more minutes</button></div>`;

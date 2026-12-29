@@ -51,13 +51,15 @@ def bundled() -> dict[str, list[dict[str, Any]]]:
     return {k: v for k, v in json.loads(BUNDLED.read_text(encoding="utf-8")).items() if k != "_comment"}
 
 
-def _seen(connection: sqlite3.Connection, user_id: int) -> set[str]:
+def seen_boards(connection: sqlite3.Connection, user_id: int) -> set[str]:
     """Every board this player was already asked about."""
 
     seen = {board_of(row[0]) for row in connection.execute(
         "SELECT fen FROM mistake_puzzles WHERE user_id = :u "
         "UNION SELECT fen FROM practice_cards WHERE user_id = :u "
         "UNION SELECT fen FROM idea_followups WHERE user_id = :u "
+        "UNION SELECT fen FROM thinking WHERE user_id = :u "
+        "UNION SELECT works_fen FROM twins WHERE user_id = :u UNION SELECT fails_fen FROM twins WHERE user_id = :u "
         "UNION SELECT p.fen FROM attempts a JOIN positions p ON p.id = a.position_id WHERE a.user_id = :u",
         {"u": user_id},
     )}
@@ -124,7 +126,7 @@ def offer(
         (user_id, idea, _text(now - EVERY)),
     ).fetchone():
         return None
-    seen = _seen(connection, user_id)
+    seen = seen_boards(connection, user_id)
     rating = puzzle_rating.load(connection, user)[puzzle_rating.TACTICAL].rating
     found = _from_bank(connection, idea, rating, seen, rng) or _from_set(idea, rating, seen, rng)
     if found is None:
@@ -166,7 +168,7 @@ def for_skill(
     moves are good. ``idea`` is one worth asking for, when the skill has ideas.
     """
 
-    user_id, seen, against = int(user["id"]), _seen(connection, int(user["id"])), skill == "allowed"
+    user_id, seen, against = int(user["id"]), seen_boards(connection, int(user["id"])), skill == "allowed"
     ratings = puzzle_rating.load(connection, user)
     rating = ratings[puzzle_rating.TACTICAL].rating
     # What a lesson taught first: only a board of another day shows that it stayed.
@@ -354,4 +356,4 @@ def answer(
     return {**played, "idea": name, "queued": not solved}
 
 
-__all__ = ["answer", "answer_card", "begin", "bundled", "for_skill", "get", "idea_of_card", "offer", "payload"]
+__all__ = ["answer", "answer_card", "begin", "bundled", "for_skill", "get", "idea_of_card", "offer", "payload", "seen_boards"]

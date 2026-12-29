@@ -769,7 +769,7 @@ def test_training_overview_covers_every_mode(tmp_path: Path) -> None:
     body = make_client(tmp_path).get("/api/training").json()
     assert set(body["modes"]) == {
         "evalhold", "defense", "endgame", "forced", "guess", "mistakes", "practice", "playout",
-        "threats", "safe", "debrief", "plans", "lessons",
+        "threats", "safe", "twins", "thinking", "debrief", "plans", "lessons",
     }
     assert "recommended" not in body  # only Today says what to do next
 

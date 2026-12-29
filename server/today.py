@@ -8,7 +8,9 @@ What it asks, in this order:
   positions of that skill, and new boards that ask for the same.
 * **Everything else, mixed.** Cards of other skills that are due, the ones closest
   to being forgotten first, and now and then a new board. Mixed on purpose:
-  telling one kind of problem from another is part of the skill.
+  telling one kind of problem from another is part of the skill. The new ones are
+  twins (``server/twins.py``) and boards where the player shows their thinking
+  (``server/thinking.py``) as well as positions to solve.
 
 Half is kept by the clock, not by counting positions. Whenever the focus has had
 less than half of the time so far, it is asked next.
@@ -26,16 +28,18 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from server import chooser, debrief, followups, ideas, lessons, practice, threats
+from server import chooser, debrief, followups, ideas, lessons, practice, thinking, threats, twins
 
 logger = logging.getLogger("server.today")
 
 AnalysisFn = Callable[..., Any]
 
 LOOK, FOCUS, MIXED = "look", "focus", "mixed"
-CARD, NEW, LESSON = "card", "new", "lesson"
+CARD, NEW, LESSON, TWIN, THINK = "card", "new", "lesson", "twin", "think"
 #: These have a page of their own, and are closed by going on from it.
-ELSEWHERE = (LOOK, LESSON)
+ELSEWHERE = (LOOK, LESSON, TWIN, THINK)
+#: Boards the player has never seen.
+FRESH = (NEW, TWIN, THINK)
 
 #: What a new player can choose, in minutes a day.
 LENGTHS = (10, 15, 25, 45)
@@ -50,6 +54,15 @@ MOST_LOOK_SECONDS = 900
 #: Every third mixed question is a board never seen. PLACEHOLDER: enough of them to
 #: measure with, and most of the time for what is due.
 MIXED_NEW_EVERY = 3
+#: What the new boards of the mixed part are, in turn, and how often there is one, by
+#: the step where the player's thinking usually breaks (``thinking.habit``). A move not
+#: seen is trained by listing moves, a wrong judgement by proving it. PLACEHOLDER.
+TURNS: dict[str | None, tuple[int, tuple[str, ...]]] = {
+    None: (MIXED_NEW_EVERY, (THINK, TWIN, THINK, NEW)),
+    "unseen": (2, (THINK, THINK, TWIN, NEW)),
+    "reply": (2, (TWIN, THINK, TWIN, NEW)),
+    "judged": (2, (TWIN, THINK, TWIN, NEW)),
+}
 
 
 # --------------------------------------------------------------------------- #
@@ -113,8 +126,8 @@ def clock(connection: sqlite3.Connection, session: sqlite3.Row) -> dict[str, int
     row = connection.execute(
         "SELECT COALESCE(SUM(seconds), 0), COALESCE(SUM(CASE WHEN part = 'focus' THEN seconds END), 0), "
         "SUM(correct IS NOT NULL), COALESCE(SUM(correct), 0), "
-        "SUM(kind = 'new' AND correct IS NOT NULL), "
-        "COALESCE(SUM(CASE WHEN kind = 'new' THEN correct END), 0) "
+        "SUM(kind IN ('new', 'twin', 'think') AND correct IS NOT NULL), "
+        "COALESCE(SUM(CASE WHEN kind IN ('new', 'twin', 'think') THEN correct END), 0) "
         "FROM session_items WHERE session_id = ?", (session["id"],),
     ).fetchone()
     keys = ("seconds", "focus_seconds", "answered", "right", "new_answered", "new_right")
@@ -233,14 +246,15 @@ def _skill(row: sqlite3.Row) -> str:
     if row["kind"] == practice.MISTAKE:
         return chooser.of_tactic(row["tactic"], row["fen"])
     if row["kind"] == practice.PUZZLE:
-        return "quiet" if row["classification"] == "quiet" else "found"
+        if row["classification"] is not None:
+            return "quiet" if row["classification"] == "quiet" else "found"
     named = ideas.idea_of(row["fen"], str(row["line"]).split())
     return "found" if named else chooser.of_board(row["fen"])
 
 
 def _choose(
     connection: sqlite3.Connection, user: sqlite3.Row, session: sqlite3.Row, focus: str,
-    *, quiet: bool, rng: random.Random,
+    analyzer: AnalysisFn | None, *, quiet: bool, rng: random.Random,
 ) -> sqlite3.Row | None:
     user_id, before = int(user["id"]), _items(connection, session)
     if not any(i["kind"] == LOOK for i in before):
@@ -267,17 +281,45 @@ def _choose(
                 return _add(connection, session, part, NEW, row["id"], skill)
         return None
 
+    # Put off with "Not now": it keeps for another day.
+    def put_off(kind: str, row: sqlite3.Row | None) -> bool:
+        return row is not None and any((i["kind"], i["ref"]) == (kind, str(row["id"])) for i in before)
+
+    def twin(part: str) -> sqlite3.Row | None:
+        row = twins.pick(
+            connection, user, analyzer if quiet else None, fresh=True, rng=rng,
+            seen=followups.seen_boards(connection, user_id),
+        )
+        if row is None or put_off(TWIN, row):
+            return None
+        return _add(connection, session, part, TWIN, row["id"], "found" if row["side"] == twins.WORKS else "allowed")
+
+    def think(part: str) -> sqlite3.Row | None:
+        row = thinking.pick(connection, user, seen=followups.seen_boards(connection, user_id), rng=rng)
+        if row is None or put_off(THINK, row):
+            return None
+        return _add(connection, session, part, THINK, row["id"], row["kind"])
+
+    every, turns = TURNS[thinking.habit(connection, user_id)]
+
+    def fresh_board(skills: list[str]) -> sqlite3.Row | None:
+        kind = turns[_asked(connection, user_id, MIXED, FRESH) % len(turns)]
+        made = twin(MIXED) if kind == TWIN else think(MIXED) if kind == THINK else None
+        return made or board(skills, MIXED)
+
     def of_focus() -> sqlite3.Row | None:
         mine = [i for i in before if i["part"] == FOCUS]
         own = [c for c in cards if c["skill"] == focus and (left or not c["new"])]
         # The player's own position, then the same on a board they have not seen.
         if mine and mine[-1]["kind"] == CARD:
             return board([focus], FOCUS, _idea(connection, user_id, mine[-1])) or card(own, FOCUS)
+        # Without one, every other tactic is a twin: seeing that a move fails belongs to both skills.
+        if not own and focus in ("found", "allowed") and mine and mine[-1]["kind"] == NEW:
+            return twin(FOCUS) or board([focus], FOCUS)
         return card(own, FOCUS) or board([focus], FOCUS)
 
     def mixed() -> sqlite3.Row | None:
         others = [k for k in chooser.AREAS if k != focus]
-        turn = [i for i in before if i["part"] == MIXED]
         due = [c for c in cards if c["skill"] != focus and not c["new"]]
         # Two of a kind in a row would tell the player what to look for.
         due.sort(key=lambda c: bool(before) and c["skill"] == before[-1]["skill"])
@@ -286,13 +328,22 @@ def _choose(
         if left < 2 and any(c["skill"] == focus and c["new"] for c in cards):
             fresh = []
         rng.shuffle(others)
-        if len(turn) % MIXED_NEW_EVERY == MIXED_NEW_EVERY - 1:
-            return board(others, MIXED) or card(due, MIXED)
-        return card(due, MIXED) or (card(fresh, MIXED) if left else None) or board(others, MIXED)
+        if _asked(connection, user_id, MIXED) % every == every - 1:
+            return fresh_board(others) or card(due, MIXED)
+        return card(due, MIXED) or (card(fresh, MIXED) if left else None) or fresh_board(others)
 
     if done["focus_seconds"] * 2 <= done["seconds"]:
         return of_focus() or mixed()
     return mixed() or of_focus()
+
+
+def _asked(connection: sqlite3.Connection, user_id: int, part: str, kinds: tuple[str, ...] = (CARD, *FRESH)) -> int:
+    """Questions of one part so far, of all days: a short session never gets to every kind."""
+
+    return int(connection.execute(
+        f"SELECT COUNT(*) FROM session_items WHERE user_id = ? AND part = ? AND kind IN ({', '.join('?' * len(kinds))})",
+        (user_id, part, *kinds),
+    ).fetchone()[0])
 
 
 def _idea(connection: sqlite3.Connection, user_id: int, asked: sqlite3.Row) -> str | None:
@@ -313,6 +364,10 @@ def _shown(
         return None if done else {"kind": LOOK, "game_id": one["ref"]}
     if one["kind"] == LESSON:
         return {"kind": LESSON, "lesson": one["ref"]}
+    if one["kind"] in (TWIN, THINK):
+        some = twins if one["kind"] == TWIN else thinking
+        gone = some.get(connection, user_id, int(one["ref"])) is None or outcome(connection, one) is not None
+        return None if gone else {"kind": one["kind"], "ref": int(one["ref"])}
     if one["kind"] == NEW:
         row = followups.get(connection, user_id, int(one["ref"]))
         if row is None or row["solved"] is not None:
@@ -344,7 +399,9 @@ def next_item(
         if one is None:
             if clock(connection, session)["seconds"] >= 60 * int(session["minutes"]):
                 break
-            one = _choose(connection, user, session, str(session["focus"]), quiet=quiet, rng=rng or random.Random())
+            one = _choose(
+                connection, user, session, str(session["focus"]), analyzer, quiet=quiet, rng=rng or random.Random()
+            )
             if one is None:
                 break
         shown = _shown(connection, user_id, one, analyzer)
@@ -385,6 +442,20 @@ def answer(
     return result
 
 
+def outcome(connection: sqlite3.Connection, one: sqlite3.Row) -> bool | None:
+    """How a board with a page of its own was answered. ``None`` while it was not."""
+
+    if one["kind"] == TWIN:
+        since = connection.execute(
+            "SELECT 1 FROM twin_answers WHERE twin_id = ? AND answered_at >= ?", (int(one["ref"]), one["created_at"])
+        ).fetchone()
+        return twins.result(connection, int(one["ref"])) if since else None
+    if one["kind"] == THINK:
+        row = thinking.get(connection, int(one["user_id"]), int(one["ref"]))
+        return None if row is None or row["right"] is None else bool(row["right"])
+    return None
+
+
 def skip(connection: sqlite3.Connection, user_id: int, one: sqlite3.Row, seconds: float) -> None:
     if one["done_at"] is None:
         if one["kind"] == CARD:
@@ -413,7 +484,7 @@ def finish(
 
 
 def _spent(one: sqlite3.Row, seconds: float) -> int:
-    return max(0, min(MOST_LOOK_SECONDS if one["kind"] in ELSEWHERE else MOST_SECONDS, round(seconds)))
+    return max(0, min(MOST_LOOK_SECONDS if one["kind"] in (LOOK, LESSON) else MOST_SECONDS, round(seconds)))
 
 
 def add_time(connection: sqlite3.Connection, one: sqlite3.Row, seconds: float) -> None:
@@ -462,12 +533,18 @@ def ending(connection: sqlite3.Connection, session: sqlite3.Row) -> dict[str, An
     """
 
     user_id, rule, said = int(session["user_id"]), chooser.AREAS[session["focus"]].rule, None
+    usual = thinking.habit(connection, user_id)
+    if usual:
+        rule = thinking.CAUSES[usual].rule
     for one in _items(connection, session):
         if one["kind"] == LOOK:
             advice = debrief.ending(connection, user_id, one["ref"])["advice"]
             if advice:
                 rule, said = advice["habit"], debrief.REASONS[advice["reason"]]
-    return {**(state(connection, session) or {}), "rule": rule, "because": said}
+    return {
+        **(state(connection, session) or {}), "rule": rule, "because": said,
+        "thinking": thinking.CAUSES[usual].name if usual and not said else None,
+    }
 
 
 def since(connection: sqlite3.Connection, user_id: int, days: int = 14) -> dict[str, int]:
@@ -483,6 +560,6 @@ def since(connection: sqlite3.Connection, user_id: int, days: int = 14) -> dict[
 
 __all__ = [
     "LENGTHS", "add_look", "add_time", "answer", "clock", "ending", "finish", "item", "look_back", "more",
-    "next_item", "of_day",
+    "next_item", "of_day", "outcome",
     "open_day", "set_minutes", "since", "skip", "state",
 ]

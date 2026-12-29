@@ -199,7 +199,7 @@ def build_today_router(app: FastAPI) -> APIRouter:
         if body.after is not None:
             one = _item(connection, user, body.after)
             if one["kind"] in today.ELSEWHERE:
-                today.finish(connection, one, seconds=body.seconds, correct=None)
+                today.finish(connection, one, seconds=body.seconds, correct=today.outcome(connection, one))
             else:
                 today.add_time(connection, one, body.seconds)
         user_id = int(user["id"])

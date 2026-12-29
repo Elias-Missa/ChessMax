@@ -54,12 +54,13 @@ ACTIVITY: dict[str, tuple[tuple[str, str, str], ...]] = {
          "ON c.ref = CAST(m.id AS TEXT) WHERE c.kind = 'mistake' "
          "AND m.tactic IN ('allowed', 'missed'))"),
         ("safe_answers", "answered_at", "1"),
+        ("twin_answers", "answered_at", "1"),
         ("idea_followups", "answered_at", "solved IS NOT NULL AND idea != ''"),
     ),
     "endgames": (("endgame_results", "created_at", "clock_seconds IS NULL"),),
     "clock": (("endgame_results", "created_at", "clock_seconds IS NOT NULL"),),
     "middlegame": (("hold_results", "timestamp", "mode = 'evalhold'"), ("plan_answers", "answered_at", "1")),
-    "calculation": (("forced_attempts", "timestamp", "1"),),
+    "calculation": (("forced_attempts", "timestamp", "1"), ("thinking", "answered_at", "right IS NOT NULL")),
 }
 
 #: Games on each side of the first drill, the nearest before it and the latest after.

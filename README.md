@@ -23,6 +23,8 @@ See the [personal training roadmap](docs/personal-training.md) for the practice 
 |------|------|
 | **Puzzles** | Tactical and quiet positions, rated separately |
 | **Your Mistakes** | Positions from your own games, as puzzles |
+| **Twins** | The same tempting move on two boards that differ by one move: on one it wins, on the other it loses. Say which, then prove it |
+| **Show Your Thinking** | List the moves you consider, choose one, play the answer you expect, say how sure you are. It shows which step breaks |
 | **Lessons** | Pawn structures for both sides, attacks on the king, tactics, endings, and what each opening leads to, first those that fit your openings. Each has a test before and after, and a drill |
 | **Endgame Arena** | Convert a win, hold a draw or save a loss against a human-like opponent |
 | **Forced Lines** | Enter the whole line, both sides, before anything is checked |

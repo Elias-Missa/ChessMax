@@ -2,7 +2,7 @@
 
 ## Frontend (`frontend/trainer/`)
 
-`core.js` owns the one board, promotion, typed moves and the calculate button. Each mode is a view with `position()` and `onMove(uci)`: `feed.js`, `practice.js`, `arena.js`, `hold.js`, `guess.js`, `forced.js`, `playout.js`, `safe.js`, `debrief.js`, `session.js` (today's session, on the same board as `practice.js`), `plans.js`, `stats.js`, `hub.js`. A new mode registers a view there, and adds an address to `shell.js` and `server/main.py`.
+`core.js` owns the one board, promotion, typed moves and the calculate button. Each mode is a view with `position()` and `onMove(uci)`: `feed.js`, `practice.js`, `arena.js`, `hold.js`, `guess.js`, `forced.js`, `playout.js`, `safe.js`, `debrief.js`, `session.js` (today's session, on the same board as `practice.js`), `plans.js`, `twins.js`, `thinking.js`, `stats.js`, `hub.js`. A new mode registers a view there, and adds an address to `shell.js` and `server/main.py`.
 
 A mode with buttons passes them as `actions`: they stand directly under the board, in reach of a thumb. What it asks goes above the board (`#topbar-tagline`), because on a phone the panel is below the fold.
 
@@ -61,6 +61,35 @@ Each skill in the player's reviewed games, before their first drill of it and si
 ## Is this safe? (`server/safe_moves.py`)
 
 A move really played in the player's games, by either side: is it safe? `unsafe` is a mistake whose best answer won material or mated, and has to be proved by playing that answer; `safe` cost at most a good move's worth. Moves in between are never asked. Safe ones are chosen where something looks wrong, or the kind of move would give the answer away. When no move from the games is left, an engine makes questions from the puzzle bank, and the page says which of the two it was.
+
+## Twins (`core/twins.py`, `server/twins.py`, `frontend/trainer/twins.js`)
+
+One tempting move on two boards that differ only by the opponent's last move: on one it wins, on the other it loses. The player sees one of them, says which it is, and proves it: the next move of the line that wins, or the answer that refutes it. Then both are shown.
+
+- **What makes a pair** is in `core/twins.py`, for the script and for the player's own games alike: a capture or a check that is not a recapture, a line that wins material or mates, another move the opponent had within a good move of the best, after which the same move costs at least a mistake, leaves its side no better than even, and is refuted by at most `MOST_REPLIES` answers that win something.
+- **From the player's games** when Stockfish is there: the stored review names the tactics and the opponent's other moves, and a few short searches judge them. A game is read once (`twin_games`). Without an engine, or when a coin says so, from `twin_positions.json`, nearest to the puzzle rating.
+- A coin chooses the board, so nothing can be counted on. A missed pair comes back after a day, again by a coin.
+- Only a proved answer is right. `first_tries` keeps the first one: `found` where the move works, `allowed` where it fails.
+- `progress` compares the first 30 new pairs with the last 30, and says "better" only when `evidence.compare_groups` finds it `clear`.
+
+## Show your thinking (`core/thinking.py`, `server/thinking.py`, `frontend/trainer/thinking.js`)
+
+The player lists up to five moves, plays one of them, plays the answer they expect, and says how sure they are. The games show which mistakes somebody makes; this shows at which step they begin.
+
+- A move that costs less than a mistake (`grading.MISTAKE_MIN`) is `close`: not right, but nothing broke, so it has no cause.
+- **Every mistake has exactly one cause**, the first step that broke: `unseen` (no right move on the list), `reply` (one was, another was played, and its answer was not expected), `judged` (the answer was expected, or many were as good). How sure they were stands beside it and is only counted.
+- Taking a move back after thinking about the answer is allowed: that is what a player should do in a game.
+- **A third of the boards each** has a tactic, a tempting move that fails, or neither, and the page says which only afterwards. At most four moves are right. Every move and the answers to it are judged in `thinking_positions.json`, so no engine is needed. `*` means that many answers are as good, and then nobody has to expect one.
+- **The usual cause** (`usual`) is named with a level from `evidence.py`; all three pairs of causes are compared. Simulated with a player who misses 40 to 55 of 100 boards: when one cause is behind 60% of the misses it is called clear in 70 to 86% of the cases, behind 50% (with 30 and 20) in 21 to 31%, and with three equal causes in 1%. The page therefore promises only strong habits.
+- **Only a clear one steers the session** (`habit`, `today.TURNS`), and it gives the rule at the end of the day.
+- The counts hold for these boards, not for the player's games, and the page does not say otherwise.
+- A miss goes into Practice.
+
+```
+python -m scripts.generate_thinking_positions --puzzles lichess_db_puzzle.csv.zst --scan SCAN --cache CACHE   # about 26 minutes on 4 cores
+```
+
+It makes both files. From 9,000 puzzles it found 732 pairs and keeps 360, spread over the ratings from 800 to 2000 (few above 1800). For the boards it went through 840 positions and keeps 130 of each kind. The searches are kept in `CACHE`, so a change of the rules can be tried in minutes.
 
 ## Debrief (`server/debrief.py`)
 

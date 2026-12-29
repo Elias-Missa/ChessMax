@@ -589,6 +589,13 @@
 #puzzles-root #lesson-search input { box-sizing: border-box; display: block; margin-top: 0.3rem; min-height: 40px; width: 100%; }
 #puzzles-root #lesson-about { font-size: 0.9rem; line-height: 1.45; margin: 0.8rem 0 0.6rem; }
 @media (max-width: 900px) { #puzzles-root.lesson-choosing .board-panel { display: none; } }
+/* On a phone the explanation comes right under the board. */
+@media (max-width: 900px) { #puzzles-root .is-answered .mode-header-card { display: none; } }
+#puzzles-root .thinking-list { color: var(--muted); margin: 0.6rem 0; }
+#puzzles-root .thinking-list:empty { display: none; }
+#puzzles-root .thinking-causes { list-style: none; margin: 0.8rem 0; padding: 0; }
+#puzzles-root .thinking-causes li { display: grid; gap: 0.3rem 0.8rem; grid-template-columns: 1fr auto; margin-bottom: 0.8rem; }
+#puzzles-root .thinking-causes progress { accent-color: var(--accent); grid-column: 1 / -1; height: 0.45rem; width: 100%; }
 #puzzles-root .lesson-drill { border-color: var(--accent); }
 #puzzles-root .lesson-text { font-size: 1.05rem; line-height: 1.55; }
 #puzzles-root .lesson-quote { border-left: 3px solid var(--border); font-style: italic; line-height: 1.5; margin: 1rem 0 0; padding-left: 0.9rem; }

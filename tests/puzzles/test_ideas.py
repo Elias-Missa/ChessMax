@@ -277,7 +277,7 @@ def test_a_board_reached_by_another_order_counts_as_seen(tmp_path: Path) -> None
     with db.connect(path) as connection:
         fen = connection.execute("SELECT fen FROM mistake_puzzles").fetchone()[0]
         other = " ".join([*fen.split()[:3], "-", "9", "40"])
-        assert followups.board_of(other) in followups._seen(connection, 1)
+        assert followups.board_of(other) in followups.seen_boards(connection, 1)
 
 
 def test_the_bundled_positions_are_what_they_say() -> None:

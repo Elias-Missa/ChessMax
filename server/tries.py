@@ -13,7 +13,7 @@ import sqlite3
 from server.when import iso
 from datetime import datetime, timezone
 
-SOURCES = ("session", "followup", "feed", "safe", "forced")
+SOURCES = ("session", "followup", "feed", "safe", "forced", "twin", "thinking")
 
 
 def board_of(fen: str) -> str:

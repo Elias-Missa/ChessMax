@@ -44,8 +44,8 @@ I measured this before step 1 was built. Step 1 deals with the first two rows an
 | Step | What you get | Size |
 |---|---|---|
 | 1. Reasons you can trust | **Built.** A true reason for about half of the mistakes, up from a third | Medium |
-| 2. One button | The site decides what you do next | Large |
-| 3. Train the thinking | It finds where your thinking breaks | Medium |
+| 2. One button | **Built.** The site decides what you do next | Large |
+| 3. Train the thinking | **Built.** It finds where your thinking breaks, if one step breaks clearly more often than the others | Medium |
 | 4. Training games | An opponent that leads you to your weak spot, and a rule that is checked | Medium |
 | 5. Show that it works | An honest answer to "did it help?" | Medium |
 | 6. Tidy up | A smaller site that others can use safely | Medium |
@@ -98,7 +98,7 @@ Three things to know:
 - On the 300 test games the focus is always what the opponent threatens. For the last 60 games that is clear; in the four sets of 60 before them the lead was too small to be sure.
 - The timed check-in and the study-plan schedule are gone from the site. Their stored data is kept, and so is your streak.
 
-### 3. Train the thinking
+### 3. Train the thinking (built)
 
 On some positions you show your thinking before you move. You mark the moves you are considering, play the reply you expect, and say how sure you are. The result shows which part failed. The games alone cannot tell you that:
 
@@ -117,6 +117,25 @@ On some positions you show your thinking before you move. You mark the moves you
 You see one of the two, say whether the move works, and then prove it on the board. "Is This Safe?" already has that screen. I tried this on 345 tactics from the test games: 124 (36%) had such a twin, made from another sensible move the opponent had, and in the middle case falling for it cost 45 points.
 
 *Done when* about 100 of these positions are enough to name your most common failure, and you get more twins right at the first try than when you started.
+
+**Built.** Two exercises, **Twins** and **Show Your Thinking**, both under "More" and both part of the daily session.
+
+- **360 twin pairs** come with the site, made from Lichess puzzles. When Stockfish is there, pairs from your own games come first.
+- **390 thinking boards**: a third has a tactic, a third a tempting move that fails, a third neither. You learn which only afterwards. Every move on them is judged beforehand, so this works without an engine.
+- **One cause for each mistake**, the first step that broke: the right move was not on your list; you did not expect the answer; you had the right move and chose another. "Sure, and wrong" is shown beside it, because it can happen with each of the three.
+- **Once one cause is clear, the session follows it**: more of these boards, more of the kind that trains it, and its rule at the end of the day.
+
+| My target | Result |
+|---|---|
+| About 100 boards name your most common failure | Only for a strong habit. In simulations with 40 to 55 mistakes in 100 boards, a cause behind 60% of them was called clear in 70 to 86% of the cases, one behind 50% in 21 to 31%. With three equal causes the site wrongly called one clear in 1% |
+| More twins right at the first try than at the start | Not known yet: only your answers can show it. The page compares your first 30 new pairs with your last 30 and claims a change only when it is clear |
+| Twins from your own games | 64 from the 300 test games, about half a second each to find |
+
+Three things to know:
+
+- **From sessions alone, 100 boards take long**: about three months with 25 minutes a day, five weeks with 45. The exercise by itself is quicker.
+- What it finds holds for these boards. Whether the same step breaks in your real games has not been tested.
+- How often these boards come, and which kind trains which step, are my choices, not measured.
 
 ### 4. Training games that aim at your weak spot
 
@@ -158,8 +177,8 @@ With these amounts, a real change shows four times out of five. So first tries g
 | Home, Daily, study plan, training overview | Each says what to do next | **Today**, with one session |
 | Practice, Your Mistakes, What Are They Threatening? | Three doors to the same positions | One queue inside the session |
 | Debrief | The moves that decided your last game, and why you played them | The start of a session |
-| Is This Safe? | Judge a move before it is played | Kept, and home of the twins |
-| Forced Lines | Enter a whole line before moving | The calculation part of step 3 |
+| Is This Safe? | Judge a move before it is played | Kept. The twins became an exercise of their own (step 3) |
+| Forced Lines | Enter a whole line before moving | Kept under "More"; step 3 went another way |
 | Eval Hold, Defense Gym, Play Out | Play on from a position | One "Play it out", from positions in your own games |
 | Endgame Arena, Middlegame Plans | Practise endings and typical plans | Kept, used when they are the focus. Short lessons (built after step 2) now cover endings, pawn structures, attacks, tactics and the player’s openings |
 | Guess Eval | Judge who is better | Dropped from training; the Eval duel does the same |
@@ -172,7 +191,7 @@ With these amounts, a real change shows four times out of five. So first tries g
 
 ## What I would not build
 
-- **More exercise types.** Twelve is already more than a session can use.
+- **More exercise types**, beyond the two of step 3. Twelve was already more than a session can use.
 - **A chatbot that explains on its own.** In a [recent test](https://arxiv.org/abs/2608.04240), even a leading language model got 22% of its statements about positions wrong when it had no tools. A language model may put into words what the engine has proved, and nothing more.
 - **A rewrite of the pages.** They are fast: with 300 games loaded, the data for each page arrived within about half a second.
 - **Reasons based on threats or piece values.** I tried both. "The better move makes a threat" fits 8% of the unexplained mistakes and 7% of harmless moves, so it explains nothing. The piece values from the Dev tab gave reasons too noisy to read.

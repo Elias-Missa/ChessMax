@@ -9,6 +9,8 @@ import "./guess.js";
 import "./practice.js";
 import "./session.js";
 import "./safe.js";
+import "./thinking.js";
+import "./twins.js";
 import "./plans.js";
 import "./lessons.js";
 import "./debrief.js";

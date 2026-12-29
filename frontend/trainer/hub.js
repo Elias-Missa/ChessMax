@@ -7,6 +7,8 @@ const MODES = [
   ["practice", "/training/practice", "Practice", "Everything you missed, back when it is due.", 10],
   ["debrief", "/training/debrief", "Debrief", "The moves that decided your last game, and why you played them.", 2],
   ["safe", "/training/safe", "Is This Safe?", "A move is about to be played. Does it lose something? Look before you answer.", 10],
+  ["twins", "/training/twins", "Twins", "The same tempting move on two boards. On one it wins, on the other it loses.", 5],
+  ["thinking", "/training/thinking", "Show Your Thinking", "Your moves, your choice, the answer you expect. See which step breaks.", 10],
   ["mistakes", "/training/mistakes", "Your Mistakes", "Positions from your own games, as puzzles.", 10],
   ["threats", "/training/mistakes?tactics=allowed", "What Are They Threatening?", "Tactics that got through in your own games. Find them first, then stop them.", 10],
   ["plans", "/training/plans", "Middlegame Plans", "What to do with the pawns your openings give you, shown by masters.", 15],

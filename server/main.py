@@ -56,6 +56,7 @@ from server.lessons_api import build_lessons_router
 from server.plans_api import build_plans_router
 from server.reminders_api import build_reminders_router
 from server.safe_api import build_safe_router
+from server.thinking_api import build_thinking_router, build_twins_router
 from server.sync_api import build_sync_router
 from server.today_api import build_today_router
 from server.openings_build_api import build_openings_router
@@ -141,6 +142,10 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     # "Is this safe?": moves from the player's games, judged at a glance.
     app.include_router(build_safe_router(app))
+
+    # The same move on two boards, and a player's thinking step by step.
+    app.include_router(build_twins_router(app))
+    app.include_router(build_thinking_router())
 
     # Two minutes on a game just played.
     app.include_router(build_debrief_router(app))
