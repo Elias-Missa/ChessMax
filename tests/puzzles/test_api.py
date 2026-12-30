@@ -520,7 +520,7 @@ class FakeAnalyzer:
 
 class ShouldNotBeCalled:
     def __call__(self, *args: object, **kwargs: object) -> object:
-        raise AssertionError("Tactical attempts must not invoke Stockfish")
+        raise AssertionError("A listed tactical move must not need Stockfish to be graded")
 
 
 class FlatAnalyzer:
@@ -690,7 +690,48 @@ def test_an_equally_winning_move_is_accepted_and_a_weaker_one_is_not(tmp_path: P
         return _attempt(client, position_id, "d2d4").json()["status"]
 
     assert run("a.db", -690) == "solved"
+    # About four points of winning chances behind the best: inside the loosened margin.
+    assert run("c.db", -590) == "solved"
     assert run("b.db", -300) == "failed"
+
+
+def test_a_miss_reports_the_eval_the_grade_and_both_lines(tmp_path: Path) -> None:
+    def run(name: str, reply_cp: int) -> dict:
+        db_path = tmp_path / name
+        position_id = insert_position(db_path, classification="tactical", solution_moves="e2e4")
+        client = make_client(tmp_path, db_path)
+        start = chess.Board(START_FEN).fen()
+        client.app.state.analyze_fn = lambda fen, **kw: {
+            "top_moves": [{"move": "e2e4" if fen == start else "e7e5",
+                           "eval": 300 if fen == start else reply_cp,
+                           "pv": ["e2e4"] if fen == start else ["e7e5"]}]
+        }
+        return _attempt(client, position_id, "a2a3").json()
+
+    miss = run("miss.db", 100)  # the opponent to move is 100 down, so the player is 100 up
+    assert miss["status"] == "failed"
+    assert miss["eval_before"] == 300 and miss["eval_after"] == -100
+    assert miss["grade"] == "blunder" and miss["win_loss"] > 20
+    assert miss["played_line"].startswith("a3 e5") and miss["played_pv"][:2] == ["a2a3", "e7e5"]
+    assert miss["solution_line"] == "e4"
+
+    slip = run("slip.db", -290)
+    assert slip["grade"] == "excellent" and slip["win_loss"] < 2
+
+
+def test_without_an_engine_a_miss_is_shown_ungraded(tmp_path: Path) -> None:
+    db_path = tmp_path / "trainer.db"
+    position_id = insert_position(db_path, classification="tactical", solution_moves="e2e4")
+    client = make_client(tmp_path, db_path)
+
+    def no_engine(*args: object, **kwargs: object) -> dict:
+        raise RuntimeError("no Stockfish")
+
+    client.app.state.analyze_fn = no_engine
+    body = _attempt(client, position_id, "a2a3").json()
+    assert body["status"] == "failed"
+    assert body["eval_before"] is None and body["eval_after"] is None
+    assert body["played_line"] == "a3"
 
 
 def test_a_quiet_move_that_ends_the_game_is_graded(tmp_path: Path) -> None:

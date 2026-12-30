@@ -24,7 +24,7 @@ test("a line can be built from the keyboard, saved, and taken back", async ({ pa
   await expect(page.locator("#op-build .op-line")).toContainText("Nf3");
   await expect(page.locator("#op-build h1")).toContainText("Sicilian Defense");
   await page.getByRole("button", { name: "Save 3 moves" }).click();
-  await expect(page.locator("#op-toast")).toContainText("Saved 3 moves, 2 to practise");
+  await expect(page.locator("#op-toast")).toContainText("Saved 3 moves, 2 to practice");
   await expect(page).toHaveURL(/line=e2e4%2Cc7c5%2Cg1f3/);
 
   await page.getByRole("button", { name: "Back one move" }).click();
@@ -86,7 +86,7 @@ test("the biggest gap opens where an answer is missing", async ({ page }) => {
 
 test("practice shows a new move, asks for it, and brings a miss back", async ({ page }) => {
   await open(page, "/openings/practice");
-  await expect(page.locator("#op-practice h1")).toHaveText("No moves to practise yet");
+  await expect(page.locator("#op-practice h1")).toHaveText("No moves to practice yet");
   await expect(page.locator("#op-practice .cm-move-box input")).not.toBeEditable();
   await save(page, "white", "e2e4 e7e5 g1f3");
   await page.reload();

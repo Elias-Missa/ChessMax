@@ -75,7 +75,7 @@ export function gamesView(root) {
     const title = e.who === "you" ? `You played ${e.played_san}, not ${yours}`
       : e.who === "they" ? `${e.played_san} has no answer yet` : "Your line ends here";
     const act = e.who === "you"
-      ? `<a class="op-primary" href="/openings/practice?${new URLSearchParams({ mode: "all", color: s.color, fen: e.fen })}">Practise it</a>
+      ? `<a class="op-primary" href="/openings/practice?${new URLSearchParams({ mode: "all", color: s.color, fen: e.fen })}">Practice it</a>
          <a class="op-ghost" href="${buildLink(s.color, e.path)}">Change the move</a>`
       : `<a class="op-primary" href="${buildLink(s.color, e.who === "they" ? [...e.path, e.played] : e.path)}">${e.who === "they" ? "Add an answer" : "Go on from here"}</a>`;
     return `<article class="op-card op-exit is-${e.who}">

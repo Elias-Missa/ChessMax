@@ -706,7 +706,7 @@
             ? `<span title="${escapeHtml(range)}"><b>${num(impact, 1)}</b> <small>win% a game</small></span>` +
               `<div class="leak-bar"><i style="width:${Math.round(100 * impact / top)}%"></i></div>`
             : "") +
-          `<button type="button" class="leak-practice" data-leak-practice="${escapeHtml(f.practice || "mistakes")}">${f.level === "early" ? "Practise" : "Fix this"} →</button>` +
+          `<button type="button" class="leak-practice" data-leak-practice="${escapeHtml(f.practice || "mistakes")}">${f.level === "early" ? "Practice" : "Fix this"} →</button>` +
         `</div>` +
       `</div>`
     );
@@ -1888,10 +1888,10 @@
     if (window.__insightsAnswers) window.__insightsAnswers(metrics, meta);
   }
 
-  /** What to practise is chosen in one place, Today; the report points there. */
+  /** What to practice is chosen in one place, Today; the report points there. */
   function showFirstAction(games) {
     firstBtn.closest(".insights-ready-cta").classList.toggle("hidden", !games);
-    $("insights-first-title").textContent = "Practise it";
+    $("insights-first-title").textContent = "Practice it";
     $("insights-first-why").textContent = "Your session on Today is built around what your latest games cost you most.";
     firstBtn.textContent = "Go to Today";
     firstBtn.onclick = () => window.__shellNavigate("/");

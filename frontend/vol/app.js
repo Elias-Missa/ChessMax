@@ -166,7 +166,7 @@ function reviewText(text, side) {
     if (!signedIn()) {
       const done = await streamedReview(text, parsed.meta, { signal, onProgress: progress("Analyzing…") });
       update({ ...done, pgn: text });
-      say("This review is not saved. Create an account to keep your games and practise from them.");
+      say("This review is not saved. Create an account to keep your games and practice from them.");
       return;
     }
     const quick = await storedReview(text, mine, "shallow", { signal, onProgress: progress("Quick look…") });

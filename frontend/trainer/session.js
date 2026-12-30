@@ -57,7 +57,7 @@ function end(host, over) {
   const { answered: asked, right, new_answered: fresh, new_right: found, streak } = over;
   const nothing = !asked && !over.seconds;
   host.innerHTML = nothing ? `<div class="card"><h3>Nothing to ask yet</h3>
-      <p>There are no positions here to practise with. Link your account or paste a game, and it begins with that.</p>
+      <p>There are no positions here to practice with. Link your account or paste a game, and it begins with that.</p>
       <a class="btn-primary btn-wide" href="/profile">Link an account</a></div>`
     : `<div class="card session-end"><h3>Done for today</h3>
       <p>${minutes(over.seconds)} minutes. ${asked ? `${right} of ${asked} right${fresh ? `, ${found} of ${fresh} on boards you had never seen` : ""}.` : ""}</p>

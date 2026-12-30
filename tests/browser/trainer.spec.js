@@ -316,7 +316,7 @@ test("the stats page says whether practice shows in the games, and how sure that
   await expect(tactics.getByRole("row", { name: "a fork" }).getByRole("cell")).toHaveText([/a fork\s+Improved/, "0 of 12", "11 of 12"]);
   await expect(page.locator("#skills-note")).toContainText("not why");
   const rest = page.locator("#skills-rest");
-  await expect(rest.locator("summary")).toHaveText("Not practised yet (6)");
+  await expect(rest.locator("summary")).toHaveText("Not practiced yet (6)");
   await rest.locator("summary").click();
   await expect(rest).toContainText("Endgames");
   await tactics.getByRole("button", { name: "a fork" }).click();

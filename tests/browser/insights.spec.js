@@ -64,7 +64,7 @@ test("make a report and act on it", async ({ page }) => {
     await expect.poll(() => games.innerText()).toBe(whole);
   });
 
-  await test.step("what to practise is said in one place", async () => {
+  await test.step("what to practice is said in one place", async () => {
     await page.goto("/insights");
     await page.getByRole("button", { name: "Go to Today" }).click();
     await expect(page.locator("#tdGo")).toHaveText("Start");

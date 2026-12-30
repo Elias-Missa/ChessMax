@@ -11,9 +11,12 @@ sequence alternating user-move / opponent-forced-response. The client tracks
 - returns ``status="solved"`` (last user move matched, puzzle complete), or
 - returns ``status="failed"`` (wrong move).
 
-A correct tactical move never needs Stockfish. A move that is *not* the listed
-one is checked before it is failed: any move that gives mate is accepted, and so
-is a move the engine finds just as winning.
+A correct tactical move never needs Stockfish to be graded. A move that is *not*
+the listed one is checked before it is failed: any move that gives mate is
+accepted, and so is a move the engine finds just as winning. Every finished
+attempt then reports what the engine thinks of the move that was played, listed
+or not: the eval before it, the eval after it, the loss in win-probability
+points, the grade that loss earns, and the line that follows from it.
 
 Quiet positions use one-shot Stockfish grading: ``status="graded"``,
 ``multipv=3`` so the response includes the top three candidate lines + evals.
@@ -39,10 +42,16 @@ TACTICAL_MISS_EVAL_LOSS = 999.0
 QUIET_MULTIPV = 3
 REFUTATION_DEPTH = 12
 # An unlisted tactical move is "just as good" when the position is winning and
-# stays within this much of the engine's best, in win-probability points.
+# stays within this much of the engine's best, in win-probability points. It was
+# 2.0, the "excellent" cut-off; sensible second choices were failing. A PLACEHOLDER
+# at the "good" cut-off until attempts show where sound alternatives really land.
 EQUAL_WIN_MIN_CP = 200
-EQUAL_WIN_MAX_LOSS = 2.0
+EQUAL_WIN_MAX_LOSS = GOOD_MAX
 EQUAL_WIN_DEPTH = 16
+# The line played is shown this many plies deep, the move itself included.
+PLAYED_LINE_PLIES = 5
+# What a tactical miss is stored as when no engine could grade it.
+TACTICAL_MISS_WIN_LOSS = 100.0
 
 Status = Literal["continue", "solved", "failed", "graded"]
 TERMINAL_STATUSES: tuple[Status, ...] = ("solved", "failed", "graded")
@@ -71,6 +80,11 @@ class AttemptOutcome:
     refutation_san: str | None
     win_loss: float | None = None
     alternative: bool = False          # solved with a move the puzzle does not list
+    # The engine's view of the move played, from the solver's side, in centipawns.
+    eval_before: float | None = None
+    eval_after: float | None = None
+    played_line: str | None = None     # SAN: the move and what follows it
+    played_pv: tuple[str, ...] = ()    # the same line in UCI, for the board
 
     @property
     def is_terminal(self) -> bool:
@@ -131,15 +145,16 @@ def grade_tactical(
         after_user = board.copy()
         after_user.push(user_move)
         if after_user.is_checkmate():
-            return _solved_differently(board, user_move, best_eval)
+            return _solved_differently(board, user_move, best_eval, analyzer)
         reply = _analyse_quietly(analyzer, after_user, REFUTATION_DEPTH)
         if _just_as_winning(board, user_move, reply, analyzer):
-            return _solved_differently(board, user_move, best_eval)
+            return _solved_differently(board, user_move, best_eval, analyzer)
         refutation_uci, refutation_san = _refutation(after_user, reply)
+        judged = _judge(board, user_move, analyzer)
         return AttemptOutcome(
             status="failed",
-            eval_loss=TACTICAL_MISS_EVAL_LOSS,
-            grade="blunder",
+            eval_loss=TACTICAL_MISS_EVAL_LOSS if judged.eval_loss is None else judged.eval_loss,
+            grade=judged.grade or "blunder",
             best_move=expected_san,
             best_move_uci=solution_uci[step],
             best_eval=best_eval,
@@ -153,6 +168,11 @@ def grade_tactical(
             top_lines=None,
             refutation_uci=refutation_uci,
             refutation_san=refutation_san,
+            win_loss=TACTICAL_MISS_WIN_LOSS if judged.win_loss is None else judged.win_loss,
+            eval_before=judged.eval_before,
+            eval_after=judged.eval_after,
+            played_line=judged.played_line,
+            played_pv=judged.played_pv,
         )
 
     # Match — push user move, then auto-reply if there's an opponent response.
@@ -176,6 +196,7 @@ def grade_tactical(
     is_complete = next_step >= len(solution_uci)
 
     if is_complete:
+        judged = _judge(board, user_move, analyzer)
         return AttemptOutcome(
             status="solved",
             eval_loss=0.0,
@@ -193,6 +214,11 @@ def grade_tactical(
             top_lines=None,
             refutation_uci=None,
             refutation_san=None,
+            win_loss=0.0,
+            eval_before=judged.eval_before,
+            eval_after=judged.eval_after,
+            played_line=judged.played_line,
+            played_pv=judged.played_pv,
         )
 
     return AttemptOutcome(
@@ -232,6 +258,7 @@ def grade_quiet(
     best_move_uci = str(best["move"])
     best_move_san = top_lines[0]["move_san"]
 
+    played_san = board.san(user_move)
     board.push(user_move)
     resulting_moves: list[dict[str, Any]] = []
     if board.is_checkmate():
@@ -281,6 +308,10 @@ def grade_quiet(
         top_lines=top_lines,
         refutation_uci=refutation_uci,
         refutation_san=refutation_san,
+        eval_before=best_eval,
+        eval_after=user_eval_after,
+        played_line=_with_reply(board, played_san, resulting_moves),
+        played_pv=(user_move.uci(), *_reply_pv(resulting_moves)),
     )
 
 
@@ -382,16 +413,88 @@ def _just_as_winning(
     return delta_w(win_prob_cp(best_cp), win_prob_cp(played_cp)) <= EQUAL_WIN_MAX_LOSS
 
 
+@dataclass(frozen=True)
+class Judgement:
+    """What the engine makes of one move. Every field is ``None`` without an engine."""
+
+    eval_before: float | None = None
+    eval_after: float | None = None
+    eval_loss: float | None = None
+    win_loss: float | None = None
+    grade: str | None = None
+    played_line: str | None = None
+    played_pv: tuple[str, ...] = ()
+
+
+def _judge(board: chess.Board, move: chess.Move, analyzer: AnalysisFn) -> Judgement:
+    """Grade ``move`` in ``board`` the way the review grades a move.
+
+    The loss is measured against the engine's best at one depth, in
+    win-probability points, and named by ``core.grading``. The engine's own first
+    choice is ``best``. With no engine the move is still shown, ungraded.
+    """
+
+    played_san = board.san(move)
+    after = board.copy()
+    after.push(move)
+    if after.is_checkmate():
+        return Judgement(
+            eval_after=float(MATE_SCORE_CP), win_loss=0.0, grade="best",
+            played_line=played_san, played_pv=(move.uci(),),
+        )
+    try:
+        before = analyzer(board.fen(), depth=EQUAL_WIN_DEPTH, multipv=1).get("top_moves", [])
+        reply = (
+            [] if after.is_game_over(claim_draw=True)
+            else analyzer(after.fen(), depth=EQUAL_WIN_DEPTH, multipv=1).get("top_moves", [])
+        )
+    except Exception:  # noqa: BLE001 — logged; the attempt is still graded
+        logger.exception("grading the move played failed")
+        return Judgement(played_line=played_san, played_pv=(move.uci(),))
+    if not before or (not reply and not after.is_game_over(claim_draw=True)):
+        return Judgement(played_line=played_san, played_pv=(move.uci(),))
+
+    eval_before = float(before[0]["eval"])
+    eval_after = -float(reply[0]["eval"]) if reply else 0.0
+    played_best = str(before[0]["move"]) == move.uci()
+    loss = 0.0 if played_best else delta_w(win_prob_cp(eval_before), win_prob_cp(eval_after))
+    return Judgement(
+        eval_before=eval_before,
+        eval_after=eval_after,
+        eval_loss=0.0 if played_best else max(0.0, eval_before - eval_after),
+        win_loss=loss,
+        grade=label_for_loss(loss, played_best=played_best),
+        played_line=_with_reply(after, played_san, reply),
+        played_pv=(move.uci(), *_reply_pv(reply)),
+    )
+
+
+def _reply_pv(reply: list[dict[str, Any]] | dict[str, Any] | None) -> tuple[str, ...]:
+    row = reply[0] if isinstance(reply, list) and reply else reply
+    if not isinstance(row, dict):
+        return ()
+    pv = [str(m) for m in row.get("pv") or [row.get("move")]]
+    return tuple(m for m in pv if m and m != "None")[: PLAYED_LINE_PLIES - 1]
+
+
+def _with_reply(
+    after: chess.Board, played_san: str, reply: list[dict[str, Any]] | dict[str, Any] | None
+) -> str:
+    rest = uci_line_to_san(after, list(_reply_pv(reply)))
+    return f"{played_san} {rest}".strip()
+
+
 def _solved_differently(
-    board: chess.Board, move: chess.Move, best_eval: float
+    board: chess.Board, move: chess.Move, best_eval: float, analyzer: AnalysisFn
 ) -> AttemptOutcome:
     after = board.copy()
     san = after.san(move)
     after.push(move)
+    judged = _judge(board, move, analyzer)
     return AttemptOutcome(
         status="solved",
         eval_loss=0.0,
-        grade="best",
+        grade=judged.grade or "best",
         best_move=san,
         best_move_uci=move.uci(),
         best_eval=best_eval,
@@ -406,6 +509,11 @@ def _solved_differently(
         refutation_uci=None,
         refutation_san=None,
         alternative=True,
+        win_loss=judged.win_loss,
+        eval_before=judged.eval_before,
+        eval_after=judged.eval_after,
+        played_line=judged.played_line or san,
+        played_pv=judged.played_pv,
     )
 
 

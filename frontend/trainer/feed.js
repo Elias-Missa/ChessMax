@@ -11,6 +11,8 @@ const session = { seen: 0, solved: 0, streak: 0 };
 const s = {
   puzzle: null, chess: null, step: 0, locked: true, lastMove: undefined, shapes: [],
   filter: null, result: null, hinted: false, loading: false,
+  // Every move played on this puzzle, and which position of it the board shows.
+  moves: [], at: 0, playing: false,
 };
 
 const status = el("status");
@@ -25,12 +27,14 @@ registerView("train", {
   tagline: "Decide if there is a tactic, or just make a solid move.",
   position() {
     if (!s.chess) return null;
+    const live = s.at === s.moves.length;
     return {
-      chess: s.chess,
+      chess: live ? s.chess : boardAt(s.at),
       orientation: colorName(s.puzzle.side_to_move),
-      movable: s.locked ? null : colorName(s.puzzle.side_to_move),
-      lastMove: s.lastMove,
-      shapes: s.shapes,
+      movable: s.locked || !live ? null : colorName(s.puzzle.side_to_move),
+      // While the answer plays out, the board is ahead of the moves the player made.
+      lastMove: live && !s.playing ? lastMoveAt(s.at) : s.lastMove,
+      shapes: live ? s.shapes : [],
     };
   },
   onMove: submit,
@@ -138,7 +142,11 @@ async function next(skip = false) {
 
 function restart() {
   s.chess = chessAt(s.puzzle.fen);
-  Object.assign(s, { step: 0, locked: false, lastMove: undefined, shapes: [], result: null, hinted: false });
+  Object.assign(s, {
+    step: 0, locked: false, lastMove: undefined, shapes: [], result: null, hinted: false,
+    moves: [], at: 0, playing: false,
+  });
+  showBrowsing();
   feedback.className = "feedback hidden";
   feedback.replaceChildren();
   el("side-to-move").textContent = s.puzzle.side_to_move === "w" ? "White" : "Black";
@@ -170,9 +178,14 @@ const answerLine = (result) => (result.solution_uci.length
 
 async function submit(uci) {
   if (s.locked) return;
+  // A move made while looking back returns to the live position first.
+  if (s.at !== s.moves.length) goTo(s.moves.length);
   const played = play(s.chess, uci);
   if (!played) { refresh(); return; }
   sound(played);
+  s.moves.push(uci);
+  s.at = s.moves.length;
+  s.userMoves += 1;
   Object.assign(s, { locked: true, lastMove: lastOf(uci), shapes: [] });
   status.textContent = "Checking…";
   buttons();
@@ -193,11 +206,17 @@ async function settle(ask) {
     return;
   }
   if (s.puzzle !== puzzle) return;
+  s.at = s.moves.length;
   if (result.opponent_move_uci) {
     await delay(REPLY_DELAY_MS);
     if (s.puzzle !== puzzle) return;
     const reply = play(s.chess, result.opponent_move_uci);
-    if (reply) { sound(reply); s.lastMove = lastOf(result.opponent_move_uci); }
+    if (reply) {
+      sound(reply);
+      s.lastMove = lastOf(result.opponent_move_uci);
+      s.moves.push(result.opponent_move_uci);
+      s.at = s.moves.length;
+    }
   }
   if (result.status === "continue") {
     Object.assign(s, { step: result.next_step, locked: false });
@@ -225,6 +244,42 @@ function finish(result) {
   renderFeedback(result);
 }
 
+// ── Stepping through the line ────────────────────────────────────────────
+
+function boardAt(ply) {
+  const chess = chessAt(s.puzzle.fen);
+  for (const uci of s.moves.slice(0, ply)) play(chess, uci);
+  return chess;
+}
+
+const lastMoveAt = (ply) => (ply > 0 ? lastOf(s.moves[ply - 1]) : undefined);
+
+function goTo(ply) {
+  if (!s.puzzle || !s.moves.length) return;
+  s.at = Math.max(0, Math.min(ply, s.moves.length));
+  showBrowsing();
+  refresh();
+}
+
+/** While looking back, the status says where in the line the board is. */
+function showBrowsing() {
+  const note = el("line-position");
+  if (!note) return;
+  const back = s.puzzle && s.at < s.moves.length;
+  note.classList.toggle("hidden", !back);
+  note.textContent = back ? `Move ${s.at} of ${s.moves.length}. → returns to the board.` : "";
+}
+
+document.addEventListener("keydown", (event) => {
+  if (!isShowing("train") || el("puzzles-root").classList.contains("hidden")) return;
+  if (event.target.closest("input, textarea, select") || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (el("calc-toggle").getAttribute("aria-pressed") === "true") return;
+  const step = { ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity }[event.key];
+  if (step === undefined || !s.moves.length) return;
+  event.preventDefault();
+  goTo(s.at + step);
+});
+
 function renderRating(delta) {
   el("rating").textContent = user.rating;
   const chip = el("rating-delta");
@@ -237,16 +292,34 @@ const GRADE_TEXT = {
   inaccuracy: "Inaccuracy.", mistake: "Mistake.", blunder: "Blunder.", revealed: "Answer shown.",
 };
 
+/** The engine's verdict on the move played, or "" when no engine graded it. */
+function verdict(result) {
+  if (result.grade === "revealed" || typeof result.eval_before !== "number") return "";
+  const side = s.puzzle.side_to_move === "w" ? "White" : "Black";
+  const fell = result.win_loss >= 0.1
+    ? ` Winning chances fell by ${result.win_loss.toFixed(1)} points.` : "";
+  return `<p class="verdict"><strong>${escapeHtml(GRADE_TEXT[result.grade] || result.grade)}</strong> `
+    + `Evaluation ${formatScore(result.eval_before)} before your move, ${formatScore(result.eval_after)} after, `
+    + `for ${side}.${fell}</p>`;
+}
+
+function lineRows(result) {
+  const rows = [];
+  const best = result.solution_line
+    || (result.top_lines && result.top_lines[0] ? result.top_lines[0].pv_san : result.best_move);
+  if (best) rows.push(["Best line", best]);
+  if (result.played_line) rows.push(["Your line", result.played_line]);
+  if (!rows.length) return "";
+  return `<dl class="lines">${rows.map(([name, line]) => (
+    `<dt>${name}</dt><dd>${escapeHtml(line)}</dd>`)).join("")}</dl>`;
+}
+
 function renderFeedback(result) {
   const tactical = result.position_classification === "tactical";
   const rows = [];
   const kind = tactical ? "There was a tactic here." : "There was no tactic here, only a sensible move.";
   status.textContent = result.solved ? "Correct." : result.grade === "revealed" ? "Answer shown." : "Missed.";
   if (result.alternative) rows.push("Not the listed move, but just as good.");
-  if (!tactical && result.grade !== "revealed") {
-    rows.push(`${GRADE_TEXT[result.grade] || ""} ${result.win_loss >= 0.1
-      ? `Winning chances fell by ${result.win_loss.toFixed(1)} percentage points.` : ""}`);
-  }
   rows.push(result.idea ? `${kind} The idea: ${escapeHtml(result.idea)}.` : kind);
   if (result.idea_in_games) {
     const n = result.idea_in_games;
@@ -269,7 +342,8 @@ function renderFeedback(result) {
     `<li><strong>${escapeHtml(line.move_san)}</strong> <span class="eval">${formatScore(line.eval_cp)}</span>`
     + ` <span class="pv">${escapeHtml(line.pv_san)}</span></li>`)).join("");
   feedback.className = `feedback ${result.solved ? "pass" : "fail"}`;
-  feedback.innerHTML = rows.map((r) => `<p>${r}</p>`).join("")
+  feedback.innerHTML = verdict(result) + rows.map((r) => `<p>${r}</p>`).join("")
+    + lineRows(result)
     + (lines ? `<ul class="top-lines">${lines}</ul>` : "")
     + `<p class="hint">${facts.join(" · ")}</p>`
     + (result.solved ? "" : '<p class="hint">Saved to your practice queue.</p>');
@@ -313,12 +387,13 @@ async function replay() {
   const { result, puzzle } = s;
   if (!result) return;
   s.chess = chessAt(puzzle.fen);
-  Object.assign(s, { shapes: [], lastMove: undefined });
+  Object.assign(s, { shapes: [], lastMove: undefined, at: s.moves.length, playing: true });
   refresh();
   await playLine(s.chess, answerLine(result), {
     still: () => s.result === result && isShowing("train"),
     onStep: (move) => { s.lastMove = lastOf(uciOf(move)); },
   });
+  s.playing = false;
 }
 
 fillRatings(el("maia-rating"));

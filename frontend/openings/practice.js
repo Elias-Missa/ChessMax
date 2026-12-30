@@ -53,11 +53,11 @@ export function practiceView(root) {
 
   function nothing({ waiting, saved }) {
     board.draw({ fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", movable: false });
-    ui.title.textContent = "Nothing to practise now";
+    ui.title.textContent = "Nothing to practice now";
     ui.progress.textContent = ui.line.textContent = "";
     ui.meter.classList.add("hidden");
     if (!saved) {
-      ui.title.textContent = "No moves to practise yet";
+      ui.title.textContent = "No moves to practice yet";
       says("Practice asks for the moves in your repertoire. Build one from your own games, import one, or pick the moves yourself.");
       ui.buttons.innerHTML = '<a class="op-primary" href="/openings">Start your repertoire</a>';
       return;
@@ -65,7 +65,7 @@ export function practiceView(root) {
     says(waiting.due || waiting.new ? "Other moves are waiting; choose “Due and new” below."
       : "Every move here is remembered. Come back when one is due, or add more.");
     ui.buttons.innerHTML = `<a class="op-primary" href="${buildLink(scope.color || "white")}">Add moves</a>
-      ${scope.mode === "all" ? "" : '<button type="button" class="op-ghost" data-do="all">Practise everything anyway</button>'}`;
+      ${scope.mode === "all" ? "" : '<button type="button" class="op-ghost" data-do="all">Practice everything anyway</button>'}`;
   }
 
   // ── Playing a line ───────────────────────────────────────────────────────
@@ -246,7 +246,7 @@ export function practiceView(root) {
       <label>Side <select name="color">${[["", "Both"], ["white", "White"], ["black", "Black"]].map(([v, t]) => (
     `<option value="${v}"${v === (scope.color || "") ? " selected" : ""}>${t}</option>`)).join("")}</select></label>
       ${scope.opening || scope.fen ? `<span class="op-tag">${escapeHtml(scope.opening || "From one position")}
-        <button type="button" class="op-icon" data-do="wide" aria-label="Practise all openings">✕</button></span>` : ""}`;
+        <button type="button" class="op-icon" data-do="wide" aria-label="Practice all openings">✕</button></span>` : ""}`;
   }
 
   function change(next) {

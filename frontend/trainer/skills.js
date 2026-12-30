@@ -43,14 +43,14 @@ function render(report) {
   const rest = report.skills.filter((s) => s.state === "not_practised");
   el("skills-list").innerHTML = trained.map(skill).join("");
   if (some && !trained.length) {
-    status("Once you practise a skill here, this compares your games from before with the ones since.");
+    status("Once you practice a skill here, this compares your games from before with the ones since.");
   }
   const more = el("skills-rest");
   more.classList.toggle("hidden", !rest.length);
   more.open = some && !trained.length;
-  more.querySelector("summary").textContent = `Not practised yet (${rest.length})`;
+  more.querySelector("summary").textContent = `Not practiced yet (${rest.length})`;
   more.querySelector("ul").innerHTML = rest.map((s) => `<li>
-    <div class="skill-top"><strong>${escapeHtml(s.name)}</strong><a href="${s.route}">Practise</a></div>
+    <div class="skill-top"><strong>${escapeHtml(s.name)}</strong><a href="${s.route}">Practice</a></div>
     ${s.now ? `<p class="skill-numbers"><b>${s.now.text}</b> <span>${escapeHtml(s.measure)}, in ${games(s.now.games)}</span></p>`
     : '<p class="hint">It has not come up in your reviewed games.</p>'}</li>`).join("");
   const note = el("skills-note");
@@ -75,7 +75,7 @@ function skill(s) {
     ${s.ideas?.length ? ideas(s.ideas) : ""}
     ${s.examples?.length ? `<p class="hint">Missed lately: ${s.examples.map((e) => (
     `<button type="button" class="skill-game" data-game="${escapeHtml(e.game_id)}" data-ply="${e.ply}">${escapeHtml(e.idea || "a tactic")}</button>`)).join(", ")}</p>` : ""}
-    <p><a href="${s.route}">Practise</a></p>
+    <p><a href="${s.route}">Practice</a></p>
   </li>`;
 }
 

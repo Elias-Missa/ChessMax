@@ -23,7 +23,7 @@
           <article class="du-card">
             <h2>Solo practice</h2>
             <p>Train your eye without an opponent. Doesn’t count as a win or a loss.</p>
-            <button data-act="solo" class="du-ghost" type="button">Practise</button>
+            <button data-act="solo" class="du-ghost" type="button">Practice</button>
           </article>
           <article class="du-card">
             <h2>Daily challenge</h2>

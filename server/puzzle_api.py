@@ -112,6 +112,11 @@ def build_puzzle_router(app: FastAPI) -> APIRouter:
             "top_lines": outcome.top_lines,
             "refutation": outcome.refutation_san,
             "refutation_uci": outcome.refutation_uci,
+            # What the engine makes of the move played; null without an engine.
+            "eval_before": outcome.eval_before,
+            "eval_after": outcome.eval_after,
+            "played_line": outcome.played_line,
+            "played_pv": list(outcome.played_pv),
             "idea": ideas.IDEAS[idea].name if idea else None,
             # Why the feed shows it more often. Filtered practice chooses its own theme.
             "idea_in_games": 0 if practising or not idea else focus.in_games(connection, user_id, idea),

@@ -84,7 +84,7 @@
     <nav id="openings-subnav" class="shell-subnav hidden" aria-label="Openings pages">
       <a data-tab="op-home" href="/openings">Overview</a>
       <a data-tab="op-build" href="/openings/build">Build</a>
-      <a data-tab="op-practice" href="/openings/practice">Practise</a>
+      <a data-tab="op-practice" href="/openings/practice">Practice</a>
       <a data-tab="op-games" href="/openings/games">Your games</a>
       <a data-tab="op-import" href="/openings/import">Import</a>
       <a data-tab="op-map" href="/openings/map">Map</a>
@@ -906,6 +906,7 @@
             </div>
             <div class="card puzzle-prompt-card">
               <p id="status" data-status>Loading…</p>
+              <p id="line-position" class="hint hidden" aria-live="polite"></p>
               <div id="feedback" class="feedback hidden" aria-live="polite"></div>
               <button id="next-button" type="button" class="btn-primary btn-wide hidden">Next puzzle</button>
               <div class="btn-row">
@@ -922,7 +923,7 @@
               </div>
             </div>
             <details class="card" id="practice-picker">
-              <summary>Practise one theme</summary>
+              <summary>Practice one theme</summary>
               <form id="practice-form">
                 <label class="field-row"><span>Theme</span><select id="practice-theme"><option value="">Any</option></select></label>
                 <label class="field-row"><span>Opening</span><select id="practice-opening"><option value="">Any</option></select></label>
@@ -2011,7 +2012,7 @@
           <div class="dash-actions">
             <span class="dash-filter-count" id="dash-filter-count"></span>
             <button type="button" id="dash-filter-toggle" class="dash-chip" aria-expanded="false" aria-controls="dash-filters">Filters</button>
-            <button type="button" id="dash-practice" class="insights-primary" disabled>Practise your mistakes</button>
+            <button type="button" id="dash-practice" class="insights-primary" disabled>Practice your mistakes</button>
           </div>
         </header>
 
@@ -2250,7 +2251,7 @@
                   <div class="dash-card-head">
                     <div>
                       <p class="eyebrow">Ranked by points recoverable per 100 games</p>
-                      <h3>What to practise next</h3>
+                      <h3>What to practice next</h3>
                     </div>
                     <span class="dash-badge">All games</span>
                   </div>
@@ -2509,7 +2510,7 @@
               </div>
               <p class="modal-caption" id="modal-caption"></p>
               <div class="modal-actions">
-                <button type="button" id="modal-btn-practice" class="insights-primary">Practise your mistakes</button>
+                <button type="button" id="modal-btn-practice" class="insights-primary">Practice your mistakes</button>
                 <button type="button" id="modal-btn-review" class="insights-ghost">Open the game</button>
               </div>
             </div>

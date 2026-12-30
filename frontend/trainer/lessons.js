@@ -14,7 +14,7 @@ const KINDS = [
   ["mine", "For you", "Lessons that fit the openings you play and the pawns you get."],
   ["structure", "Pawn structures", "What to do with the pawns on the board, for both sides. Tournament games show each plan, and Stockfish has checked every board."],
   ["attack", "Attacks", "Ten ways to break open a king, from real games."],
-  ["opening", "Openings", "What each opening leads to: its pawns, its attacks, and boards from it to practise."],
+  ["opening", "Openings", "What each opening leads to: its pawns, its attacks, and boards from it to practice."],
   ["theme", "Tactics", "Eleven ideas that win material or save you."],
   ["ending", "Endgames", "Ten endings that decide real games, checked against the exact tables."],
 ];

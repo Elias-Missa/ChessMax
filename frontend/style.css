@@ -859,6 +859,26 @@
   width: 100%;
 }
 
+/* The best line and the line played, side by side; stacked on a narrow phone. */
+#puzzles-root .lines {
+  display: grid;
+  gap: 0.2rem 0.8rem;
+  grid-template-columns: max-content 1fr;
+  margin: 0.5rem 0;
+}
+
+#puzzles-root .lines dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+#puzzles-root .lines dd {
+  font-family: ui-monospace, "Cascadia Mono", Menlo, monospace;
+  font-size: 0.9rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 #puzzles-root .top-lines {
   list-style: none;
   margin: 0.5rem 0 0;

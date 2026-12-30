@@ -297,7 +297,7 @@ export function buildView(root) {
     if (!unsaved) return;
     const endsOnMine = !mine();
     const bar = `<button type="button" class="op-primary" data-save>Save ${count(unsaved, "move")}</button>
-      <span>${endsOnMine ? "Then you will practise them." : "Now pick your answer, or save as it is."}</span>`;
+      <span>${endsOnMine ? "Then you will practice them." : "Now pick your answer, or save as it is."}</span>`;
     if (ui.save.innerHTML !== bar) ui.save.innerHTML = bar;
   }
 
@@ -325,7 +325,7 @@ export function buildView(root) {
     if (line !== s.line) s.line = line;
     changed();
     if (added) {
-      toast(`Saved ${count(added, "move")}${yours ? `, ${yours} to practise` : ""}.`, "Undo", async () => {
+      toast(`Saved ${count(added, "move")}${yours ? `, ${yours} to practice` : ""}.`, "Undo", async () => {
         await post("/api/opening-book/undo", { edge_ids: ids });
         changed();
       });

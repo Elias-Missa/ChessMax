@@ -78,7 +78,7 @@ export function queueView(name, kinds, { tagline, about, empty, session = null }
         <button type="button" class="btn-ghost" data-el="remove">Remove from queue</button>
       </div>
       <button type="button" class="btn-secondary btn-wide hidden" data-el="undo">Undo last removal</button>
-      <button type="button" class="btn-secondary btn-wide hidden" data-el="early">Practise ahead</button>
+      <button type="button" class="btn-secondary btn-wide hidden" data-el="early">Practice ahead</button>
     </div>
     ${session ? "" : '<p class="hint"><a href="/api/practice/export" download>Download all cards for Anki</a></p>'}
     <div data-el="extra"></div>`;

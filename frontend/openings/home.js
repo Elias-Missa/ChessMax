@@ -63,18 +63,18 @@ export function homeView(root) {
     ui.sides.classList.toggle("hidden", !saved && !filling);
     ui.settings.classList.toggle("hidden", !saved);
     if (!saved) {
-      ui.lead.textContent = "Choose what you play, see how it does at your level, and practise it until you know it.";
+      ui.lead.textContent = "Choose what you play, see how it does at your level, and practice it until you know it.";
       ui.actions.innerHTML = "";
       ui.start.innerHTML = startCards(white.games + black.games);
     } else {
       const { answered, right } = data.practice;
       ui.lead.textContent = [
         count(saved, "move"), `${white.known + black.known} well known`,
-        answered ? `${percent(right / answered)} right in the last 30 days` : "not practised yet",
+        answered ? `${percent(right / answered)} right in the last 30 days` : "not practiced yet",
       ].join(" · ");
       ui.actions.innerHTML = due || fresh
-        ? `<a class="op-primary" href="/openings/practice">${due ? `Practise ${count(due, "move")}` : `Learn ${count(Math.min(fresh, 8), "new move")}`}</a>`
-        : '<a class="op-ghost" href="/openings/practice?mode=all">Nothing is due. Practise anyway</a>';
+        ? `<a class="op-primary" href="/openings/practice">${due ? `Practice ${count(due, "move")}` : `Learn ${count(Math.min(fresh, 8), "new move")}`}</a>`
+        : '<a class="op-ghost" href="/openings/practice?mode=all">Nothing is due. Practice anyway</a>';
       ui.actions.innerHTML += '<a class="op-ghost" href="/training/lessons?kind=mine">Plans and attacks for these</a>';
     }
     ui.problem.classList.toggle("hidden", !data.problem);
@@ -126,11 +126,11 @@ export function homeView(root) {
         ${gap ? `<a class="op-primary" href="${buildLink(color, gap.path, gap.path.length || gap.fen.startsWith("rnbqkbnr/pppppppp") ? undefined : gap.fen)}" data-gap>Biggest gap: ${escapeHtml(gapName(gap))}</a>`
     : `<a class="op-ghost" href="${buildLink(color)}">Open the board</a>`}
         ${gap && !busy ? `<button type="button" class="op-ghost" data-fill="${color}">Fill gaps for me</button>` : ""}
-        ${side.due || side.new ? `<a class="op-ghost" href="/openings/practice?color=${color}">Practise ${name}</a>` : ""}
+        ${side.due || side.new ? `<a class="op-ghost" href="/openings/practice?color=${color}">Practice ${name}</a>` : ""}
       </p>
       <ul class="op-list">${side.openings.slice(0, showAll[color] ? undefined : SHOWN).map((o) => openingRow(o, color)).join("")}</ul>
       ${side.openings.length > SHOWN && !showAll[color] ? `<button type="button" class="op-link" data-all="${color}">Show ${side.openings.length - SHOWN} more</button>` : ""}
-      ${side.loose ? `<p class="op-note">${count(side.loose, "chapter")} from a set-up position, not counted above but practised with the rest.</p>` : ""}
+      ${side.loose ? `<p class="op-note">${count(side.loose, "chapter")} from a set-up position, not counted above but practiced with the rest.</p>` : ""}
       <p class="op-row op-foot"><a href="/openings/map?color=${color}">See it as a map</a>
         <a href="/api/opening-book/export?color=${color}" download>Download PGN</a>
         <button type="button" class="op-link is-bad" data-clear="${color}">Empty it</button></p>
@@ -153,7 +153,7 @@ export function homeView(root) {
         <span class="op-meter"><i style="width:${done == null ? 0 : percent(done)}"></i></span>
         <span class="op-note">${detail}${o.gaps ? ` · ${count(o.gaps, "gap")}` : ""}</span></a>
       ${o.moves ? `<a class="op-mini" href="/openings/practice?mode=all&color=${color}&opening=${encodeURIComponent(o.name)}"
-        aria-label="Practise the ${escapeHtml(o.name)}">Practise</a>` : ""}</li>`;
+        aria-label="Practice the ${escapeHtml(o.name)}">Practice</a>` : ""}</li>`;
   }
 
   function drawSettings() {
