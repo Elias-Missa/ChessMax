@@ -46,7 +46,7 @@ I measured this before step 1 was built. Step 1 deals with the first two rows an
 | 1. Reasons you can trust | **Built.** A true reason for about half of the mistakes, up from a third | Medium |
 | 2. One button | **Built.** The site decides what you do next | Large |
 | 3. Train the thinking | **Built.** It finds where your thinking breaks, if one step breaks clearly more often than the others | Medium |
-| 4. Training games | An opponent that leads you to your weak spot, and a rule that is checked | Medium |
+| 4. Training games | **Begun.** The rule that is checked is built. Still open: an opponent that leads you to your weak spot | Medium |
 | 5. Show that it works | An honest answer to "did it help?" | Medium |
 | 6. Tidy up | A smaller site that others can use safely | Medium |
 
@@ -123,7 +123,7 @@ You see one of the two, say whether the move works, and then prove it on the boa
 - **360 twin pairs** come with the site, made from Lichess puzzles. When Stockfish is there, pairs from your own games come first.
 - **390 thinking boards**: a third has a tactic, a third a tempting move that fails, a third neither. You learn which only afterwards. Every move on them is judged beforehand, so this works without an engine.
 - **One cause for each mistake**, the first step that broke: the right move was not on your list; you did not expect the answer; you had the right move and chose another. "Sure, and wrong" is shown beside it, because it can happen with each of the three.
-- **Once one cause is clear, the session follows it**: more of these boards, more of the kind that trains it, and its rule at the end of the day.
+- **Once one cause is clear, the session follows it**: more of these boards, more of the kind that trains it, and its rule at the end of the day, until you have enough games for a counted rule (step 4).
 
 | My target | Result |
 |---|---|
@@ -143,9 +143,24 @@ Three things to know:
 - **An opponent that knows what you find hard.** It chooses only among moves that players of its level really play, and prefers the ones after which players at your rating most often go wrong in your focus area. Most of the parts exist (`core/human.py`, `core/human_eval.py`, `server/playout.py`). The choosing is new and untested.
 - **A pause at a real decision**, where you say what you are considering. The test games had about two such moments each, and players got 28% of them wrong.
 - **The three moments**, straight after the game.
-- **A rule that is checked.** The debrief already gives you a habit for the next game, but nothing looks at it again. Make it a plain if-then rule, such as "When I can capture, I look at the reply first", and count: "It came up 7 times. You got 5 right. Before, it was 3 of 7."
+- **A rule that is checked (built).** The debrief already gave you a habit for the next game, but nothing looked at it again. Make it a plain if-then rule, such as "When I can capture, I look at the reply first", and count: "It came up 7 times. You got 5 right. Before, it was 3 of 7."
 
 *Done when* your weak kind of position comes up at least twice as often as in your normal games, and every rule gets a result.
+
+**The rule check is built.** You keep one rule for 20 games. Today, the end of a session and the look back after a game all show the same one, with its count so far. After 20 games it gets a result, and you keep it or take the next.
+
+| Rule | How often it came up in the test games |
+|---|---|
+| When something of yours can be won, ask what they take after your move | 9 times a game |
+| When they have a check, look at what comes after it before you move | 6 to 7 |
+| When you have a check, look at what comes after it before you choose | 6 to 7 |
+| When something of theirs looks free, work out the whole exchange before anything else | 4 |
+
+Three things to know:
+
+- **There are only four rules.** At these moments the matching mistakes really pile up. Others that sounded good did not pass, such as castling in time or a rule for quiet positions.
+- **20 games show whether you use the rule, not yet whether it saves points.** Use is seen in your thinking time: if you take your time 30 percentage points more often, the check notices it in 77 to 100% of the cases, depending on the rule. A third fewer mistakes needs about 100 games. The page says which of the two it knows.
+- Taking more time is not better in itself. In the test games, quick moves were not the worse ones.
 
 ### 5. Show that it works
 

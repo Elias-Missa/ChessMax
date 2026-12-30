@@ -187,19 +187,31 @@ async function giveReason(reason) {
   if (s.at < 0 && r.ending) finish(r.ending); else ask();
 }
 
-function finish({ advice, tally, next }) {
+/** The rule these games are counted for (server/rules.py), and how it went in this one. */
+function kept({ game }) {
+  if (!game) return "";
+  if (!game.times) return '<p class="hint debrief-rule">Your rule did not come up in this game.</p>';
+  const often = (n) => (n === 1 ? "once" : `${n} times`);
+  return `<p class="hint debrief-rule">Your rule came up ${often(game.times)} in this game. ${
+    game.right === game.times ? "You made no mistake there" : `${often(game.times - game.right)[0].toUpperCase()}${often(game.times - game.right).slice(1)} you made a mistake there`}${
+    game.timed ? `, and you took your time for ${game.slow} of ${game.timed}` : ""}.</p>`;
+}
+
+function finish({ advice, rule, tally, next }) {
   feedback.className = "feedback hidden";
   el("debrief-count").classList.add("hidden");
   s.shapes = [];
   on.classList.add("hidden");
+  if (!s.chess && s.moments.length) reset(s.moments[0]); // opened again: all is said, but there is a board
   stage("done");
   say(!s.moments.length ? "This review found no clear turning point to retry. Open the full game or try an exercise below."
-    : advice ? `For your next game: ${advice.habit}` : "Done. These positions come back in Practice.");
+    : rule || advice ? `For your next game: ${rule ? rule.text : advice.habit}` : "Done. These positions come back in Practice.");
   if (s.item) {
-    end.innerHTML = '<button type="button" class="btn-primary btn-wide" data-on>Go on with your session</button>';
+    end.innerHTML = `${rule ? kept(rule) : ""}<button type="button" class="btn-primary btn-wide" data-on>Go on with your session</button>`;
     return;
   }
   end.innerHTML = `
+    ${rule ? kept(rule) : ""}
     ${advice ? `<div class="card debrief-take">
       <p class="hint">Because you said: ${escapeHtml(s.reasons[advice.reason])}.</p>
       <a class="btn-primary" href="${escapeHtml(advice.route)}">${escapeHtml(advice.drill)}</a></div>` : ""}

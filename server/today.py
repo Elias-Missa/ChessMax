@@ -28,7 +28,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from server import chooser, debrief, followups, ideas, lessons, practice, thinking, threats, twins
+from server import chooser, debrief, followups, ideas, lessons, practice, rules, thinking, threats, twins
 
 logger = logging.getLogger("server.today")
 
@@ -529,9 +529,13 @@ def _complete(connection: sqlite3.Connection, session: sqlite3.Row) -> None:
 def ending(connection: sqlite3.Connection, session: sqlite3.Row) -> dict[str, Any]:
     """What was done, and the one thing to take into the next game.
 
-    What the player said about their last game comes first. It is the freshest.
+    The rule that is being counted (``server/rules.py``), if there are games enough for
+    one. Otherwise what the player said about their last game comes first.
     """
 
+    kept = rules.text(connection, int(session["user_id"]))
+    if kept:
+        return {**(state(connection, session) or {}), "rule": kept, "because": None, "thinking": None}
     user_id, rule, said = int(session["user_id"]), chooser.AREAS[session["focus"]].rule, None
     usual = thinking.habit(connection, user_id)
     if usual:

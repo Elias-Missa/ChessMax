@@ -32,6 +32,22 @@ One skill for two weeks (`chooser.LASTS`). There are five, and every mistake cou
 
 Tests: `tests/puzzles/test_today.py`, `test_days_and_repertoire.py`, `tests/browser/today.spec.js`.
 
+### The rule for the next games (`core/rules.py`, `server/rules.py`, `/api/rule`)
+
+One if-then rule at a time. It stays for `LASTS` (20) games, is counted in each, and then gets a result. It is the same one at the end of a session, after a game (Debrief) and on Today (`frontend/today/rule.js`). With fewer than `ENOUGH` (10) dated games there is nothing to compare with; then the advice of the focus, or of the last look back, stands as before.
+
+- **A moment is a fact about the board** (`core.rules.moments`), never about the move played. Otherwise someone who looks first and leaves the bad capture alone gets no credit.
+- **There are four rules**, because four moments held up. Mistakes of the matching kind pile up there for both sides of the 300 test games (numbers in `core/rules.py`). A king still in the middle, a quiet position, an even trade and being ahead did not pass. So the focus on openings, quiet positions or endings has no rule of its own and gets the next of the four.
+- **Two things are compared with up to `BEFORE` (60) games before the rule**, of one speed, and judged together:
+  - *Took their time*: at least the median time of the other moves in that game. Moves short of time and moves without a clock are left out. Of 300 test games, 60 and 20 were drawn and changed on purpose: a player who does it 30 percentage points more often is seen in 77 to 100% of the cases, 20 points in 34 to 85%, depending on the rule. When nothing changed, one of the four possible claims is made in about 5%.
+  - *Mistakes there*: a third fewer is seen in only 4 to 18% of the cases after 20 games. About 100 are needed. The page says so.
+- **Never say that taking time makes the moves better.** In the test games the hurried moves were not the worse ones. It shows that the rule is used, no more.
+- **Judged once**, at the end and not after each game: looking again and again finds a change by chance. "Keep it" adds 20 games.
+- `rule_facts` keeps the reading of each game, about 20 ms each, renewed by `stamp` after a new review. Raise `rules.VERSION` when a moment is found differently. `/api/today` only asks for the text, so the main card does not wait for the counting.
+- A rule nobody played a game with leaves no trace in `rules`.
+
+Tests: `tests/core/test_rule_moments.py`, `tests/puzzles/test_rules.py`, `tests/browser/today.spec.js`.
+
 ## Reminders (`server/reminders.py`, `server/push.py`)
 
 Web Push to each device that allowed it, on the profile page. Two kinds, both off until asked for: the day's session at a chosen time, and a look back 20 minutes to 6 hours after a game, at most twice a day and not between 22:00 and 8:00. The calendar file is still there for anyone without it.

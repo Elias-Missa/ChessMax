@@ -252,6 +252,40 @@ def add_skills(
     return {"games": 24}
 
 
+def add_rule(
+    after: int = 20,
+    connection: sqlite3.Connection = Depends(get_connection),
+    user: sqlite3.Row = Depends(current_user),
+) -> dict[str, int]:
+    """A rule since ten days, twelve hasty games before it and some with more time since."""
+
+    still, loose = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", "r5k1/8/8/8/B7/8/8/6K1 w - - 0 1"
+    connection.execute(
+        "INSERT INTO rules (user_id, rule, games, started_at) VALUES (?, 'threatened', 20, datetime('now', '-10 days'))",
+        (user["id"],),
+    )
+    for i in range(12 + after):
+        game, slow = f"rule:{user['id']}:{i}", i % 3 if i < 12 else 4
+        connection.execute(
+            "INSERT INTO games (game_id, source, pgn, white_name, black_name, result, time_class, time_control, "
+            "played_at) VALUES (?, 'pgn', '', 'me', 'a rival', '1-0', 'rapid', '600', "
+            "strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?))", (game, f"-{30 * 24 - i if i < 12 else 8 * 24 - i} hours"),
+        )
+        connection.execute(
+            "INSERT INTO reviews (review_id, user_id, game_id, user_color, status, depth_tier, grading_version) "
+            "VALUES (?, ?, ?, 'white', 'complete', 'shallow', ?)", (game, user["id"], game, GRADING_VERSION),
+        )
+        moves = [(still, "e2e4", 10, 0)] * 6 + [(loose, "a4c6", 20 if k < slow else 2, 0 if k else 12) for k in range(4)]
+        connection.executemany(
+            "INSERT INTO review_moves (review_id, ply, san, is_user_move, phase, win_prob, delta_w, time_spent, "
+            "clock_remaining, detail) VALUES (?, ?, '', 1, 'endgame', 0.5, ?, ?, 300, ?)",
+            [(game, 2 * k + 1, loss, spent, json.dumps({"fen_before": fen, "move_uci": uci}))
+             for k, (fen, uci, spent, loss) in enumerate(moves)],
+        )
+    connection.commit()
+    return {"games": 12 + after}
+
+
 def _sans(fen: str, line: str) -> list[str]:
     board, out = chess.Board(fen), []
     for uci in line.split():
@@ -273,6 +307,7 @@ def main() -> None:
         app.router.routes.insert(0, APIRoute("/test/remembered", add_remembered, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/test/game", add_game, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/test/skills", add_skills, methods=["POST"]))
+        app.router.routes.insert(0, APIRoute("/test/rule", add_rule, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/test/safe", add_safe_moves, methods=["POST"]))
         opening_cache.FETCH_JSON = explorer
         tablebase.FETCH_JSON = tables

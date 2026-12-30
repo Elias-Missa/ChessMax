@@ -604,6 +604,7 @@
 #puzzles-root .lesson-score div { background: rgba(255, 255, 255, 0.04); border-radius: 0.6rem; flex: 1; padding: 0.7rem 0.9rem; }
 #puzzles-root .lesson-score dt { color: var(--muted); font-size: 0.85rem; }
 #puzzles-root .lesson-score dd { font-size: 1.3rem; font-weight: 700; margin: 0; }
+#puzzles-root .debrief-rule { font-size: 0.95rem; line-height: 1.45; margin: 0 0 0.9rem; }
 #puzzles-root .debrief-take p { margin: 0 0 0.6rem; }
 #puzzles-root .debrief-take .btn-primary { display: inline-block; text-decoration: none; }
 #puzzles-root .debrief-tally { display: grid; gap: 0.45rem; list-style: none; margin: 0.6rem 0; padding: 0; }

@@ -4,6 +4,7 @@
 import { parsePgn, storedReview } from "../vol/game.js";
 import { sample } from "./lesson.js";
 import { calendar } from "./calendar.js";
+import { ruleCard } from "./rule.js";
 
 const { api, escapeHtml, localDay } = window.ChessMax;
 const root = document.getElementById("today-root");
@@ -13,6 +14,7 @@ root.innerHTML = `
     <h1 class="td-title" id="tdHello">Today</h1>
     <section class="td-card td-lead" id="tdLesson" hidden></section>
     <div class="td-grid">
+      <section class="td-card td-wide" id="tdRule" aria-label="Your rule" hidden></section>
       <section class="td-card td-wide" id="tdGames" aria-label="Recent games" hidden></section>
       <section class="td-card" id="tdDays" aria-label="Your days"></section>
       <section class="td-card" id="tdOwn"><h2>Choose yourself</h2>
@@ -110,7 +112,7 @@ function theCard(day) {
   lesson.innerHTML = `<p class="td-kicker">${done ? `${spent} minutes${session.answered ? `, ${session.right} of ${session.answered} right` : ""}` : "Your session"}</p>
     <h2>${title}</h2>
     <p class="td-focus">Focus: <strong>${escapeHtml(focus.name)}</strong></p>
-    <p>${escapeHtml(done ? `For your next game: ${focus.rule}` : focus.why[0])}</p>
+    <p>${escapeHtml(done ? `For your next game: ${day.rule}` : focus.why[0])}</p>
     ${first}
     ${day.games || day.accounts ? "" : '<p class="td-note">It gets much better with your own games: <a href="/profile">link an account</a> or <a href="/?lesson=paste">paste one</a>.</p>'}
     ${begun && !done ? `<progress max="${60 * session.minutes}" value="${session.seconds}" aria-label="Time done"></progress>` : ""}
@@ -260,6 +262,7 @@ window.__todayShow = (query) => {
     if (day.setup) { askThree(day.setup); return; }
     void fillGames(signal);
     void calendar(el("tdDays"), signal);
+    void ruleCard(el("tdRule"), signal);
     // Nothing reviewed yet although an account is linked: the first sync is on its way.
     if (!day.games && day.accounts) await firstGame(signal);
     else theCard(day);

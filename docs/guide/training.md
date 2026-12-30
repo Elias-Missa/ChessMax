@@ -81,7 +81,7 @@ The player lists up to five moves, plays one of them, plays the answer they expe
 - Taking a move back after thinking about the answer is allowed: that is what a player should do in a game.
 - **A third of the boards each** has a tactic, a tempting move that fails, or neither, and the page says which only afterwards. At most four moves are right. Every move and the answers to it are judged in `thinking_positions.json`, so no engine is needed. `*` means that many answers are as good, and then nobody has to expect one.
 - **The usual cause** (`usual`) is named with a level from `evidence.py`; all three pairs of causes are compared. Simulated with a player who misses 40 to 55 of 100 boards: when one cause is behind 60% of the misses it is called clear in 70 to 86% of the cases, behind 50% (with 30 and 20) in 21 to 31%, and with three equal causes in 1%. The page therefore promises only strong habits.
-- **Only a clear one steers the session** (`habit`, `today.TURNS`), and it gives the rule at the end of the day.
+- **Only a clear one steers the session** (`habit`, `today.TURNS`), and it gives the rule at the end of the day as long as there are too few games for a counted one ([`daily.md`](daily.md)).
 - The counts hold for these boards, not for the player's games, and the page does not say otherwise.
 - A miss goes into Practice.
 
@@ -93,7 +93,7 @@ It makes both files. From 9,000 puzzles it found 732 pairs and keeps 360, spread
 
 ## Debrief (`server/debrief.py`)
 
-Up to three moments of a game from the last seven days: find the better move, then say why the other one was played. The reasons are the player's own words, so they are shown as "you said" and never as a finding. Each named reason leads to one habit and one exercise (`ADVICE`), and no two share an exercise. "I didn't see it" leads to the player's own positions of the kind missed there, allowed or missed (`_unseen`), or to the puzzles while there are none. Before an answer, hide the original move and arrows. Afterwards, `punish_uci` shows the game move followed by the best reply, where one is known. Both lines come from the second look and go as far as the review's sentence needs.
+Up to three moments of a game from the last seven days: find the better move, then say why the other one was played. The reasons are the player's own words, so they are shown as "you said" and never as a finding. Each named reason leads to one habit and one exercise (`ADVICE`), and no two share an exercise. Once there are games enough for a counted rule ([`daily.md`](daily.md)), that one takes the place of the habit, with its count in this game; the exercise stays. "I didn't see it" leads to the player's own positions of the kind missed there, allowed or missed (`_unseen`), or to the puzzles while there are none. Before an answer, hide the original move and arrows. Afterwards, `punish_uci` shows the game move followed by the best reply, where one is known. Both lines come from the second look and go as far as the review's sentence needs.
 
 The king safety exercise is in `server/king_safety.py` and `frontend/today/lesson.js`. Keep example IDs stable because first answers are keyed to them. See [the personal training roadmap](../personal-training.md) for the measurement rules.
 

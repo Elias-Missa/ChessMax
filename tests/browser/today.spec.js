@@ -164,3 +164,44 @@ test("four sections, and the rest under More", async ({ page }) => {
   await page.goto("/daily");
   await expect(page.locator("#tdLesson")).toBeVisible();
 });
+
+test("a rule is counted in the games that follow, gets a result and makes room for the next", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.request.post("/api/today/setup", { data: PLAYER });
+  await page.goto("/");
+  await expect(page.locator("#tdDays")).toContainText("day");
+  const rule = page.locator("#tdRule");
+  await expect(rule).toBeHidden(); // no games to compare with
+
+  await page.request.post("/test/rule?after=5");
+  await page.reload();
+  await expect(rule).toContainText("When something of yours can be won");
+  await expect(rule).toContainText("It came up 20 times in 5 rapid games. 15 of 20 went without a mistake, and you took your time for 20 of 20.");
+  await expect(rule).toContainText("5 of 20 games. Then it gets a result.");
+  await expect(rule.locator('a[href*="ply=13"]')).toHaveCount(3);
+
+  // Another rule can be chosen with the keyboard, and the one before keeps its count.
+  await rule.locator("summary").press("Enter");
+  await rule.locator("input:checked").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(rule).toContainText("The one you have now ends early, after 5 games.");
+  await expect(rule.locator("h2")).toContainText("When something of yours"); // not before the button
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(rule.locator("h2")).toContainText("When they have a check");
+  await expect(rule.getByRole("button", { name: "Change to this rule" })).toBeHidden();
+  await expect(rule).toContainText("Ended after 5 games, too early for a result.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("the result of a rule says what changed and what is too early to say", async ({ page }) => {
+  await page.request.post("/api/today/setup", { data: PLAYER });
+  await page.request.post("/test/rule");
+  await page.goto("/");
+  const rule = page.locator("#tdRule");
+  await expect(rule).toContainText("You take your time there more often now: 100% of the time, 25% before.");
+  await expect(rule).toContainText("Mistakes there: 25% of the time, 25% before. Too close to call");
+  await rule.getByRole("button", { name: "Keep it for more games" }).click();
+  await expect(rule).toContainText("20 of 40 games.");
+  await expect(rule.getByRole("button", { name: "Next rule" })).toHaveCount(0);
+});

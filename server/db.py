@@ -881,6 +881,25 @@ CREATE TABLE IF NOT EXISTS game_structures (
     ply       INTEGER,
     version   INTEGER NOT NULL
 );
+-- The rule a player keeps for some games (server/rules.py), one at a time.
+CREATE TABLE IF NOT EXISTS rules (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    rule       TEXT NOT NULL,                -- key of core/rules.py:RULES
+    games      INTEGER NOT NULL,             -- how many it stays before it is judged
+    started_at TEXT NOT NULL,
+    ended_at   TEXT,
+    result     TEXT                          -- JSON, written when it ends
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_rules_active ON rules(user_id) WHERE ended_at IS NULL;
+-- How often the moment of each rule came up in a reviewed game, and how it went.
+-- ``stamp`` changes when the review does.
+CREATE TABLE IF NOT EXISTS rule_facts (
+    review_id TEXT PRIMARY KEY REFERENCES reviews(review_id) ON DELETE CASCADE,
+    stamp     TEXT NOT NULL,
+    facts     TEXT NOT NULL
+);
+
 -- How often each skill was asked for in a reviewed game, and how it went
 -- (server/skills.py). ``stamp`` changes when the review does.
 CREATE TABLE IF NOT EXISTS skill_facts (

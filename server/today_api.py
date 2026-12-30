@@ -14,7 +14,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from server import chooser, daily, db, engine, game_sync, practice, today
+from server import chooser, daily, db, engine, game_sync, practice, rules, today
 from server.deps import current_user, get_connection
 from server.profile_api import load_settings, save_settings
 
@@ -125,13 +125,15 @@ def build_today_router(app: FastAPI) -> APIRouter:
         ).fetchone()
         session = today.of_day(connection, user_id, resolved)
         look = today.look_back(connection, user_id)
+        # The focus first: the rule is chosen to fit it.
+        focus = chooser.payload(_focus(connection, user))
         return {
             "setup": None if known else {
                 "goals": list(chooser.goals()), "lengths": list(today.LENGTHS),
                 "minutes": practice.DEFAULT_MINUTES,
             },
             "day": resolved, "games": games,
-            "focus": chooser.payload(_focus(connection, user)),
+            "focus": focus, "rule": rules.text(connection, user_id) or focus["rule"],
             "session": today.state(connection, session),
             "minutes": practice.minutes_a_day(user), "lengths": list(today.LENGTHS),
             "look": look, "queue": practice.summary(connection, user_id),

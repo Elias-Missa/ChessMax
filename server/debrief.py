@@ -21,7 +21,7 @@ import chess
 
 from core.evaluation import win_prob_cp
 from core.grading import GOOD_MAX, MISTAKE_MIN
-from server import findings, ideas, practice, threats
+from server import findings, ideas, practice, rules, threats
 from server.insights_metrics import load_run_rows
 from server.reviews import move_notes
 
@@ -354,7 +354,7 @@ def ending(connection: sqlite3.Connection, user_id: int, game_id: str) -> dict[s
         habit, route, drill = _unseen(connection, user_id, game_id) if top == "unseen" else ADVICE[top]
         advice = {"reason": top, "habit": habit, "route": route, "drill": drill}
     return {
-        "advice": advice, "tally": tally(connection, user_id),
+        "advice": advice, "rule": rules.in_game(connection, user_id, game_id), "tally": tally(connection, user_id),
         "next": next(iter(waiting(connection, user_id, 1)), None),
     }
 

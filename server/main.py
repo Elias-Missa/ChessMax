@@ -50,6 +50,7 @@ from server.health_api import build_health_router
 from server.puzzle_api import build_puzzle_router
 from server.training_api import build_training_router
 from server.profile_api import build_profile_router
+from server.rules_api import build_rules_router
 from server.skills_api import build_skills_router
 from server.debrief_api import build_debrief_router
 from server.lessons_api import build_lessons_router
@@ -164,6 +165,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     app.include_router(build_reminders_router())
     app.include_router(build_profile_router())
     app.include_router(build_skills_router())
+    app.include_router(build_rules_router())
 
     # "Your Mistakes": personalized puzzles mined from the user's Chess.com games.
     app.include_router(build_mistakes_router(app))
